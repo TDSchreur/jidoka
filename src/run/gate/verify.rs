@@ -12,9 +12,12 @@ use crate::{
     git::Git,
     run::Run,
     stages::Gate,
-    verification::{self, Outcome, Scope},
+    verification::{self, Outcome, RunError, Scope},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    process,
+};
 
 /// How many lines of the log a failed verification prints: enough to see the error, few enough not to spend
 /// an agent's tokens on a long build log.
@@ -39,7 +42,9 @@ pub(crate) fn runs_verification(gate: Gate) -> bool {
 ///
 /// Nothing runs or is recorded when the gate does not apply, the worktree has uncommitted changes or
 /// `jidoka.toml` names no command. The log goes to a new file in `logs`. The result is bound to the HEAD
-/// read before the command started and is discarded when HEAD changed meanwhile.
+/// read before the command started and is discarded when HEAD changed meanwhile. When Jidoka is interrupted
+/// while the command runs, the command is stopped and Jidoka exits with
+/// [`verification::INTERRUPTED_EXIT_CODE`] without recording anything.
 ///
 /// # Errors
 ///
@@ -75,7 +80,17 @@ pub(crate) fn verify_and_record(
         worktree.display(),
         log.display()
     );
-    let outcome = verification::run(command, worktree, &log, config.timeout())?;
+    let outcome = match verification::run(command, worktree, &log, config.timeout()) {
+        Ok(outcome) => outcome,
+        Err(RunError::Failed(message)) => return Err(message),
+        Err(RunError::Interrupted) => {
+            eprintln!(
+                "Verification interrupted; nothing recorded (log: {})",
+                log.display()
+            );
+            process::exit(verification::INTERRUPTED_EXIT_CODE);
+        }
+    };
     if run.worktree_head(git)? != head {
         return Err(format!(
             "The worktree HEAD changed while verification ran, so the result was discarded; run `jidoka run gate {} {}` again",

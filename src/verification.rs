@@ -1,5 +1,5 @@
 //! The project's verification command: read from the committed `jidoka.toml` and run without a shell, with its
-//! output in a log file and a timeout.
+//! output in a log file and a timeout. Interrupting Jidoka while it runs stops the command too.
 
 use crate::program::program_on_path;
 use serde::Deserialize;
@@ -7,7 +7,11 @@ use std::{
     fs::{self, File},
     io,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{self, Child, Command, ExitStatus, Stdio},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -22,6 +26,9 @@ const DEFAULT_TIMEOUT_MINUTES: u64 = 30;
 /// How often the runner checks whether the command has finished. Short enough that a fast command is not
 /// slowed down noticeably, long enough not to keep a CPU busy.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// The exit status of a Jidoka that was interrupted: 128 plus the number of SIGINT, as shells report it.
+pub(crate) const INTERRUPTED_EXIT_CODE: i32 = 130;
 
 /// The shape of `jidoka.toml`, shown when the file is missing or wrong.
 const EXPECTED_SHAPE: &str = r#"Expected shape (commands are argument arrays, started without a shell):
@@ -182,32 +189,86 @@ pub(crate) struct Outcome {
     pub(crate) duration: Duration,
 }
 
+/// Why a verification command gave no [`Outcome`].
+#[derive(Debug)]
+pub(crate) enum RunError {
+    /// Jidoka was interrupted, with Ctrl-C or a termination signal, and stopped the command.
+    Interrupted,
+    /// The command could not be started or waited for; the message says why.
+    Failed(String),
+}
+
 /// Runs `command` (program and arguments, no shell) in `working_dir` with stdin closed, writing stdout and
 /// stderr to the new file `log_path`, and stops it, with the programs it started, after `timeout`.
 ///
+/// When Jidoka is interrupted meanwhile, the command and the programs it started are stopped as well.
+///
 /// # Errors
 ///
-/// Returns a message when `command` is empty, the log file cannot be created or the program cannot be
+/// Returns [`RunError::Interrupted`] when Jidoka was interrupted, and [`RunError::Failed`] when `command` is
+/// empty, the interrupt handler cannot be installed, the log file cannot be created or the program cannot be
 /// started or waited for.
 pub(crate) fn run(
     command: &[String],
     working_dir: &Path,
     log_path: &Path,
     timeout: Duration,
-) -> Result<Outcome, String> {
+) -> Result<Outcome, RunError> {
     let Some((program, args)) = command.split_first() else {
-        return Err("the verification command is empty".into());
+        return Err(RunError::Failed("the verification command is empty".into()));
     };
+    handle_interrupts().map_err(RunError::Failed)?;
+    INTERRUPTED.store(false, Ordering::SeqCst);
+    COMMAND_RUNS.store(true, Ordering::SeqCst);
     let started = Instant::now();
-    let mut child = start(program, args, working_dir, log_path)?;
-    let status = wait_with_timeout(&mut child, timeout)
-        .map_err(|error| format!("waiting for `{program}` failed: {error}"))?;
+    let ended = start(program, args, working_dir, log_path).and_then(|mut child| {
+        wait(&mut child, timeout, &INTERRUPTED)
+            .map_err(|error| format!("waiting for `{program}` failed: {error}"))
+    });
+    COMMAND_RUNS.store(false, Ordering::SeqCst);
+    // An interrupt that arrived just as the command ended still counts, so no result is recorded.
+    if INTERRUPTED.swap(false, Ordering::SeqCst) {
+        return Err(RunError::Interrupted);
+    }
+    let (success, exit_code, timed_out) = match ended.map_err(RunError::Failed)? {
+        Ended::Exited(status) => (status.success(), status.code(), false),
+        Ended::TimedOut => (false, None, true),
+        Ended::Interrupted => return Err(RunError::Interrupted),
+    };
     Ok(Outcome {
-        success: status.is_some_and(|status| status.success()),
-        exit_code: status.and_then(|status| status.code()),
-        timed_out: status.is_none(),
+        success,
+        exit_code,
+        timed_out,
         duration: started.elapsed(),
     })
+}
+
+/// Set by the interrupt handler while a verification command runs, so [`run`] stops it.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a verification command runs. Without one, the interrupt handler ends Jidoka at once.
+static COMMAND_RUNS: AtomicBool = AtomicBool::new(false);
+
+/// Installs, once per process, the handler for Ctrl-C and termination (SIGINT, SIGTERM and SIGHUP on Linux;
+/// Ctrl-C, Ctrl-Break and closing the console on Windows).
+///
+/// The command runs in its own process group on Linux, out of reach of the terminal's Ctrl-C, so Jidoka
+/// catches the interrupt and stops the command itself. While no command runs, the handler ends Jidoka with
+/// [`INTERRUPTED_EXIT_CODE`], as the interrupt would have without a handler.
+fn handle_interrupts() -> Result<(), String> {
+    static INSTALLED: OnceLock<Result<(), String>> = OnceLock::new();
+    INSTALLED
+        .get_or_init(|| {
+            ctrlc::set_handler(|| {
+                if COMMAND_RUNS.load(Ordering::SeqCst) {
+                    INTERRUPTED.store(true, Ordering::SeqCst);
+                } else {
+                    process::exit(INTERRUPTED_EXIT_CODE);
+                }
+            })
+            .map_err(|error| format!("the handler for Ctrl-C could not be installed: {error}"))
+        })
+        .clone()
 }
 
 /// Starts `program` with `args` in `working_dir` with stdin closed and stdout and stderr going to the new
@@ -256,28 +317,41 @@ fn resolve_program(program: &str, working_dir: &Path) -> PathBuf {
     }
 }
 
-/// Waits for `child` to exit; returns `None` after killing it, and the programs it started, when it is still
-/// running at `timeout`.
-fn wait_with_timeout(child: &mut Child, timeout: Duration) -> io::Result<Option<ExitStatus>> {
+/// How a started command ended.
+#[derive(Debug)]
+enum Ended {
+    Exited(ExitStatus),
+    TimedOut,
+    Interrupted,
+}
+
+/// Waits for `child` to exit. When it still runs at `timeout`, or once `interrupted` is set, it is killed
+/// with the programs it started.
+fn wait(child: &mut Child, timeout: Duration, interrupted: &AtomicBool) -> io::Result<Ended> {
     let deadline = Instant::now() + timeout;
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+            return Ok(Ended::Exited(status));
         }
-        if Instant::now() >= deadline {
-            kill_tree(child)?;
-            child.wait()?;
-            return Ok(None);
-        }
-        thread::sleep(POLL_INTERVAL);
+        let ended = if interrupted.load(Ordering::SeqCst) {
+            Ended::Interrupted
+        } else if Instant::now() >= deadline {
+            Ended::TimedOut
+        } else {
+            thread::sleep(POLL_INTERVAL);
+            continue;
+        };
+        kill_tree(child)?;
+        child.wait()?;
+        return Ok(ended);
     }
 }
 
 /// Gives the command its own process group on Linux, so that at the timeout the group can be killed with
 /// everything the command started, such as the `cargo test` a verification script runs.
 ///
-/// The terminal sends Ctrl-C only to its foreground process group, so it no longer reaches the command:
-/// when Jidoka itself is interrupted, the command keeps running until it ends on its own.
+/// The terminal sends Ctrl-C only to its foreground process group, which the command is no longer in, so
+/// Jidoka catches the interrupt and kills the group itself; see [`handle_interrupts`].
 #[cfg(unix)]
 fn start_in_own_group(command: &mut Command) {
     use std::os::unix::process::CommandExt;

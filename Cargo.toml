@@ -19,6 +19,7 @@ time = { version = "0.3", features = ["parsing"] }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 tempfile = "3"
 toml = { version = "0.8.23", default-features = false, features = ["parse"] }
+ctrlc = { version = "3.5.3", features = ["termination"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

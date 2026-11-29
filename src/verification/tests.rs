@@ -231,18 +231,11 @@ fn eventually(mut condition: impl FnMut() -> bool) -> bool {
     true
 }
 
-#[test]
-fn timeout_also_kills_the_programs_the_command_started() {
-    let dir = tempfile::tempdir().unwrap();
-    let pid_file = dir.path().join("grandchild.pid");
+/// Starts [`command_with_grandchild`] in `dir`; returns the command and the grandchild's process ID.
+fn start_with_grandchild(dir: &Path) -> (Child, u32) {
+    let pid_file = dir.join("grandchild.pid");
     let command = command_with_grandchild(&pid_file);
-    let mut child = start(
-        &command[0],
-        &command[1..],
-        dir.path(),
-        &dir.path().join("verify.log"),
-    )
-    .unwrap();
+    let mut child = start(&command[0], &command[1..], dir, &dir.join("verify.log")).unwrap();
     let mut grandchild = None;
     eventually(|| {
         grandchild = fs::read_to_string(&pid_file)
@@ -250,21 +243,55 @@ fn timeout_also_kills_the_programs_the_command_started() {
             .and_then(|text| text.trim().parse::<u32>().ok());
         grandchild.is_some()
     });
+    let Some(grandchild) = grandchild else {
+        let _ = kill_tree(&mut child);
+        let _ = child.wait();
+        panic!("the command did not write its grandchild's process ID within 30s");
+    };
+    (child, grandchild)
+}
+
+/// Asserts that the grandchild `pid` stops; kills it when it does not, so the test leaves nothing running.
+fn assert_stopped(pid: u32, after: &str) {
+    if !eventually(|| !is_running(pid)) {
+        let pid_text = pid.to_string();
+        let _ = if cfg!(windows) {
+            Command::new("taskkill")
+                .args(["/F", "/PID", &pid_text])
+                .status()
+        } else {
+            Command::new("kill").args(["-KILL", &pid_text]).status()
+        };
+        panic!("the grandchild {pid} still runs 30s after {after}");
+    }
+}
+
+#[test]
+fn timeout_also_kills_the_programs_the_command_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut child, grandchild) = start_with_grandchild(dir.path());
 
     // A zero timeout kills at once, as `run` does when the real timeout has passed.
-    let status = wait_with_timeout(&mut child, Duration::ZERO).unwrap();
-    let grandchild =
-        grandchild.expect("the command did not write its grandchild's process ID within 30s");
-    assert!(status.is_none(), "the command was not killed: {status:?}");
-    if !eventually(|| !is_running(grandchild)) {
-        let pid = grandchild.to_string();
-        let _ = if cfg!(windows) {
-            Command::new("taskkill").args(["/F", "/PID", &pid]).status()
-        } else {
-            Command::new("kill").args(["-KILL", &pid]).status()
-        };
-        panic!("the grandchild {grandchild} still runs 30s after the timeout");
-    }
+    let ended = wait(&mut child, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    assert!(
+        matches!(ended, Ended::TimedOut),
+        "the command was not killed: {ended:?}"
+    );
+    assert_stopped(grandchild, "the timeout");
+}
+
+#[test]
+fn interrupt_kills_the_command_and_the_programs_it_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut child, grandchild) = start_with_grandchild(dir.path());
+
+    // The flag is what the Ctrl-C handler sets; the test sets it instead of signalling its own process.
+    let ended = wait(&mut child, Duration::from_secs(120), &AtomicBool::new(true)).unwrap();
+    assert!(
+        matches!(ended, Ended::Interrupted),
+        "the command was not stopped: {ended:?}"
+    );
+    assert_stopped(grandchild, "the interrupt");
 }
 
 #[test]
@@ -277,7 +304,10 @@ fn unknown_program_is_an_error() {
         Duration::from_secs(60),
     )
     .unwrap_err();
-    assert!(error.contains("jidoka-no-such-program"), "{error}");
+    let RunError::Failed(message) = error else {
+        panic!("expected a failure to start, got {error:?}");
+    };
+    assert!(message.contains("jidoka-no-such-program"), "{message}");
 }
 
 #[test]
