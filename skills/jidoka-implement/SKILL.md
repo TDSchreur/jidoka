@@ -1,6 +1,6 @@
 ---
 name: jidoka-implement
-description: "Implement the result of /jidoka-to-spec and /jidoka-to-tickets in code, using jidoka-tdd when project instructions allow test-first work. Use for the Build stage of jidoka-full, or when test-first implementation of a spec and tickets is requested."
+description: "Implement the result of /jidoka-to-spec and /jidoka-to-tickets in code, using jidoka-tdd when project instructions allow test-first work. Use for the Build stage of jidoka-full, or when test-first implementation of a spec and tickets is requested. For implementation without test-first cycles use jidoka-implement-fast or jidoka-implement-balanced."
 disable-model-invocation: true
 ---
 

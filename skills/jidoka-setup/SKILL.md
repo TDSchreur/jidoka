@@ -1,6 +1,6 @@
 ---
 name: jidoka-setup
-description: "Configure this repo for the engineering skills: set up its issue tracker, triage label vocabulary, domain doc layout, and verification commands. Run once before first use of the other engineering skills."
+description: "Configure this repo for the engineering skills: set up its issue tracker, triage label vocabulary, domain doc layout, and verification commands. Run once per clone before first use of the other engineering skills; also moves an older committed setup (docs/agents, root jidoka.toml) into the uncommitted .jidoka folder."
 disable-model-invocation: true
 ---
 
