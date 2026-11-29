@@ -10,8 +10,8 @@ use crate::{
 use std::fs;
 use tempfile::TempDir;
 
-/// A committed repository with `jidoka.toml` holding `config` (none when `None`), a Build run on it and a
-/// logs folder outside it.
+/// A repository whose worktree has no `jidoka.toml`: the config (none when `None`) is in `.jidoka/` of a
+/// separate main checkout the run records, as for a linked worktree. A Build run and a logs folder outside it.
 struct Project {
     dir: TempDir,
     run: Run,
@@ -23,13 +23,15 @@ impl Project {
         let repo = dir.path().join("repo");
         fs::create_dir(&repo).unwrap();
         run_git(&repo, &["init", "-q"]);
+        let main = dir.path().join("main");
+        fs::create_dir_all(main.join(".jidoka")).unwrap();
         if let Some(config) = config {
-            fs::write(repo.join("jidoka.toml"), config).unwrap();
-            run_git(&repo, &["add", "jidoka.toml"]);
+            fs::write(main.join(".jidoka/jidoka.toml"), config).unwrap();
         }
         run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "Initial"]);
         let mut run = crate::run::gate::tests::run(Stage::Build);
         run.worktree = Some(repo.to_string_lossy().into_owned());
+        run.repository = Some(main.to_string_lossy().into_owned());
         Self { dir, run }
     }
 
@@ -128,7 +130,10 @@ fn a_failing_command_is_recorded_and_the_command_exits_non_zero_with_the_log_tai
 fn without_a_command_or_with_uncommitted_changes_nothing_runs_or_is_recorded() {
     let mut missing = Project::new(None);
     let error = missing.verify(Gate::Verified).unwrap_err();
-    assert!(error.contains("jidoka.toml does not exist"), "{error}");
+    assert!(
+        error.contains(".jidoka/jidoka.toml does not exist"),
+        "{error}"
+    );
     assert!(error.contains("[verify]"), "{error}");
 
     let mut dirty = Project::new(Some(PASSES));

@@ -245,29 +245,33 @@ fn a_fresh_run_gets_a_worktree_from_the_fetched_base_and_records_it() {
     assert_eq!(created[0].2.as_deref(), project.repo.to_str());
 }
 
-fn gitignore_of(worktree: &str) -> Option<String> {
-    fs::read_to_string(Path::new(worktree).join(".gitignore")).ok()
+fn exclude_of(project: &Project) -> Option<String> {
+    fs::read_to_string(project.repo.join(".git/info/exclude")).ok()
 }
 
 #[test]
-fn begin_creates_a_gitignore_with_the_jidoka_and_scratch_folders() {
+fn begin_excludes_the_jidoka_and_scratch_folders_without_touching_the_worktree() {
     let project = Project::new();
     let api = FakeApi::default();
     let begun = begin(&project.repo, &options("Ignore"), &api, None, None).unwrap();
-    assert_eq!(
-        gitignore_of(&begun.worktree).as_deref(),
-        Some(".jidoka/\n.scratch/\n")
+    assert_eq!(begun.exclude_added, [".jidoka/", ".scratch/"]);
+    assert!(
+        exclude_of(&project)
+            .unwrap()
+            .ends_with(".jidoka/\n.scratch/\n")
     );
-    // Only the new file differs from the base.
+    // Nothing differs from the base: no .gitignore was written or needs committing.
     assert_eq!(
         git(Path::new(&begun.worktree), &["status", "--porcelain"]),
-        "?? .gitignore"
+        ""
     );
+    // A second run adds nothing.
+    let again = begin(&project.repo, &options("Ignore again"), &api, None, None).unwrap();
+    assert!(again.exclude_added.is_empty());
 }
 
-// Creating symlinks on Windows needs a privilege that CI and users often lack, so this runs on Unix only.
 #[test]
-fn a_blocked_begin_leaves_no_gitignore_and_the_retry_resumes() {
+fn a_blocked_begin_leaves_no_exclude_entries_and_the_retry_resumes() {
     let project = Project::new();
     let mut failing = options("Retry me");
     failing.branch = Some("retry-me".into());
@@ -280,7 +284,11 @@ fn a_blocked_begin_leaves_no_gitignore_and_the_retry_resumes() {
         None,
     ));
     assert!(!project.worktrees.join("retry-me").exists());
-    assert!(!project.repo.join(".gitignore").exists());
+    assert!(
+        !exclude_of(&project)
+            .unwrap_or_default()
+            .contains(".jidoka/")
+    );
     let api = api_with_run("Retry me");
     let begun = begin(
         &project.repo,
@@ -290,7 +298,7 @@ fn a_blocked_begin_leaves_no_gitignore_and_the_retry_resumes() {
         None,
     )
     .unwrap();
-    assert!(gitignore_of(&begun.worktree).is_some());
+    assert_eq!(begun.exclude_added, [".jidoka/", ".scratch/"]);
 }
 
 #[test]

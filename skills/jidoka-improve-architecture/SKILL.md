@@ -71,7 +71,7 @@ Side effects happen inline as decisions crystallize; load the `jidoka-domain-mod
 
 ### 4. File the spec
 
-When the user confirms the deepened design, write it as a spec (use the `jidoka-to-spec` skill's template if available) and publish it to the project's configured issue tracker, as the docs from setup describe (for example `docs/agents/issue-tracker.md`). Mention the glossary terms and ADRs it relies on.
+When the user confirms the deepened design, write it as a spec (use the `jidoka-to-spec` skill's template if available) and publish it to the project's configured issue tracker, as `.jidoka/agents/issue-tracker.md` describes. Mention the glossary terms and ADRs it relies on.
 
 If no tracker is configured, give the spec in the chat and say how to set one up with `jidoka-setup`.
 
