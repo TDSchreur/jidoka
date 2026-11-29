@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 This skill takes the current conversation context and codebase understanding and produces a spec. Do not interview the user; the conversation and codebase already hold the answers, so just synthesize what you already know.
 
-The issue tracker and triage label vocabulary should have been provided to you. If not, tell the user to run `/jidoka-setup`.
+The issue tracker and triage label vocabulary are described in `.jidoka/agents/issue-tracker.md` and `.jidoka/agents/triage-labels.md` in the project's main checkout (a run's worktree has a copy). If they are missing, tell the user to run `/jidoka-setup`.
 
 ## Process
 

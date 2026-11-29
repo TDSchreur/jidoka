@@ -741,7 +741,7 @@ mod tests {
             .split_once("An Azure Boards tracker needs")
             .expect("setup has an Azure Boards part");
         assert!(azure.contains("is missing, stop and tell the user"));
-        assert!(azure.contains("partial `docs/agents/issue-tracker.md`"));
+        assert!(azure.contains("partial `.jidoka/agents/issue-tracker.md`"));
     }
 
     #[test]
