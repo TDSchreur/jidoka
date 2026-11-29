@@ -218,7 +218,7 @@ impl crate::cli::Command for GateCommand {
                 )
                 .into()),
                 _ => Err(format!(
-                    "{name} takes no options: Jidoka runs the verification command from jidoka.toml and writes the evidence itself; run `jidoka run gate {id} {name}`"
+                    "{name} takes no options: Jidoka runs the verification command from .jidoka/jidoka.toml and writes the evidence itself; run `jidoka run gate {id} {name}`"
                 )
                 .into()),
             };

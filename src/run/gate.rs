@@ -137,10 +137,10 @@ impl Gate {
                 r#"list tickets with `jidoka run update <id> --ticket "<ref> <title>"` and mark them done with `--ticket-status <ref>=done`, or declare `--unticketed`"#
             }
             Self::Verified => {
-                "commit the candidate and run `jidoka run gate <id> verified`, which runs the project's verification command from jidoka.toml"
+                "commit the candidate and run `jidoka run gate <id> verified`, which runs the project's verification command from .jidoka/jidoka.toml"
             }
             Self::TicketsVerified => {
-                "mark the listed ticket in progress or declare unticketed work, commit it, then run `jidoka run gate <id> tickets-verified`, which runs the project's verification command from jidoka.toml"
+                "mark the listed ticket in progress or declare unticketed work, commit it, then run `jidoka run gate <id> tickets-verified`, which runs the project's verification command from .jidoka/jidoka.toml"
             }
             Self::ChecksRecorded => {
                 "record each result with `jidoka run gate <id> checks-recorded pass --check <name>`"

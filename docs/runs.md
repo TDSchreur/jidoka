@@ -145,7 +145,7 @@ Run responses and `runs.json` include the stored metadata and `updated_at`, a se
 
 ### Verification command
 
-A project names its verification in a committed `jidoka.toml` at the repository root:
+A project names its verification in `.jidoka/jidoka.toml` in its main checkout. `.jidoka/` is never committed (`/jidoka-setup` keeps it out of git through `.git/info/exclude`), so linked run worktrees have no copy: Jidoka reads the file from the main checkout the run records.
 
 ```toml
 [verify]
@@ -160,7 +160,7 @@ Each command is an argument array that Jidoka starts directly, without a shell, 
 
 1. checks that the run is running and the gate applies (`tickets-verified` only in Full Build with a ticket in progress or unticketed work);
 2. refuses a worktree with uncommitted changes, tracked or untracked (ignored files do not count), so the recorded commit is exactly what was verified;
-3. refuses when `jidoka.toml` or its `[verify] command` is missing, and prints the expected shape; nothing is recorded;
+3. refuses when `.jidoka/jidoka.toml` or its `[verify] command` is missing, and prints the expected shape; nothing is recorded;
 4. runs the command in the run's worktree with stdin closed, and writes stdout and stderr to a new log file in `logs/<run-id>/` in the [data folder](../README.md#where-runs-are-stored);
 5. discards the result when the worktree HEAD changed while it ran;
 6. records pass or fail from the exit status, bound to that commit, with the command, exit status, duration and log path as evidence.

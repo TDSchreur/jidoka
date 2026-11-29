@@ -38,7 +38,8 @@ fn install_skills(root: &Path) {
     }
 }
 
-const AGENTS_MD: &str = "# Project\n\n## Commands\n\n- Test: `cargo test`\n- Lint: `cargo clippy -- -D warnings`\n\n## Agent skills\n\nSee docs.\n";
+const AGENTS_MD: &str =
+    "# Project\n\n## Commands\n\n- Test: `cargo test`\n- Lint: `cargo clippy -- -D warnings`\n";
 
 impl World {
     /// A ready project (repository, origin, base branch, setup docs, commands) with `cargo` on PATH and nothing else.
@@ -65,11 +66,11 @@ impl World {
                 "refs/remotes/origin/develop",
             ],
         );
-        fs::create_dir_all(dir.join("docs/agents")).unwrap();
-        fs::write(dir.join("docs/agents/issue-tracker.md"), "tracker").unwrap();
+        fs::create_dir_all(dir.join(".jidoka/agents")).unwrap();
+        fs::write(dir.join(".jidoka/agents/issue-tracker.md"), "tracker").unwrap();
         fs::write(dir.join("AGENTS.md"), AGENTS_MD).unwrap();
         fs::write(
-            dir.join("jidoka.toml"),
+            dir.join(".jidoka/jidoka.toml"),
             "[verify]\ncommand = [\"cargo\", \"test\"]\n",
         )
         .unwrap();
@@ -137,7 +138,7 @@ fn a_missing_or_wrong_verify_command_warns_with_the_fix_but_does_not_block() {
             .contains("`cargo test`")
     );
     for contents in [None, Some("[verify]\nticket = [\"cargo\", \"test\"]\n")] {
-        let path = world.project.path().join("jidoka.toml");
+        let path = world.project.path().join(".jidoka/jidoka.toml");
         match contents {
             None => fs::remove_file(&path).unwrap(),
             Some(text) => fs::write(&path, text).unwrap(),

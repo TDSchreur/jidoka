@@ -41,7 +41,7 @@ pub(crate) fn runs_verification(gate: Gate) -> bool {
 /// Runs the verification for `gate` on the worktree of `run` and hands the result to `send`, which records it.
 ///
 /// Nothing runs or is recorded when the gate does not apply, the worktree has uncommitted changes or
-/// `jidoka.toml` names no command. The log goes to a new file in `logs`. The result is bound to the HEAD
+/// `.jidoka/jidoka.toml` names no command. The log goes to a new file in `logs`. The result is bound to the HEAD
 /// read before the command started and is discarded when HEAD changed meanwhile. When Jidoka is interrupted
 /// while the command runs, the command is stopped and Jidoka exits with
 /// [`verification::INTERRUPTED_EXIT_CODE`] without recording anything.
@@ -64,7 +64,9 @@ pub(crate) fn verify_and_record(
             .ok_or("Record the run's worktree first")?,
     );
     require_clean(worktree, git)?;
-    let config = verification::read_config(worktree)?;
+    // `.jidoka/` is not committed, so the worktree has none: read the main checkout's.
+    let setup = run.repository.as_deref().map_or(worktree, Path::new);
+    let config = verification::read_config(setup)?;
     let scope = if gate == Gate::TicketsVerified {
         Scope::Ticket
     } else {

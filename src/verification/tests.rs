@@ -12,7 +12,10 @@ fn argv(words: &[&str]) -> Vec<String> {
 fn missing_file_names_the_file_and_shows_the_shape() {
     let dir = tempfile::tempdir().unwrap();
     let error = read_config(dir.path()).unwrap_err();
-    assert!(error.contains("jidoka.toml does not exist"), "{error}");
+    assert!(
+        error.contains(".jidoka/jidoka.toml does not exist"),
+        "{error}"
+    );
     assert!(error.contains("[verify]"), "{error}");
 }
 

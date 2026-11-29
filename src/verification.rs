@@ -1,4 +1,4 @@
-//! The project's verification command: read from the committed `jidoka.toml` and run without a shell, with its
+//! The project's verification command: read from `.jidoka/jidoka.toml` in the main checkout (never committed) and run without a shell, with its
 //! output in a log file and a timeout. Interrupting Jidoka while it runs stops the command too.
 
 use crate::program::{program_in, program_on_path};
@@ -17,8 +17,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The file at the repository root that names the verification command.
-pub(crate) const CONFIG_FILE: &str = "jidoka.toml";
+/// The file in the main checkout that names the verification command. `.jidoka/` is kept out of git, so
+/// linked worktrees do not have it: read it from the checkout the run belongs to.
+pub(crate) const CONFIG_FILE: &str = ".jidoka/jidoka.toml";
 
 /// How long verification may run when `timeout-minutes` is not set: long enough for a full build and test
 /// run, short enough that a hanging command does not block a run for hours.
@@ -31,7 +32,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// The exit status of a Jidoka that was interrupted: 128 plus the number of SIGINT, as shells report it.
 pub(crate) const INTERRUPTED_EXIT_CODE: i32 = 130;
 
-/// The shape of `jidoka.toml`, shown when the file is missing or wrong.
+/// The shape of `.jidoka/jidoka.toml`, shown when the file is missing or wrong.
 const EXPECTED_SHAPE: &str = r#"Expected shape (commands are argument arrays, started without a shell):
 
 [verify]
@@ -103,7 +104,7 @@ struct VerifySection {
     windows_ticket: Option<Vec<String>>,
 }
 
-/// Reads the `[verify]` settings from `jidoka.toml` in `dir`.
+/// Reads the `[verify]` settings from `.jidoka/jidoka.toml` in `dir`, the main checkout.
 ///
 /// # Errors
 ///
@@ -115,8 +116,8 @@ pub(crate) fn read_config(dir: &Path) -> Result<VerifyConfig, String> {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Err(format!(
-                "{} does not exist, so Jidoka does not know how to verify this project. Commit it at the \
-                 repository root.\n\n{EXPECTED_SHAPE}",
+                "{} does not exist, so Jidoka does not know how to verify this project. Run /jidoka-setup \
+                 in the main checkout, or create the file there; `.jidoka/` is not committed.\n\n{EXPECTED_SHAPE}",
                 path.display()
             ));
         }
