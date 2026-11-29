@@ -28,8 +28,8 @@ jidoka pr sync <run-id> [--base <branch>] [--json]
 | --- | ---: | --- |
 | `current` | 0 | The branch already contains `origin/<base>`. Commits of yours that are not pushed are reported and left alone. |
 | `pushed` | 2 | The base was merged with a normal merge commit, it touched none of the change's own files, the branch had nothing that was not pushed yet, and the merge was pushed. Watch CI again with `jidoka pr wait`. |
-| `needs-verification` | 3 | The base merged cleanly, but it touched files of the change (listed), or the branch has commits that are not pushed yet, or it was never pushed. The merge is not pushed: rerun the project's verification on the merged code, then push. |
-| `conflict` | 4 | The merge conflicts and is left in progress, with the conflicting files listed. Resolve them, rerun the verification, commit and push. |
+| `needs-verification` | 3 | The base merged cleanly, but it touched files of the change (listed), or the branch has commits that are not pushed yet, or it was never pushed. The merge is not pushed: run `jidoka run gate <run-id> verified` on the merged code, then push. |
+| `conflict` | 4 | The merge conflicts and is left in progress, with the conflicting files listed. Resolve them, commit, run `jidoka run gate <run-id> verified` and push. |
 
 Exit status 1 is a problem with what to do.
 

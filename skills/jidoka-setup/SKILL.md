@@ -11,7 +11,7 @@ Scaffold the per-repo configuration that the engineering skills assume:
 - **Issue tracker**: where issues live (GitHub by default; Azure Boards and local markdown are the other two)
 - **Triage labels**: the strings used for the five canonical triage roles
 - **Domain docs**: where `GLOSSARY.md` and ADRs live, and the consumer rules for reading them
-- **Verification**: the project checks to run before merging
+- **Verification**: the project checks to run before merging, and the `jidoka.toml` that tells Jidoka which command its verification gates run
 
 This is a prompt-driven skill, not a deterministic script. Explore, present what you found, confirm with the user, then write.
 
@@ -26,6 +26,7 @@ Look at the current repo to understand its starting state. Read whatever exists;
 - `GLOSSARY.md` and `GLOSSARY-MAP.md` at the repo root, and the legacy `CONTEXT.md` / `CONTEXT-MAP.md`. If a legacy file exists, offer to `git mv` it to its `GLOSSARY` name and rewrite those names in `docs/agents/domain.md`.
 - `docs/adr/` and any `src/*/docs/adr/` directories
 - `docs/agents/`: does this skill's prior output already exist?
+- `jidoka.toml` at the repo root: does it already have a `[verify]` table?
 - `.scratch/`: a sign that a local-markdown issue tracker convention is already in use
 - Is the `jidoka-triage` skill installed? (a `jidoka-triage` skill folder alongside this one, or `jidoka-triage` in your available skills.) This decides whether Section B runs at all.
 - Verification instructions in agent instructions, contributing docs, build files and CI: which commands check formatting, linting, tests and other required checks? Distinguish quick checks from the full pre-merge verification.
@@ -79,11 +80,20 @@ Offer **multi-context** (a root `GLOSSARY-MAP.md` pointing to per-context `GLOSS
 
 Present the checks found during exploration and recommend the complete set required before merging, including any relevant platform-specific checks. Ask the user to confirm or correct them. If none can be inferred, ask the user which commands to run; do not invent commands. If the user has no verification commands, explain that Doctor will report them missing and continue without creating an empty section.
 
+Then offer to create `jidoka.toml` at the repo root, recommending **yes**. When the file already exists, read its `[verify]` table first and compare it with the checks you found: keep it when it still matches, and otherwise propose only the specific changes, never a replacement. Jidoka's `verified` and `tickets-verified` gates run these commands themselves and refuse to pass without them. Propose:
+
+- `command`: the full pre-merge verification;
+- `ticket`: a quicker check for one ticket, only when the project has one (otherwise the full command is used);
+- `windows-command` and `windows-ticket`: only when verification differs on Windows.
+
+Each command is an argument array, such as `["make", "check"]`, started directly without a shell, so `&&`, pipes and redirects do not work. When the verification is several commands, point it at the project's own script or task-runner target that runs them all; if there is none, ask before creating one. Optionally set `timeout-minutes` (default 30). Skip the file when the user has no verification command, and say that the verification gates will refuse until it exists.
+
 ### 3. Confirm and edit
 
 Show the user a draft of:
 
 - The agreed `## Commands` section or changes to it, if any
+- The `jidoka.toml` `[verify]` table, or the changes to an existing one, if the user agreed to it
 - The `## Agent skills` block to add to whichever of `CLAUDE.md` / `AGENTS.md` is being edited (see step 4 for selection rules)
 - The contents of `docs/agents/issue-tracker.md`, `docs/agents/domain.md`, and `docs/agents/triage-labels.md` (the last only when `jidoka-triage` is installed)
 
@@ -102,6 +112,16 @@ Never create `AGENTS.md` when `CLAUDE.md` already exists (or vice versa); always
 If an `## Agent skills` block already exists in the chosen file, update its contents in-place rather than appending a duplicate. Don't overwrite user edits to the surrounding sections.
 
 Record the agreed verification commands under `## Commands` in `AGENTS.md` if it exists, otherwise in the chosen instruction file. Doctor reads `AGENTS.md` first when both files exist. Put one command per bullet in inline code (for example, `- Test: ` followed by the command in backticks). Distinguish quick checks from full pre-merge verification when applicable. Preserve existing instructions and unrelated commands; update an existing section in place instead of adding a duplicate. Doctor reads command snippets in bullets under this heading, so keep explanatory inline code out of those bullets. If the user provided no commands, leave the section unchanged.
+
+Write the agreed `jidoka.toml` at the repo root, or apply only the agreed changes to an existing one, for example:
+
+```toml
+[verify]
+command = ["make", "check"]
+ticket = ["make", "check-quick"]
+```
+
+The file holds only the `[verify]` table, and Jidoka refuses unknown keys. It must be committed: Jidoka reads it from the run's worktree.
 
 The block:
 
@@ -135,4 +155,4 @@ Then write the docs files using the seed templates in this skill folder as a sta
 
 ### 5. Done
 
-Tell the user the setup is complete, where the verification commands were recorded, and which engineering skills will now read from these files. If no commands were provided, mention that verification remains unconfigured. Mention they can edit `docs/agents/*.md` directly later; re-running this skill is only necessary if they want to switch issue trackers or restart from scratch.
+Tell the user the setup is complete, where the verification commands were recorded, and which engineering skills will now read from these files. If no commands were provided, mention that verification remains unconfigured. Say whether `jidoka.toml` was written, and that it needs to be committed before a run can pass its verification gates. Mention they can edit `docs/agents/*.md` directly later; re-running this skill is only necessary if they want to switch issue trackers or restart from scratch.

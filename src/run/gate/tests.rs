@@ -316,7 +316,7 @@ fn full_run_walks_stages_and_rework_with_ticket_verification() {
         next["instructions"]
             .as_str()
             .unwrap()
-            .contains("tickets-verified pass")
+            .contains("jidoka run gate <id> tickets-verified")
     );
     for (reference, commit) in [
         ("https://example.com/1", "abc1234"),
