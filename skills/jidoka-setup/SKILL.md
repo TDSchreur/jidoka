@@ -28,7 +28,7 @@ Look at the current repo to understand its starting state. Read whatever exists;
 - `GLOSSARY.md` and `GLOSSARY-MAP.md` at the repo root, and the legacy `CONTEXT.md` / `CONTEXT-MAP.md`. If a legacy file exists, offer to `git mv` it to its `GLOSSARY` name and rewrite those names in `.jidoka/agents/domain.md`.
 - `docs/adr/` and any `src/*/docs/adr/` directories
 - `.jidoka/`: does this skill's output already exist (`.jidoka/agents/`, `.jidoka/jidoka.toml`)? Does `.git/info/exclude` already list it? Resolve the clone's file with `git rev-parse --path-format=absolute --git-path info/exclude`.
-- **An older layout** that committed its output: `docs/agents/*.md`, a `jidoka.toml` at the repo root, an `## Agent skills` section in `AGENTS.md` or `CLAUDE.md`, and `.jidoka/` or `.scratch/` lines in `.gitignore`. Section E migrates it.
+- **An older layout** that committed its output: `docs/agents/*.md`, a `jidoka.toml` at the repo root, an `## Agent skills` section in `AGENTS.md` or `CLAUDE.md`, and `.jidoka/` or `.scratch/` lines in `.gitignore`. [migrate-older-layout.md](./migrate-older-layout.md) migrates it (step 4).
 - `.jidoka/jidoka.toml`, or an older `jidoka.toml` at the repo root: does it already have a `[verify]` table?
 - `.scratch/`: a sign that a local-markdown issue tracker convention is already in use
 - Is the `jidoka-triage` skill installed? (a `jidoka-triage` skill folder alongside this one, or `jidoka-triage` in your available skills.) This decides whether Section B runs at all.
@@ -98,21 +98,13 @@ Show the user a draft of:
 - The agreed `## Commands` section or changes to it, if any
 - The `.jidoka/jidoka.toml` `[verify]` table, or the changes to an existing one, if the user agreed to it
 - The contents of `.jidoka/agents/issue-tracker.md`, `.jidoka/agents/domain.md`, and `.jidoka/agents/triage-labels.md` (the last only when `jidoka-triage` is installed)
-- When Section E applies, the list of moves and removals it will make
+- When step 4 applies, the list of moves and removals it will make
 
 Let them edit before writing.
 
-### 4. Migrate an older layout (Section E)
+### 4. Migrate an older layout
 
-Run this before writing, when exploration found an older layout that committed its output. Present the changes, get a yes, then:
-
-1. Copy each `docs/agents/*.md` to `.jidoka/agents/` with a plain file copy or `mv` (keep the content; it is the user's), then remove the old paths from the repo with `git rm`. Never use `git mv`: it stages the new path, and git tracks it even when an ignore rule matches. Remove `docs/agents/` when it is empty. Keep a file that is not Jidoka's own where it is and say so.
-2. Move a root `jidoka.toml` to `.jidoka/jidoka.toml` the same way (copy, then `git rm` the old path), merging with what Section D agreed.
-3. Remove the `## Agent skills` section from `AGENTS.md` or `CLAUDE.md`: from its heading, with every sub-section it has, up to the next `## ` heading or the end of the file. Leave everything else in the file alone.
-4. Offer to remove the `.jidoka/` and `.scratch/` lines that earlier runs added to `.gitignore`. `jidoka run begin` adds both to `.git/info/exclude` the next time a run starts, so do not add `.scratch/` yourself; Section D already covers `.jidoka/`.
-5. Check that `git ls-files .jidoka` prints nothing; if it lists a file, run `git rm --cached` on it. Leave these removals staged or modified but **uncommitted**, and tell the user to commit them on a branch of their choosing: other clones keep the old files until then, and the base branch is not this skill's to change.
-
-Nothing in Jidoka reads the old paths any more, so re-running this skill is the whole migration.
+Only when exploration found an older layout that committed its output, read [migrate-older-layout.md](./migrate-older-layout.md) and follow it before writing. On a clean repo, skip this step.
 
 ### 5. Write
 
@@ -144,4 +136,4 @@ This skill no longer writes an `## Agent skills` section: the engineering skills
 
 ### 6. Done
 
-Tell the user the setup is complete, that its output is in `.jidoka/` (kept out of git through `.git/info/exclude`, so there is nothing to commit), where the verification commands were recorded, and which engineering skills will now read from these files. If Section E ran, list what it moved and removed and remind the user to commit those removals. If no commands were provided, mention that verification remains unconfigured. Mention they can edit `.jidoka/agents/*.md` directly later; re-running this skill is only necessary if they want to switch issue trackers or restart from scratch, and each clone that uses Jidoka runs it once.
+Tell the user the setup is complete, that its output is in `.jidoka/` (kept out of git through `.git/info/exclude`, so there is nothing to commit), where the verification commands were recorded, and which engineering skills will now read from these files. If step 4 ran, list what it moved and removed and remind the user to commit those removals. If no commands were provided, mention that verification remains unconfigured. Mention they can edit `.jidoka/agents/*.md` directly later; re-running this skill is only necessary if they want to switch issue trackers or restart from scratch, and each clone that uses Jidoka runs it once.
