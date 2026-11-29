@@ -130,10 +130,10 @@ pub(crate) struct Begun {
     pub(crate) branch: String,
     pub(crate) base: String,
     pub(crate) base_commit: String,
-    /// The entries `begin` added to the worktree's `.gitignore`.
-    pub(crate) gitignore_added: Vec<String>,
-    /// Why `.gitignore` could not be updated; the run itself is fine.
-    pub(crate) gitignore_warning: Option<String>,
+    /// The entries `begin` added to the clone's `.git/info/exclude`.
+    pub(crate) exclude_added: Vec<String>,
+    /// Why the exclude file could not be updated; the run itself is fine.
+    pub(crate) exclude_warning: Option<String>,
     /// Set when this agent session is already recorded on another run; the run itself is fine.
     pub(crate) session_warning: Option<String>,
 }
@@ -169,19 +169,28 @@ const MAX_REASON_CHARS: usize = 300;
 const MAX_NAME_SUFFIX: u32 = 99;
 /// A derived branch name is cut to this length, so it stays short to type and read.
 const MAX_NAME_CHARS: usize = 40;
-/// What every run's worktree keeps out of git: Jidoka's own folder and the local tracker.
+/// What every run keeps out of git: Jidoka's own folder and the local tracker.
 const RUN_IGNORED: &[&str] = &[".jidoka/", ".scratch/"];
 
-/// Adds the run folders to the worktree's `.gitignore`: the entries added and, when the file could not be
-/// updated, a warning (the run itself is fine).
-fn ignore_run_folders(worktree: &Path) -> (Vec<String>, Option<String>) {
-    match ensure_ignored(worktree, RUN_IGNORED) {
+/// Adds the run folders to the clone's `.git/info/exclude`, which every worktree of it shares and which is never
+/// committed: the entries added and, when the file could not be updated, a warning (the run itself is fine).
+fn exclude_run_folders(worktree: &Path) -> (Vec<String>, Option<String>) {
+    let result = git::run(
+        worktree,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/exclude",
+        ],
+    )
+    .map_err(std::io::Error::other)
+    .and_then(|path| ensure_ignored(Path::new(&path), RUN_IGNORED));
+    match result {
         Ok(added) => (added, None),
         Err(error) => (
             Vec::new(),
-            Some(format!(
-                "Could not update the worktree's .gitignore: {error}"
-            )),
+            Some(format!("Could not update .git/info/exclude: {error}")),
         ),
     }
 }
@@ -373,16 +382,16 @@ pub(crate) fn begin(
             args.extend(session_options.iter().map(String::as_str));
             match api.workspace_ready(&run, &args) {
                 Ok(()) => {
-                    let (gitignore_added, gitignore_warning) =
-                        ignore_run_folders(Path::new(&workspace.worktree));
+                    let (exclude_added, exclude_warning) =
+                        exclude_run_folders(Path::new(&workspace.worktree));
                     Ok(Begun {
                         run,
                         worktree: workspace.worktree,
                         branch: workspace.branch,
                         base: workspace.base,
                         base_commit: workspace.base_commit,
-                        gitignore_added,
-                        gitignore_warning,
+                        exclude_added,
+                        exclude_warning,
                         session_warning,
                     })
                 }
@@ -751,13 +760,13 @@ pub(crate) fn render(begun: &Begun, plan: &str) -> String {
         shown(&begun.base_commit)
     );
     text.push_str(&format!("Plan: {}\n", shown(plan)));
-    if !begun.gitignore_added.is_empty() {
+    if !begun.exclude_added.is_empty() {
         text.push_str(&format!(
-            "Added to .gitignore (commit it with the first commit): {}\n",
-            begun.gitignore_added.join(", ")
+            "Added to .git/info/exclude (nothing to commit): {}\n",
+            begun.exclude_added.join(", ")
         ));
     }
-    if let Some(warning) = &begun.gitignore_warning {
+    if let Some(warning) = &begun.exclude_warning {
         text.push_str(&format!("Warning: {}\n", shown(warning)));
     }
     if let Some(warning) = &begun.session_warning {

@@ -48,7 +48,7 @@ Windows Defender sometimes flags the unsigned Windows build; see [what to do](do
 
    The command prints the dashboard URL (<http://127.0.0.1:4311>, or another port when 4311 is taken); open it to follow your runs.
 
-2. **Prepare a repository** once: in your project, ask your agent to run `/jidoka-setup`. It records the issue tracker and conventions the workflows use, and offers to create `jidoka.toml`, which names the verification command Jidoka runs before a run may move on ([Verification command](docs/runs.md#verification-command)). Commit it.
+2. **Prepare a repository** once: in your project, ask your agent to run `/jidoka-setup`. It records the issue tracker and conventions the workflows use in a `.jidoka/` folder, and offers to create `.jidoka/jidoka.toml`, which names the verification command Jidoka runs before a run may move on ([Verification command](docs/runs.md#verification-command)). `.jidoka/` is kept out of git through `.git/info/exclude`, so colleagues who do not use Jidoka see no Jidoka files and there is nothing to commit. An older setup that committed its files is moved there when you run the skill again.
 
 3. **Start a run.** Ask your agent to run `/jidoka` with your task, for example:
 
