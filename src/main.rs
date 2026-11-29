@@ -26,6 +26,7 @@ mod test_support;
 mod timestamps;
 mod token;
 mod usage;
+mod verification;
 
 use cli::{HELP, execute};
 use run::UPDATE_HELP;
@@ -78,7 +79,7 @@ fn run_cli() -> Result<u8, Box<dyn std::error::Error>> {
         ["run", "next", rest @ ..] if names(rest) => {
             return execute::<run::next::NextCommand>(rest);
         }
-        ["run", "gate", rest @ ..] if rest.len() >= 3 && names(rest) => {
+        ["run", "gate", rest @ ..] if rest.len() >= 2 && names(rest) => {
             return execute::<run::gate::GateCommand>(rest);
         }
         ["run", "advance", rest @ ..] if names(rest) => {

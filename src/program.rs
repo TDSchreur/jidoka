@@ -22,13 +22,20 @@ pub(crate) fn find_program(name: &str, path: &OsString) -> Option<PathBuf> {
 /// What to run for `az`. Windows starts only `az.exe` for a bare name, but the Azure CLI installs `az.cmd`,
 /// so the launcher found on `PATH` is used.
 pub(crate) fn az_program() -> PathBuf {
-    std::env::var_os("PATH").map_or_else(|| PathBuf::from("az"), |path| az_program_in(&path))
+    program_on_path("az")
 }
 
-fn az_program_in(path: &OsString) -> PathBuf {
-    find_program("az", path)
+/// What to run for the bare program `name`: the program found on `PATH` (so a Windows `.cmd` launcher
+/// starts), or `name` itself when none is found.
+pub(crate) fn program_on_path(name: &str) -> PathBuf {
+    std::env::var_os("PATH").map_or_else(|| PathBuf::from(name), |path| program_in(name, &path))
+}
+
+/// What to run for the bare program `name` when `PATH` is `path`; see [`program_on_path`].
+pub(crate) fn program_in(name: &str, path: &OsString) -> PathBuf {
+    find_program(name, path)
         .filter(|found| found.is_absolute())
-        .unwrap_or_else(|| PathBuf::from("az"))
+        .unwrap_or_else(|| PathBuf::from(name))
 }
 
 /// The extensions Windows runs, in `PATHEXT` order. A file without one, such as the Bash launcher

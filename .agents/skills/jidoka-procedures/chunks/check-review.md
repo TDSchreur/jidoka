@@ -12,8 +12,8 @@ When no actionable findings remain, record Check's gates; `jidoka run advance` r
 
 1. Record each completed check with `jidoka run gate <id> checks-recorded pass --check <name>`; use the names listed by `run next`.
 2. Record `jidoka run gate <id> no-actionable-findings pass`.
-3. Run the project's full verification on the clean, final reviewed commit and record it with `jidoka run gate <id> verified pass`. Finish can reuse this result while the checked code and relevant inputs remain unchanged.
+3. On the clean, final reviewed commit, run `jidoka run gate <id> verified`; Jidoka runs the project's verification and records the result. If it fails, fix the cause in a new commit, record the checks again on that commit and run the gate again. Finish can reuse a pass while the checked code and relevant inputs remain unchanged.
 
-Once the verification has passed, run the gate commands and `jidoka run advance` as one shell command joined with `&&`, so recording them costs a single turn.
+Run the gate commands, `verified` last, and `jidoka run advance` as one shell command joined with `&&`, so recording them costs a single turn and a failing verification stops before `advance`.
 
 Finish puts the review record in the pull request, so keep it short in the Check summary as well: each check that ran with its reviewed commit and outcome, the Reworks, the deferred Findings, and each skipped check with the reason.

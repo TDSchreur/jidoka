@@ -213,6 +213,13 @@ fn next_supplies_only_current_stage_and_routing_when_selected() {
             )));
             assert!(!next.instructions.contains("# Model routing"));
             assert!(!next.instructions.contains("No instructions for this stage"));
+            // Jidoka runs the verification for these gates; no stage asks the agent to report it.
+            for manual in ["verified pass", "verified fail"] {
+                assert!(
+                    !next.instructions.contains(manual),
+                    "{mode:?} {stage:?}: {manual}"
+                );
+            }
         }
     }
     let routed = build(&run(Mode::Balanced, Stage::Build, Some(routing()))).unwrap();
@@ -222,7 +229,11 @@ fn next_supplies_only_current_stage_and_routing_when_selected() {
 #[test]
 fn build_instructions_are_focused_and_full_explains_each_ticket_gate() {
     let output = build(&run(Mode::Full, Stage::Build, Some(routing()))).unwrap();
-    assert!(output.instructions.contains("tickets-verified pass"));
+    assert!(
+        output
+            .instructions
+            .contains("jidoka run gate <id> tickets-verified")
+    );
     assert!(
         output
             .instructions
