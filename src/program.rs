@@ -31,7 +31,8 @@ pub(crate) fn program_on_path(name: &str) -> PathBuf {
     std::env::var_os("PATH").map_or_else(|| PathBuf::from(name), |path| program_in(name, &path))
 }
 
-fn program_in(name: &str, path: &OsString) -> PathBuf {
+/// What to run for the bare program `name` when `PATH` is `path`; see [`program_on_path`].
+pub(crate) fn program_in(name: &str, path: &OsString) -> PathBuf {
     find_program(name, path)
         .filter(|found| found.is_absolute())
         .unwrap_or_else(|| PathBuf::from(name))

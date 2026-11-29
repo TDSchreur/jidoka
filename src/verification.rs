@@ -1,9 +1,10 @@
 //! The project's verification command: read from the committed `jidoka.toml` and run without a shell, with its
 //! output in a log file and a timeout. Interrupting Jidoka while it runs stops the command too.
 
-use crate::program::program_on_path;
+use crate::program::{program_in, program_on_path};
 use serde::Deserialize;
 use std::{
+    ffi::OsString,
     fs::{self, File},
     io,
     path::{Path, PathBuf},
@@ -310,10 +311,16 @@ fn create_log(log_path: &Path) -> io::Result<File> {
 /// What to start for `program`: a path with a folder in it, such as `scripts/verify`, is taken relative to
 /// the working directory; a bare name is looked up on `PATH` so Windows `.cmd` launchers start too.
 fn resolve_program(program: &str, working_dir: &Path) -> PathBuf {
+    resolve_program_in(program, working_dir, std::env::var_os("PATH"))
+}
+
+/// [`resolve_program`] with `path` as the value of `PATH`, so a test does not have to change it for the
+/// whole process.
+fn resolve_program_in(program: &str, working_dir: &Path, path: Option<OsString>) -> PathBuf {
     if Path::new(program).components().count() > 1 {
         working_dir.join(program)
     } else {
-        program_on_path(program)
+        path.map_or_else(|| PathBuf::from(program), |path| program_in(program, &path))
     }
 }
 
@@ -330,7 +337,16 @@ enum Ended {
 fn wait(child: &mut Child, timeout: Duration, interrupted: &AtomicBool) -> io::Result<Ended> {
     let deadline = Instant::now() + timeout;
     loop {
-        if let Some(status) = child.try_wait()? {
+        let exited = match child.try_wait() {
+            Ok(exited) => exited,
+            Err(error) => {
+                // Jidoka cannot tell whether the command still runs, so it stops it before giving up.
+                let _ = kill_tree(child);
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
+        if let Some(status) = exited {
             return Ok(Ended::Exited(status));
         }
         let ended = if interrupted.load(Ordering::SeqCst) {
@@ -380,9 +396,20 @@ fn kill_tree(child: &mut Child) -> io::Result<()> {
 /// `kill -KILL -- -<pid>`: kills the process group that the child leads (see [`start_in_own_group`]).
 #[cfg(unix)]
 fn kill_tree_command(pid: u32) -> Command {
-    let mut command = Command::new("kill");
+    let mut command = Command::new(kill_program());
     command.args(["-KILL", "--", &format!("-{pid}")]);
     command
+}
+
+/// `/bin/kill` or `/usr/bin/kill`, so another `kill` earlier on `PATH` is not started; the one on `PATH`
+/// when neither exists.
+#[cfg(unix)]
+fn kill_program() -> PathBuf {
+    ["/bin/kill", "/usr/bin/kill"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| program_on_path("kill"))
 }
 
 /// `taskkill /T /F /PID <pid>`: kills the process and, by parent process, everything it started.

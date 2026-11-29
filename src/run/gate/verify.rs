@@ -139,7 +139,6 @@ fn log_path(logs: &Path, gate: Gate) -> Result<PathBuf, String> {
     Ok(logs.join(format!("{}-{now}.log", gate.name())))
 }
 
-/// The recorded evidence, such as ``"`make check` exited 0 in 12.3s; log /data/logs/7/verified-1.log"``.
 /// Room in the evidence for everything but the command and the log path: the quotes, `; log ` and the
 /// longest way the command can end, such as "was ended by a signal after <seconds>s".
 const EVIDENCE_FRAME_BYTES: usize = 80;
@@ -170,6 +169,7 @@ fn shown_command(command: &[String], log: &Path) -> Result<String, String> {
     Ok(format!("{}…", &text[..end]))
 }
 
+/// The recorded evidence, such as ``"`make check` exited 0 in 12.3s; log /data/logs/7/verified-1.log"``.
 fn evidence(command: &str, outcome: &Outcome, timeout_minutes: u64, log: &Path) -> String {
     let ended = if outcome.timed_out {
         format!("timed out after {timeout_minutes} minutes")

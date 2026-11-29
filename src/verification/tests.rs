@@ -206,11 +206,13 @@ fn command_with_grandchild(pid_file: &Path) -> Vec<String> {
 fn is_running(pid: u32) -> bool {
     if cfg!(windows) {
         let filter = format!("PID eq {pid}");
-        let output = Command::new("tasklist")
+        // No panic here: this also runs while a failing test unwinds, in `Started::drop`.
+        Command::new("tasklist")
             .args(["/FI", &filter, "/FO", "CSV", "/NH"])
             .output()
-            .unwrap();
-        String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
+            .is_ok_and(|output| {
+                String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
+            })
     } else {
         fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
             let state = stat.rsplit_once(')').map(|(_, rest)| rest.trim_start());
@@ -231,8 +233,31 @@ fn eventually(mut condition: impl FnMut() -> bool) -> bool {
     true
 }
 
-/// Starts [`command_with_grandchild`] in `dir`; returns the command and the grandchild's process ID.
-fn start_with_grandchild(dir: &Path) -> (Child, u32) {
+/// A [`command_with_grandchild`] started by a test. Dropping it kills the command and the grandchild and
+/// reaps the command, so a test that fails halfway leaves nothing running.
+struct Started {
+    child: Child,
+    grandchild: u32,
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        // Both do nothing harmful once the test has waited for the command.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if is_running(self.grandchild) {
+            let pid = self.grandchild.to_string();
+            let _ = if cfg!(windows) {
+                Command::new("taskkill").args(["/F", "/PID", &pid]).status()
+            } else {
+                Command::new("kill").args(["-KILL", &pid]).status()
+            };
+        }
+    }
+}
+
+/// Starts [`command_with_grandchild`] in `dir`, once the grandchild's process ID is known.
+fn start_with_grandchild(dir: &Path) -> Started {
     let pid_file = dir.join("grandchild.pid");
     let command = command_with_grandchild(&pid_file);
     let mut child = start(&command[0], &command[1..], dir, &dir.join("verify.log")).unwrap();
@@ -248,50 +273,48 @@ fn start_with_grandchild(dir: &Path) -> (Child, u32) {
         let _ = child.wait();
         panic!("the command did not write its grandchild's process ID within 30s");
     };
-    (child, grandchild)
+    Started { child, grandchild }
 }
 
-/// Asserts that the grandchild `pid` stops; kills it when it does not, so the test leaves nothing running.
+/// Asserts that the grandchild `pid` stops within 30 seconds.
 fn assert_stopped(pid: u32, after: &str) {
-    if !eventually(|| !is_running(pid)) {
-        let pid_text = pid.to_string();
-        let _ = if cfg!(windows) {
-            Command::new("taskkill")
-                .args(["/F", "/PID", &pid_text])
-                .status()
-        } else {
-            Command::new("kill").args(["-KILL", &pid_text]).status()
-        };
-        panic!("the grandchild {pid} still runs 30s after {after}");
-    }
+    assert!(
+        eventually(|| !is_running(pid)),
+        "the grandchild {pid} still runs 30s after {after}"
+    );
 }
 
 #[test]
 fn timeout_also_kills_the_programs_the_command_started() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut child, grandchild) = start_with_grandchild(dir.path());
+    let mut started = start_with_grandchild(dir.path());
 
     // A zero timeout kills at once, as `run` does when the real timeout has passed.
-    let ended = wait(&mut child, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    let ended = wait(&mut started.child, Duration::ZERO, &AtomicBool::new(false)).unwrap();
     assert!(
         matches!(ended, Ended::TimedOut),
         "the command was not killed: {ended:?}"
     );
-    assert_stopped(grandchild, "the timeout");
+    assert_stopped(started.grandchild, "the timeout");
 }
 
 #[test]
 fn interrupt_kills_the_command_and_the_programs_it_started() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut child, grandchild) = start_with_grandchild(dir.path());
+    let mut started = start_with_grandchild(dir.path());
 
     // The flag is what the Ctrl-C handler sets; the test sets it instead of signalling its own process.
-    let ended = wait(&mut child, Duration::from_secs(120), &AtomicBool::new(true)).unwrap();
+    let ended = wait(
+        &mut started.child,
+        Duration::from_secs(120),
+        &AtomicBool::new(true),
+    )
+    .unwrap();
     assert!(
         matches!(ended, Ended::Interrupted),
         "the command was not stopped: {ended:?}"
     );
-    assert_stopped(grandchild, "the interrupt");
+    assert_stopped(started.grandchild, "the interrupt");
 }
 
 #[test]
@@ -308,6 +331,43 @@ fn unknown_program_is_an_error() {
         panic!("expected a failure to start, got {error:?}");
     };
     assert!(message.contains("jidoka-no-such-program"), "{message}");
+}
+
+/// Windows starts only `.exe` files for a bare name, so the runner looks a `.cmd` launcher up on `PATH`.
+#[cfg(windows)]
+#[test]
+fn bare_name_of_a_cmd_launcher_on_path_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    fs::write(
+        bin.join("jidoka-fake-verify.cmd"),
+        "@echo off\r\necho fake verify %1\r\nexit /b 3\r\n",
+    )
+    .unwrap();
+
+    let program = resolve_program_in(
+        "jidoka-fake-verify",
+        dir.path(),
+        Some(bin.clone().into_os_string()),
+    );
+    assert_eq!(
+        program.parent(),
+        Some(bin.as_path()),
+        "{}",
+        program.display()
+    );
+    let log = dir.path().join("verify.log");
+    let outcome = run(
+        &[program.display().to_string(), "quick".into()],
+        dir.path(),
+        &log,
+        Duration::from_secs(60),
+    )
+    .unwrap();
+    assert_eq!(outcome.exit_code, Some(3), "{outcome:?}");
+    let output = fs::read_to_string(&log).unwrap();
+    assert!(output.contains("fake verify quick"), "{output}");
 }
 
 #[test]
