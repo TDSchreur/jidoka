@@ -187,6 +187,7 @@ pub(crate) fn diagnose(project: &Path, agent: Option<Agent>, machine: &Machine) 
     project_checks.push(verification_check(&root, &machine.path));
     // A warning never blocks, so this check stays out of `shared_ok`.
     let windows_lint = windows_lint_check(&root, machine);
+    let verify_command = verify_command_check(&root);
     let skills_version = skills_version_check(machine);
     let agents: Vec<AgentReport> = checked
         .into_iter()
@@ -201,6 +202,7 @@ pub(crate) fn diagnose(project: &Path, agent: Option<Agent>, machine: &Machine) 
         })
         .collect();
     let shared_ok = project_checks.iter().all(Check::passed);
+    project_checks.push(verify_command);
     project_checks.extend(windows_lint);
     project_checks.extend(skills_version);
     let agents_ok = match agent {
@@ -454,6 +456,38 @@ fn verification_check(root: &Path, path: &OsString) -> Check {
             ),
             "Install the missing tools, or correct the commands in the \"## Commands\" section.",
         )
+    }
+}
+
+/// Whether `jidoka.toml` names the command that `jidoka run gate <id> verified` runs. A warning, because
+/// only those gates need it and they refuse with the same advice.
+fn verify_command_check(root: &Path) -> Check {
+    use crate::verification::{CONFIG_FILE, Scope, parse_config};
+    const FIX: &str = "Commit a jidoka.toml at the repository root with a `[verify]` table whose `command` is the project's full verification as an argument array, for example `command = [\"cargo\", \"test\"]`.";
+    let path = root.join(CONFIG_FILE);
+    if !path.exists() {
+        return Check::warning(
+            "verify-command",
+            "there is no jidoka.toml, so `jidoka run gate <id> verified` cannot verify this project",
+            FIX,
+        );
+    }
+    match read_doc(&path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))
+        .and_then(|text| parse_config(&text, &path))
+    {
+        Ok(config) => Check::pass(
+            "verify-command",
+            format!(
+                "jidoka.toml verifies with `{}`",
+                config.command(Scope::Full).join(" ")
+            ),
+        ),
+        Err(error) => Check::warning(
+            "verify-command",
+            error.lines().next().unwrap_or_default(),
+            FIX,
+        ),
     }
 }
 

@@ -264,6 +264,13 @@ pub(crate) fn plan_path(id: &str) -> io::Result<PathBuf> {
     crate::plans::plan_path_ready(&crate::server::runs_path()?, id)
 }
 
+/// The folder for the verification logs of run `id`: `logs/<run id>` in the data dir; nothing is created.
+pub(crate) fn verification_logs_dir(id: &str) -> io::Result<PathBuf> {
+    Ok(crate::server::data_dir(&crate::server::runs_path()?)
+        .join("logs")
+        .join(id))
+}
+
 /// POSTs `body` to `route` of the running dashboard, with the CLI token it wrote.
 pub(crate) fn post(route: &str, body: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     api_post(&address()?, &token_file()?, route, body)

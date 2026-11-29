@@ -40,9 +40,7 @@ fn no_open_findings(run: &Run) -> Result<(), String> {
 /// Returns a message when the run is not running, the gate is checked automatically, or the evidence,
 /// check or worktree does not support the result.
 pub(crate) fn record(run: &Run, record: Record, git: &dyn Git) -> Result<GateResult, String> {
-    if run.status != RunStatus::Running {
-        return Err("Resume the run before recording a gate".into());
-    }
+    ensure_recordable(run)?;
     if record
         .evidence
         .as_ref()
@@ -59,10 +57,9 @@ pub(crate) fn record(run: &Run, record: Record, git: &dyn Git) -> Result<GateRes
     ) {
         return Err("This gate is checked automatically".into());
     }
-    if run.gates.len() >= MAX_GATE_RESULTS {
-        return Err(format!(
-            "A run can hold at most {MAX_GATE_RESULTS} gate results"
-        ));
+    let verifies = super::verify::runs_verification(record.gate);
+    if record.commit.is_some() && !verifies {
+        return Err("A commit is only recorded for verified and tickets-verified".into());
     }
     let check_head_before = if record.gate == Gate::ChecksRecorded {
         Some(run.worktree_head(git)?)
@@ -101,12 +98,16 @@ pub(crate) fn record(run: &Run, record: Record, git: &dyn Git) -> Result<GateRes
     } else {
         (None, None)
     };
-    let commit = if matches!(
-        record.gate,
-        Gate::Verified | Gate::ChecksRecorded | Gate::TicketsVerified
-    ) && record.passed
-    {
-        Some(run.worktree_head(git)?)
+    let commit = if (verifies || record.gate == Gate::ChecksRecorded) && record.passed {
+        let head = run.worktree_head(git)?;
+        if let Some(verified) = &record.commit
+            && *verified != head
+        {
+            return Err(format!(
+                "The worktree HEAD moved from {verified} to {head} after verification; run the gate again"
+            ));
+        }
+        Some(head)
     } else {
         None
     };
@@ -127,6 +128,29 @@ pub(crate) fn record(run: &Run, record: Record, git: &dyn Git) -> Result<GateRes
         check: record.check,
         skipped_checks,
     })
+}
+
+/// Refuses when the run takes no gate result: it is not running or already holds the most it can.
+fn ensure_recordable(run: &Run) -> Result<(), String> {
+    if run.status != RunStatus::Running {
+        return Err("Resume the run before recording a gate".into());
+    }
+    if run.gates.len() >= MAX_GATE_RESULTS {
+        return Err(format!(
+            "A run can hold at most {MAX_GATE_RESULTS} gate results"
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses before Jidoka runs the verification for `gate` when its result could not be recorded, with the
+/// same rules [`record`] applies.
+pub(crate) fn check_verification_applies(run: &Run, gate: Gate) -> Result<(), String> {
+    ensure_recordable(run)?;
+    if gate == Gate::TicketsVerified {
+        ticket_verification_target(run)?;
+    }
+    Ok(())
 }
 
 fn ticket_verification_target(run: &Run) -> Result<(Option<&Ticket>, u64), String> {

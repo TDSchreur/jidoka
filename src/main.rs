@@ -26,10 +26,6 @@ mod test_support;
 mod timestamps;
 mod token;
 mod usage;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "`jidoka run gate` starts using it in #636")
-)]
 mod verification;
 
 use cli::{HELP, execute};
@@ -83,7 +79,7 @@ fn run_cli() -> Result<u8, Box<dyn std::error::Error>> {
         ["run", "next", rest @ ..] if names(rest) => {
             return execute::<run::next::NextCommand>(rest);
         }
-        ["run", "gate", rest @ ..] if rest.len() >= 3 && names(rest) => {
+        ["run", "gate", rest @ ..] if rest.len() >= 2 && names(rest) => {
             return execute::<run::gate::GateCommand>(rest);
         }
         ["run", "advance", rest @ ..] if names(rest) => {

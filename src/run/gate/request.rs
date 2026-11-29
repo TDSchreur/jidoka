@@ -22,6 +22,10 @@ pub(crate) struct Record {
     pub(crate) evidence: Option<String>,
     #[serde(default)]
     pub(crate) check: Option<String>,
+    /// The commit the CLI verified, for `verified` and `tickets-verified`: the result is refused unless the
+    /// worktree HEAD is still this commit, so it cannot be bound to another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) commit: Option<String>,
 }
 
 fn parse_options(options: &[&str]) -> Result<(Option<String>, Option<String>), String> {
@@ -180,21 +184,48 @@ fn parse_advance_options(options: &[&str]) -> Result<AdvanceOptions, String> {
     Ok(parsed)
 }
 
-/// `jidoka run gate <id> <gate> <pass|fail> [--check <name>] [--evidence <text>]`: records a gate result.
+/// What `jidoka run gate` was asked to do.
+pub(crate) enum GateRequest {
+    /// Record the pass or fail the agent reports.
+    Record(Record),
+    /// Run the project's verification for `verified` or `tickets-verified` and record its result.
+    Verify(Gate),
+}
+
+/// `jidoka run gate <id> <gate> <pass|fail> [--check <name>] [--evidence <text>]` records a gate result;
+/// `jidoka run gate <id> verified|tickets-verified` runs the project's verification and records its result.
 pub(crate) struct GateCommand;
 
 impl crate::cli::Command for GateCommand {
-    /// The run id and the gate result to record.
-    type Options = (String, Record);
-    type Outcome = ();
+    /// The run id and what to do.
+    type Options = (String, GateRequest);
+    /// The verification that ran, for `verified` and `tickets-verified`.
+    type Outcome = Option<super::verify::Verification>;
 
     fn parse(words: &[&str]) -> Result<Self::Options, Box<dyn std::error::Error>> {
-        let [id, gate, result, options @ ..] = words else {
+        let [id, gate, rest @ ..] = words else {
             return Err(crate::cli::usage_error("Invalid arguments.").into());
         };
         crate::client::check_run_id(id)?;
-        let gate = serde_json::from_value(serde_json::Value::String((*gate).to_string()))
+        let gate: Gate = serde_json::from_value(serde_json::Value::String((*gate).to_string()))
             .map_err(|_| "Unknown gate")?;
+        if super::verify::runs_verification(gate) {
+            let name = gate.name();
+            return match rest {
+                [] => Ok(((*id).to_owned(), GateRequest::Verify(gate))),
+                ["pass" | "fail", ..] => Err(format!(
+                    "Jidoka runs the project's verification command for {name} and records pass or fail itself; run `jidoka run gate {id} {name}` without pass or fail"
+                )
+                .into()),
+                _ => Err(format!(
+                    "{name} takes no options: Jidoka runs the verification command from jidoka.toml and writes the evidence itself; run `jidoka run gate {id} {name}`"
+                )
+                .into()),
+            };
+        }
+        let [result, options @ ..] = rest else {
+            return Err("Use pass or fail".into());
+        };
         let passed = match *result {
             "pass" => true,
             "fail" => false,
@@ -206,25 +237,58 @@ impl crate::cli::Command for GateCommand {
             passed,
             evidence,
             check,
+            commit: None,
         };
-        Ok(((*id).to_owned(), record))
+        Ok(((*id).to_owned(), GateRequest::Record(record)))
     }
 
-    fn run((id, record): &Self::Options) -> Result<(), Box<dyn std::error::Error>> {
-        crate::client::post(
-            &format!("/api/runs/{id}/gate"),
-            &serde_json::to_vec(record)?,
-        )?;
-        Ok(())
+    fn run((id, request): &Self::Options) -> Result<Self::Outcome, Box<dyn std::error::Error>> {
+        let route = format!("/api/runs/{id}/gate");
+        match request {
+            GateRequest::Record(record) => {
+                crate::client::post(&route, &serde_json::to_vec(record)?)?;
+                Ok(None)
+            }
+            GateRequest::Verify(gate) => {
+                let run = crate::client::get_run(id)?;
+                let logs = crate::client::verification_logs_dir(id)?;
+                let verification = super::verify::verify_and_record(
+                    &run,
+                    *gate,
+                    &logs,
+                    &crate::git::RealGit,
+                    |record| {
+                        let body =
+                            serde_json::to_vec(&record).map_err(|error| error.to_string())?;
+                        crate::client::post(&route, &body)
+                            .map(drop)
+                            .map_err(|error| error.to_string())
+                    },
+                )?;
+                Ok(Some(verification))
+            }
+        }
     }
 
     fn render(
-        (id, _): &Self::Options,
-        (): (),
+        (id, request): &Self::Options,
+        verification: Self::Outcome,
     ) -> Result<crate::cli::Output, Box<dyn std::error::Error>> {
-        Ok(crate::cli::Output::text(format!(
-            "Gate recorded for run {id}\n"
-        )))
+        let (GateRequest::Verify(gate), Some(verification)) = (request, verification) else {
+            return Ok(crate::cli::Output::text(format!(
+                "Gate recorded for run {id}\n"
+            )));
+        };
+        let name = gate.name();
+        let evidence = &verification.evidence;
+        if verification.passed {
+            return Ok(crate::cli::Output::text(format!(
+                "{name} passed for run {id}: {evidence}\n"
+            )));
+        }
+        let tail = verification.tail.unwrap_or_default();
+        Ok(crate::cli::Output::text(format!("{tail}\n"))
+            .failed(format!("{name} failed for run {id}: {evidence}")))
     }
 }
 

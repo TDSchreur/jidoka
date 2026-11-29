@@ -117,7 +117,12 @@ pub(crate) fn read_config(dir: &Path) -> Result<VerifyConfig, String> {
     parse_config(&text, &path)
 }
 
-fn parse_config(text: &str, path: &Path) -> Result<VerifyConfig, String> {
+/// Reads the `[verify]` settings from `text`, the contents of the file at `path`.
+///
+/// # Errors
+///
+/// The same as [`read_config`], apart from the file being missing or unreadable.
+pub(crate) fn parse_config(text: &str, path: &Path) -> Result<VerifyConfig, String> {
     let file: ConfigFile = toml::from_str(text)
         .map_err(|error| format!("{} is not valid: {error}\n{EXPECTED_SHAPE}", path.display()))?;
     let Some(VerifySection {

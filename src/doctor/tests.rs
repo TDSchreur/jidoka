@@ -68,6 +68,11 @@ impl World {
         fs::create_dir_all(dir.join("docs/agents")).unwrap();
         fs::write(dir.join("docs/agents/issue-tracker.md"), "tracker").unwrap();
         fs::write(dir.join("AGENTS.md"), AGENTS_MD).unwrap();
+        fs::write(
+            dir.join("jidoka.toml"),
+            "[verify]\ncommand = [\"cargo\", \"test\"]\n",
+        )
+        .unwrap();
         program(world.bin.path(), "cargo");
         world
     }
@@ -121,6 +126,28 @@ fn a_ready_project_with_one_usable_agent_passes() {
             .message
             .contains("develop")
     );
+}
+
+#[test]
+fn a_missing_or_wrong_verify_command_warns_with_the_fix_but_does_not_block() {
+    let world = World::ready().with_agent(Agent::Claude);
+    assert!(
+        project_check(&world.report(None), "verify-command")
+            .message
+            .contains("`cargo test`")
+    );
+    for contents in [None, Some("[verify]\nticket = [\"cargo\", \"test\"]\n")] {
+        let path = world.project.path().join("jidoka.toml");
+        match contents {
+            None => fs::remove_file(&path).unwrap(),
+            Some(text) => fs::write(&path, text).unwrap(),
+        }
+        let report = world.report(None);
+        let check = project_check(&report, "verify-command");
+        assert_eq!(check.status, Status::Warning, "{contents:?}");
+        assert!(check.fix.as_deref().unwrap().contains("[verify]"));
+        assert!(report.ok, "{}", render(&report));
+    }
 }
 
 #[test]
