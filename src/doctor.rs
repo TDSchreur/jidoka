@@ -438,10 +438,10 @@ fn verification_check(root: &Path, path: &OsString) -> Check {
 
 /// Whether `.jidoka/jidoka.toml` names the command that `jidoka run gate <id> verified` runs. A warning, because
 /// only those gates need it and they refuse with the same advice.
-fn verify_command_check(root: &Path) -> Check {
+fn verify_command_check(setup: &Path) -> Check {
     use crate::verification::{CONFIG_FILE, Scope, parse_config};
     const FIX: &str = "Run `/jidoka-setup`, or create `.jidoka/jidoka.toml` in the main checkout (it is not committed) with a `[verify]` table whose `command` is the project's full verification as an argument array, for example `command = [\"cargo\", \"test\"]`.";
-    let path = root.join(CONFIG_FILE);
+    let path = setup.join(CONFIG_FILE);
     if !path.exists() {
         return Check::warning(
             "verify-command",

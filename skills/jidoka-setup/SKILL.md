@@ -102,9 +102,21 @@ Show the user a draft of:
 
 Let them edit before writing.
 
-### 4. Write
+### 4. Migrate an older layout (Section E)
 
-When Section E applies, do it first: the moved files then count as existing output, and the answers from Sections A to D update them in place instead of re-seeding them from the templates. Create `.jidoka/agents/` and write the docs files into it, using the seed templates in this skill folder as a starting point:
+Run this before writing, when exploration found an older layout that committed its output. Present the changes, get a yes, then:
+
+1. Copy each `docs/agents/*.md` to `.jidoka/agents/` with a plain file copy or `mv` (keep the content; it is the user's), then remove the old paths from the repo with `git rm`. Never use `git mv`: it stages the new path, and git tracks it even when an ignore rule matches. Remove `docs/agents/` when it is empty. Keep a file that is not Jidoka's own where it is and say so.
+2. Move a root `jidoka.toml` to `.jidoka/jidoka.toml` the same way (copy, then `git rm` the old path), merging with what Section D agreed.
+3. Remove the `## Agent skills` section from `AGENTS.md` or `CLAUDE.md`: from its heading, with every sub-section it has, up to the next `## ` heading or the end of the file. Leave everything else in the file alone.
+4. Offer to remove the `.jidoka/` and `.scratch/` lines that earlier runs added to `.gitignore`; keep `.scratch/` ignored through the exclude file when the local-markdown tracker is in use.
+5. Check that `git ls-files .jidoka` prints nothing; if it lists a file, run `git rm --cached` on it. Leave these removals staged or modified but **uncommitted**, and tell the user to commit them on a branch of their choosing: other clones keep the old files until then, and the base branch is not this skill's to change.
+
+Nothing in Jidoka reads the old paths any more, so re-running this skill is the whole migration.
+
+### 5. Write
+
+When step 4 migrated an older layout, its moved files count as existing output: update them in place with the answers from Sections A to D instead of re-seeding them from the templates. Create `.jidoka/agents/` and write the docs files into it, using the seed templates in this skill folder as a starting point:
 
 - [issue-tracker-github.md](./issue-tracker-github.md): GitHub issue tracker
 - [issue-tracker-azure-boards.md](./issue-tracker-azure-boards.md): Azure Boards issue tracker
@@ -129,18 +141,6 @@ The file holds only the `[verify]` table, and Jidoka refuses unknown keys. It is
 Record the agreed verification commands under `## Commands` in `AGENTS.md` if it exists, otherwise in `CLAUDE.md`. Doctor reads `AGENTS.md` first when both files exist. If neither exists and there are commands to record, ask the user which one to create; don't pick for them. Never create `AGENTS.md` when `CLAUDE.md` already exists (or vice versa). Put one command per bullet in inline code (for example, `- Test: ` followed by the command in backticks). Distinguish quick checks from full pre-merge verification when applicable. Preserve existing instructions and unrelated commands; update an existing section in place instead of adding a duplicate. Doctor reads command snippets in bullets under this heading, so keep explanatory inline code out of those bullets. If the user provided no commands, leave the section unchanged.
 
 This skill no longer writes an `## Agent skills` section: the engineering skills know to read `.jidoka/agents/` themselves.
-
-### 5. Section E: migrate an older layout
-
-Run this when exploration found an older layout that committed its output. Present the changes, get a yes, then:
-
-1. Copy each `docs/agents/*.md` to `.jidoka/agents/` with a plain file copy or `mv` (keep the content; it is the user's), then remove the old paths from the repo with `git rm`. Never use `git mv`: it stages the new path, and git tracks it even when an ignore rule matches. Remove `docs/agents/` when it is empty. Keep a file that is not Jidoka's own where it is and say so.
-2. Move a root `jidoka.toml` to `.jidoka/jidoka.toml` the same way (copy, then `git rm` the old path), merging with what Section D agreed.
-3. Remove the `## Agent skills` section from `AGENTS.md` or `CLAUDE.md`: from its heading, with every sub-section it has, up to the next `## ` heading or the end of the file. Leave everything else in the file alone.
-4. Offer to remove the `.jidoka/` and `.scratch/` lines that earlier runs added to `.gitignore`; keep `.scratch/` ignored through the exclude file when the local-markdown tracker is in use.
-5. Check that `git ls-files .jidoka` prints nothing; if it lists a file, run `git rm --cached` on it. Leave these removals staged or modified but **uncommitted**, and tell the user to commit them on a branch of their choosing: other clones keep the old files until then, and the base branch is not this skill's to change.
-
-Nothing in Jidoka reads the old paths any more, so re-running this skill is the whole migration.
 
 ### 6. Done
 

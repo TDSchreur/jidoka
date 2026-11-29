@@ -65,7 +65,11 @@ pub(crate) fn verify_and_record(
     );
     require_clean(worktree, git)?;
     // `.jidoka/` is not committed, so the worktree has none: read the main checkout's.
-    let setup = run.repository.as_deref().map_or(worktree, Path::new);
+    let main_checkout = run
+        .repository
+        .clone()
+        .or_else(|| crate::repository::canonical_repository(worktree));
+    let setup = main_checkout.as_deref().map_or(worktree, Path::new);
     let config = verification::read_config(setup)?;
     let scope = if gate == Gate::TicketsVerified {
         Scope::Ticket

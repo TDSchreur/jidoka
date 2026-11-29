@@ -4,6 +4,8 @@ status: accepted
 
 # Jidoka runs the verification command for the verified gates
 
+> Partly superseded by [ADR-0029](0029-jidoka-setup-lives-in-a-folder-that-git-never-sees.md): the file is now `.jidoka/jidoka.toml` in the main checkout and is not committed, so the "committed `jidoka.toml`" option below no longer holds. The rest of this decision stands.
+
 The `verified` and `tickets-verified` gates were self-reported: the agent ran whatever it took to be the project's verification and recorded `jidoka run gate <id> verified pass`, and Jidoka only bound the pass to the worktree HEAD. Whether verification ran, what ran and whether it passed depended on the model. We decided that Jidoka runs the verification itself. A project commits a `jidoka.toml` at the repository root whose `[verify]` table names the full command and, optionally, a quicker `ticket` command, Windows variants and a timeout. `jidoka run gate <id> verified` (and `tickets-verified`) takes no `pass` or `fail`: the CLI runs the command on the run's clean worktree HEAD, writes its output to a log in the data folder and records pass or fail from the exit status, bound to that commit. Without a configured command the gate refuses.
 
 ## Considered Options
