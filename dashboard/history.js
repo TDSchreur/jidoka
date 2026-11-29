@@ -43,10 +43,10 @@ export const findingCount = (run, state) => findingsOf(run).filter((f) => f.stat
 
 /** Where a station stands for a Run: done, current, blocked while it is the current one of a blocked Run, or ahead. */
 function stationState(run, at) {
-  if (run.status === 'done') return 'done';
+  if (run.status === 'done' && run.completion?.kind !== 'discarded') return 'done';
   const current = STATIONS.indexOf(run.stage);
   if (at < current) return 'done';
-  if (at === current) return run.status === 'blocked' ? 'blocked' : 'current';
+  if (at === current) return run.completion?.kind === 'discarded' ? 'discarded' : run.status === 'blocked' ? 'blocked' : 'current';
   return 'ahead';
 }
 
@@ -121,7 +121,7 @@ function timelinePasses(run, now) {
     }
     pass.sentBack = pass.stage === 'check' && next?.stage === 'build' && next.rework !== null;
     pass.lastOfStage = !passes.slice(index + 1).some((later) => later.stage === pass.stage);
-    pass.state = next ? 'done' : run.status === 'done' ? 'done' : run.status === 'blocked' ? 'blocked' : 'current';
+    pass.state = next ? 'done' : run.completion?.kind === 'discarded' ? 'discarded' : run.status === 'done' ? 'done' : run.status === 'blocked' ? 'blocked' : 'current';
   });
   return { passes, unstartedTickets: pendingBuild ? [] : notStarted };
 }

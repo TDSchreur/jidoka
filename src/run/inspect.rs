@@ -478,6 +478,7 @@ pub(crate) fn render(run: &Run) -> String {
         out.push_str(&field("PR state", Some(status.state.label())));
     }
     let completion = match &run.completion {
+        Some(Completion::Discarded) => Some("Workspace discarded".into()),
         Some(Completion::Ci { head, outcome }) => Some(format!("{} on {head}", outcome.label())),
         Some(Completion::Merged { url }) => Some(format!("PR merge observed ({url})")),
         Some(Completion::Override { reason }) => Some(format!("Override ({reason})")),

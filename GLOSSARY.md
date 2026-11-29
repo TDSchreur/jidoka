@@ -20,7 +20,7 @@
 
 **Done** means Jidoka ended work on a run. Done runs appear under Completed in the dashboard. The run's Completion and its pull request state are recorded separately.
 
-**Completion**: How Jidoka ended work on a done run: CI passed on the pull request's head (or the project has no CI), the pull request was seen merged, or an override with its reason. A run that finished before Completions were recorded may have none.
+**Completion**: How Jidoka ended work on a done run: CI passed on the pull request's head (or the project has no CI), the pull request was seen merged, the Workspace was discarded, or an override with its reason. A run that finished before Completions were recorded may have none.
 
 **Pull request state**: Whether a run's pull request is open, a draft, merged or closed. The dashboard server reads it from GitHub with `gh` or from Azure Repos with `az`, keeps it on the run and reads it again about once a minute until it is merged. When it cannot be read, it is unknown, with the reason; it is never guessed.
 

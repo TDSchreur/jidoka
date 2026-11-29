@@ -39,6 +39,8 @@ pub(crate) struct ClassifiedFinding {
     pub(crate) classification: FindingClassification,
 }
 
+pub(super) const DISCARDED_WORKSPACE: &str = "Discarded worktree and branch";
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum LifecycleRequest {
@@ -55,6 +57,10 @@ pub(crate) enum LifecycleRequest {
     },
     WorkspaceBlocked {
         reason: String,
+    },
+    WorkspaceDiscarded {
+        worktree: Option<String>,
+        branch: Option<String>,
     },
     WorkspaceReady {
         update: Box<UpdateRun>,

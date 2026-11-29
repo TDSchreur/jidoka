@@ -191,6 +191,7 @@ pub(crate) struct Run {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum Completion {
+    Discarded,
     Ci {
         head: String,
         outcome: CiOutcome,

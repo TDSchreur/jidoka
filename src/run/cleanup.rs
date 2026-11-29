@@ -9,6 +9,7 @@ use crate::{
     pr::state::PrState,
     run::check::canonical_dir,
     run::inspect::shown,
+    run::lifecycle::{DISCARDED_WORKSPACE, LifecycleRequest},
 };
 use std::path::{Path, PathBuf};
 
@@ -444,6 +445,7 @@ impl crate::cli::Command for CleanupCommand {
 
     fn run(&(ref id, mode): &Self::Options) -> Result<CleanupOutcome, Box<dyn std::error::Error>> {
         let run = crate::client::get_run(id)?;
+        let previously_discarded = run.activity.as_deref() == Some(DISCARDED_WORKSPACE);
         let recorded = Recorded {
             id: id.clone(),
             repository: run.repository,
@@ -460,22 +462,26 @@ impl crate::cli::Command for CleanupCommand {
             mode,
         )
         .map_err(|problem| shown(&problem.0))?;
-        let reported = if cleaned.needs_update() {
-            crate::client::report(
+        let reported = match mode {
+            Mode::Discard { .. } if cleaned.needs_update() || previously_discarded => {
+                crate::client::send_lifecycle(
+                    id,
+                    &LifecycleRequest::WorkspaceDiscarded {
+                        worktree: recorded.worktree.clone(),
+                        branch: recorded.branch.clone(),
+                    },
+                )
+            }
+            Mode::Merged if cleaned.needs_update() => crate::client::report(
                 id,
                 &[
                     "--clear-worktree",
                     "--clear-branch",
                     "--activity",
-                    if mode == Mode::Merged {
-                        "Cleaned up worktree and branch"
-                    } else {
-                        "Discarded worktree and branch"
-                    },
+                    "Cleaned up worktree and branch",
                 ],
-            )
-        } else {
-            Ok(())
+            ),
+            _ => Ok(()),
         };
         Ok(CleanupOutcome {
             recorded,
