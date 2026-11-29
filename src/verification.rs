@@ -183,7 +183,7 @@ pub(crate) struct Outcome {
 }
 
 /// Runs `command` (program and arguments, no shell) in `working_dir` with stdin closed, writing stdout and
-/// stderr to the new file `log_path`, and stops it after `timeout`.
+/// stderr to the new file `log_path`, and stops it, with the programs it started, after `timeout`.
 ///
 /// # Errors
 ///
@@ -198,25 +198,8 @@ pub(crate) fn run(
     let Some((program, args)) = command.split_first() else {
         return Err("the verification command is empty".into());
     };
-    let log = create_log(log_path)
-        .map_err(|error| format!("{} could not be created: {error}", log_path.display()))?;
-    let log_for_stderr = log
-        .try_clone()
-        .map_err(|error| format!("{} could not be opened twice: {error}", log_path.display()))?;
     let started = Instant::now();
-    let mut child = Command::new(resolve_program(program, working_dir))
-        .args(args)
-        .current_dir(working_dir)
-        .stdin(Stdio::null())
-        .stdout(log)
-        .stderr(log_for_stderr)
-        .spawn()
-        .map_err(|error| {
-            format!(
-                "`{program}` could not be started in {}: {error}",
-                working_dir.display()
-            )
-        })?;
+    let mut child = start(program, args, working_dir, log_path)?;
     let status = wait_with_timeout(&mut child, timeout)
         .map_err(|error| format!("waiting for `{program}` failed: {error}"))?;
     Ok(Outcome {
@@ -224,6 +207,35 @@ pub(crate) fn run(
         exit_code: status.and_then(|status| status.code()),
         timed_out: status.is_none(),
         duration: started.elapsed(),
+    })
+}
+
+/// Starts `program` with `args` in `working_dir` with stdin closed and stdout and stderr going to the new
+/// file `log_path`. On Linux it gets its own process group; see [`start_in_own_group`].
+fn start(
+    program: &str,
+    args: &[String],
+    working_dir: &Path,
+    log_path: &Path,
+) -> Result<Child, String> {
+    let log = create_log(log_path)
+        .map_err(|error| format!("{} could not be created: {error}", log_path.display()))?;
+    let log_for_stderr = log
+        .try_clone()
+        .map_err(|error| format!("{} could not be opened twice: {error}", log_path.display()))?;
+    let mut command = Command::new(resolve_program(program, working_dir));
+    command
+        .args(args)
+        .current_dir(working_dir)
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(log_for_stderr);
+    start_in_own_group(&mut command);
+    command.spawn().map_err(|error| {
+        format!(
+            "`{program}` could not be started in {}: {error}",
+            working_dir.display()
+        )
     })
 }
 
@@ -244,7 +256,8 @@ fn resolve_program(program: &str, working_dir: &Path) -> PathBuf {
     }
 }
 
-/// Waits for `child` to exit; returns `None` after killing it when it is still running at `timeout`.
+/// Waits for `child` to exit; returns `None` after killing it, and the programs it started, when it is still
+/// running at `timeout`.
 fn wait_with_timeout(child: &mut Child, timeout: Duration) -> io::Result<Option<ExitStatus>> {
     let deadline = Instant::now() + timeout;
     loop {
@@ -252,12 +265,68 @@ fn wait_with_timeout(child: &mut Child, timeout: Duration) -> io::Result<Option<
             return Ok(Some(status));
         }
         if Instant::now() >= deadline {
-            child.kill()?;
+            kill_tree(child)?;
             child.wait()?;
             return Ok(None);
         }
         thread::sleep(POLL_INTERVAL);
     }
+}
+
+/// Gives the command its own process group on Linux, so that at the timeout the group can be killed with
+/// everything the command started, such as the `cargo test` a verification script runs.
+///
+/// The terminal sends Ctrl-C only to its foreground process group, so it no longer reaches the command:
+/// when Jidoka itself is interrupted, the command keeps running until it ends on its own.
+#[cfg(unix)]
+fn start_in_own_group(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    command.process_group(0);
+}
+
+/// Windows needs no group: `taskkill /T` finds the programs the command started by their parent process.
+#[cfg(not(unix))]
+fn start_in_own_group(_command: &mut Command) {}
+
+/// Kills `child` and the programs it started, so none of them keeps running and keeps the log open. Kills
+/// only `child` when that fails, for example because the kill program is missing.
+///
+/// `child` must not have been waited for yet: until then its process ID, which is also its process group
+/// ID on Linux, cannot be given to another process.
+fn kill_tree(child: &mut Child) -> io::Result<()> {
+    let killed = kill_tree_command(child.id())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if killed { Ok(()) } else { child.kill() }
+}
+
+/// `kill -KILL -- -<pid>`: kills the process group that the child leads (see [`start_in_own_group`]).
+#[cfg(unix)]
+fn kill_tree_command(pid: u32) -> Command {
+    let mut command = Command::new("kill");
+    command.args(["-KILL", "--", &format!("-{pid}")]);
+    command
+}
+
+/// `taskkill /T /F /PID <pid>`: kills the process and, by parent process, everything it started.
+#[cfg(not(unix))]
+fn kill_tree_command(pid: u32) -> Command {
+    let mut command = Command::new(taskkill_program());
+    command.args(["/T", "/F", "/PID", &pid.to_string()]);
+    command
+}
+
+/// `taskkill.exe` in the Windows system folder, so another `taskkill` earlier on `PATH` is not started; the
+/// one on `PATH` when the system folder is unknown.
+#[cfg(not(unix))]
+fn taskkill_program() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(|root| PathBuf::from(root).join("System32").join("taskkill.exe"))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| program_on_path("taskkill"))
 }
 
 /// The last `lines` lines of the log file at `path`, joined with newlines. Output that is not UTF-8 is

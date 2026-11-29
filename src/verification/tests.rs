@@ -181,6 +181,92 @@ fn command_running_past_the_timeout_is_killed() {
     );
 }
 
+/// A command that starts a long-running grandchild, writes the grandchild's process ID to `pid_file` and
+/// waits for it, like a verification script that runs a test runner.
+fn command_with_grandchild(pid_file: &Path) -> Vec<String> {
+    let pid_file = pid_file.display().to_string();
+    if cfg!(windows) {
+        let script = format!(
+            "$p = Start-Process -FilePath ping.exe -ArgumentList '-n','121','127.0.0.1' -WindowStyle Hidden \
+             -PassThru; Set-Content -LiteralPath '{pid_file}' -Value $p.Id; Wait-Process -Id $p.Id"
+        );
+        argv(&["powershell", "-NoProfile", "-Command", &script])
+    } else {
+        argv(&[
+            "sh",
+            "-c",
+            "sleep 120 & echo $! > \"$1\"; wait",
+            "sh",
+            &pid_file,
+        ])
+    }
+}
+
+/// Whether process `pid` still runs. A Linux zombie, which has ended and only waits to be reaped, does not.
+fn is_running(pid: u32) -> bool {
+    if cfg!(windows) {
+        let filter = format!("PID eq {pid}");
+        let output = Command::new("tasklist")
+            .args(["/FI", &filter, "/FO", "CSV", "/NH"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
+    } else {
+        fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+            let state = stat.rsplit_once(')').map(|(_, rest)| rest.trim_start());
+            !state.is_some_and(|state| state.starts_with(['Z', 'X']))
+        })
+    }
+}
+
+/// Polls `condition` until it holds or 30 seconds have passed, and returns whether it held.
+fn eventually(mut condition: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !condition() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
+#[test]
+fn timeout_also_kills_the_programs_the_command_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("grandchild.pid");
+    let command = command_with_grandchild(&pid_file);
+    let mut child = start(
+        &command[0],
+        &command[1..],
+        dir.path(),
+        &dir.path().join("verify.log"),
+    )
+    .unwrap();
+    let mut grandchild = None;
+    eventually(|| {
+        grandchild = fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok());
+        grandchild.is_some()
+    });
+
+    // A zero timeout kills at once, as `run` does when the real timeout has passed.
+    let status = wait_with_timeout(&mut child, Duration::ZERO).unwrap();
+    let grandchild =
+        grandchild.expect("the command did not write its grandchild's process ID within 30s");
+    assert!(status.is_none(), "the command was not killed: {status:?}");
+    if !eventually(|| !is_running(grandchild)) {
+        let pid = grandchild.to_string();
+        let _ = if cfg!(windows) {
+            Command::new("taskkill").args(["/F", "/PID", &pid]).status()
+        } else {
+            Command::new("kill").args(["-KILL", &pid]).status()
+        };
+        panic!("the grandchild {grandchild} still runs 30s after the timeout");
+    }
+}
+
 #[test]
 fn unknown_program_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
