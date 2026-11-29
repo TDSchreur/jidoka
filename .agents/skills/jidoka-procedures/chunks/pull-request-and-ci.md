@@ -8,7 +8,13 @@ Once the project's verification has passed on the final commit, push the branch 
 
 ### Pull requests in a change group
 
-When `jidoka run next` prints a Change group, write its facts into the pull request description so a reviewer can check them after you finish. For each prerequisite, say what must happen first in words a reviewer understands, naming repositories and pull requests as reviewers know them rather than by run IDs, dependency IDs or local paths, such as the upstream change that must merge or the version that must be published or deployed. Do not copy the status from `jidoka run next`; it goes stale. When the spec is a web link, link it and say that it holds the current status of each prerequisite and of the related pull requests. When the output says the spec is a local file, still describe the prerequisites but leave out the file's path and name, because reviewers cannot open it. Omit the section for a run with no group or no prerequisites. Jidoka does not check these prerequisites, so never say that Jidoka has verified them.
+When `jidoka run next` prints a Change group, write its facts into the pull request description so a reviewer can check them after you finish.
+For each prerequisite, say what must happen first in words a reviewer understands, naming repositories and pull requests as reviewers know them rather than by run IDs, dependency IDs or local paths, such as the upstream change that must merge or the version that must be published or deployed.
+Do not copy the status from `jidoka run next`; it goes stale.
+When the spec is a web link, link it and say that it holds the current status of each prerequisite and of the related pull requests.
+When the output says the spec is a local file, still describe the prerequisites but leave out the file's path and name, because reviewers cannot open it.
+Omit the section for a run with no group or no prerequisites.
+Jidoka does not check these prerequisites, so never say that Jidoka has verified them.
 
 ### Watching CI
 
