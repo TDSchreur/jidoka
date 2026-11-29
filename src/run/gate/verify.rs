@@ -4,7 +4,10 @@
 //! This runs in the CLI, in the agent's environment, not in the dashboard server. The server only stores the
 //! result, and refuses it when the worktree HEAD is no longer the commit that was verified.
 
-use super::{Record, local::check_verification_applies};
+use super::{
+    Record,
+    local::{MAX_EVIDENCE_BYTES, check_verification_applies},
+};
 use crate::{
     git::Git,
     run::Run,
@@ -65,6 +68,7 @@ pub(crate) fn verify_and_record(
     let command = config.command(scope);
     let head = run.worktree_head(git)?;
     let log = log_path(logs, gate)?;
+    let shown = shown_command(command, &log)?;
     eprintln!(
         "Running `{}` in {} (log: {})",
         command.join(" "),
@@ -79,7 +83,7 @@ pub(crate) fn verify_and_record(
             gate.name()
         ));
     }
-    let evidence = evidence(command, &outcome, config.timeout().as_secs() / 60, &log);
+    let evidence = evidence(&shown, &outcome, config.timeout().as_secs() / 60, &log);
     send(Record {
         gate,
         passed: outcome.success,
@@ -121,8 +125,37 @@ fn log_path(logs: &Path, gate: Gate) -> Result<PathBuf, String> {
 }
 
 /// The recorded evidence, such as ``"`make check` exited 0 in 12.3s; log /data/logs/7/verified-1.log"``.
-fn evidence(command: &[String], outcome: &Outcome, timeout_minutes: u64, log: &Path) -> String {
-    let command = command.join(" ");
+/// Room in the evidence for everything but the command and the log path: the quotes, `; log ` and the
+/// longest way the command can end, such as "was ended by a signal after <seconds>s".
+const EVIDENCE_FRAME_BYTES: usize = 80;
+
+/// The command as the evidence names it, shortened with "…" when the evidence would otherwise go over
+/// [`MAX_EVIDENCE_BYTES`], so a result is never refused after the verification ran.
+///
+/// # Errors
+///
+/// Returns a message when the log path alone leaves no room for evidence.
+fn shown_command(command: &[String], log: &Path) -> Result<String, String> {
+    let text = command.join(" ");
+    let budget = MAX_EVIDENCE_BYTES
+        .checked_sub(log.display().to_string().len() + EVIDENCE_FRAME_BYTES)
+        .ok_or_else(|| {
+            format!(
+                "The log path {} is too long to record as evidence",
+                log.display()
+            )
+        })?;
+    if text.len() <= budget {
+        return Ok(text);
+    }
+    let mut end = budget.saturating_sub('…'.len_utf8());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    Ok(format!("{}…", &text[..end]))
+}
+
+fn evidence(command: &str, outcome: &Outcome, timeout_minutes: u64, log: &Path) -> String {
     let ended = if outcome.timed_out {
         format!("timed out after {timeout_minutes} minutes")
     } else {

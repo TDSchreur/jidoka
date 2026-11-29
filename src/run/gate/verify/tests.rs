@@ -161,3 +161,23 @@ fn tickets_verified_runs_the_ticket_command_and_records_the_attempt() {
     assert_eq!(result.work_attempt, Some(1));
     assert_eq!(result.commit.as_deref(), Some(project.head().as_str()));
 }
+
+#[test]
+fn a_long_command_is_shortened_so_the_evidence_fits() {
+    let log = Path::new("/data/logs/7/verified-1.log");
+    let command = vec!["make".to_string(), "é".repeat(MAX_EVIDENCE_BYTES)];
+    let shown = shown_command(&command, log).unwrap();
+    assert!(
+        shown.starts_with("make é") && shown.ends_with('…'),
+        "{shown}"
+    );
+    let worst = Outcome {
+        success: false,
+        exit_code: None,
+        timed_out: false,
+        duration: std::time::Duration::from_secs(u64::MAX / 1000),
+    };
+    assert!(evidence(&shown, &worst, u64::MAX, log).len() <= MAX_EVIDENCE_BYTES);
+    let short = vec!["make".to_string(), "check".to_string()];
+    assert_eq!(shown_command(&short, log).unwrap(), "make check");
+}

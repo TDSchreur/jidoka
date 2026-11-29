@@ -12,6 +12,14 @@ use crate::{
 use request::{AdvanceOptions, GateRequest};
 use std::{cell::RefCell, path::Path};
 
+/// [`super::record`] as the CLI's verify path sends it: a passing verified result names the HEAD it verified.
+fn record(run: &Run, mut gate: Record, git: &dyn Git) -> Result<crate::run::GateResult, String> {
+    if verify::runs_verification(gate.gate) && gate.passed && gate.commit.is_none() {
+        gate.commit = run.worktree_head(git).ok();
+    }
+    super::record(run, gate, git)
+}
+
 /// Records a gate on a run value, as the store does with the result.
 fn record_on(run: &mut Run, gate: Record, git: &dyn Git) -> Result<(), String> {
     let result = record(run, gate, git)?;
@@ -970,7 +978,7 @@ fn independent_gate_records_merge_but_run_changes_reject_stale_validation() {
         passed: true,
         evidence: None,
         check: None,
-        commit: None,
+        commit: Some("abc123".into()),
     };
     store
         .record_gate(&run.id, |run| {

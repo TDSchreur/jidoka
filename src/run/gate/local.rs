@@ -19,6 +19,9 @@ use crate::{
 };
 use std::path::Path;
 
+/// The most evidence one gate result holds.
+pub(crate) const MAX_EVIDENCE_BYTES: usize = 2000;
+
 const RESOLVE_FINDINGS: &str = "resolve them with `jidoka run update <id> --finding-status <finding-id>=<fixed|dismissed|deferred>[:<reason>]` or start it with `jidoka run rework`";
 
 /// Refuses while a Finding is open, naming the ids and how to resolve them.
@@ -44,9 +47,11 @@ pub(crate) fn record(run: &Run, record: Record, git: &dyn Git) -> Result<GateRes
     if record
         .evidence
         .as_ref()
-        .is_some_and(|s| s.trim().is_empty() || s.len() > 2000)
+        .is_some_and(|s| s.trim().is_empty() || s.len() > MAX_EVIDENCE_BYTES)
     {
-        return Err("Evidence must be non-empty and at most 2000 bytes".into());
+        return Err(format!(
+            "Evidence must be non-empty and at most {MAX_EVIDENCE_BYTES} bytes"
+        ));
     }
     if record.gate == Gate::NoActionableFindings && record.passed {
         no_open_findings(run).map_err(|problem| format!("{problem}; {RESOLVE_FINDINGS}"))?;
@@ -100,12 +105,20 @@ pub(crate) fn record(run: &Run, record: Record, git: &dyn Git) -> Result<GateRes
     };
     let commit = if (verifies || record.gate == Gate::ChecksRecorded) && record.passed {
         let head = run.worktree_head(git)?;
-        if let Some(verified) = &record.commit
-            && *verified != head
-        {
-            return Err(format!(
-                "The worktree HEAD moved from {verified} to {head} after verification; run the gate again"
-            ));
+        match &record.commit {
+            Some(verified) if *verified != head => {
+                return Err(format!(
+                    "The worktree HEAD moved from {verified} to {head} after verification; run the gate again"
+                ));
+            }
+            None if verifies => {
+                return Err(format!(
+                    "A passing {} result comes only from `jidoka run gate <id> {}`, which runs the project's verification",
+                    record.gate.name(),
+                    record.gate.name()
+                ));
+            }
+            _ => {}
         }
         Some(head)
     } else {

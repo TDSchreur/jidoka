@@ -512,15 +512,24 @@ mod tests {
         )
         .and_then(|update| send_update(&server.address, &server.token_file, &id, &update))
         .unwrap();
-        for gate in ["no-actionable-findings", "verified", "verified"] {
-            let body = serde_json::json!({"gate": gate, "passed":true, "evidence":"reviewed"});
+        let gate = |body: serde_json::Value| {
             api_post(
                 &server.address,
                 &server.token_file,
                 &format!("/api/runs/{id}/gate"),
                 &serde_json::to_vec(&body).unwrap(),
             )
+        };
+        let manual =
+            serde_json::json!({"gate": "verified", "passed": true, "evidence": "reviewed"});
+        let error = gate(manual).unwrap_err().to_string();
+        assert!(error.contains("comes only from"), "{error}");
+        let head = run_git(&repo, &["rev-parse", "HEAD"]);
+        gate(serde_json::json!({"gate": "no-actionable-findings", "passed": true, "evidence": "reviewed"}))
             .unwrap();
+        for _ in 0..2 {
+            let body = serde_json::json!({"gate": "verified", "passed": true, "evidence": "reviewed", "commit": head});
+            gate(body).unwrap();
         }
         api_post(
             &server.address,
