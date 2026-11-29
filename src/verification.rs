@@ -1,0 +1,273 @@
+//! The project's verification command: read from the committed `jidoka.toml` and run without a shell, with its
+//! output in a log file and a timeout.
+
+use crate::program::program_on_path;
+use serde::Deserialize;
+use std::{
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// The file at the repository root that names the verification command.
+pub(crate) const CONFIG_FILE: &str = "jidoka.toml";
+
+/// How long verification may run when `timeout-minutes` is not set: long enough for a full build and test
+/// run, short enough that a hanging command does not block a run for hours.
+const DEFAULT_TIMEOUT_MINUTES: u64 = 30;
+
+/// How often the runner checks whether the command has finished. Short enough that a fast command is not
+/// slowed down noticeably, long enough not to keep a CPU busy.
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// The shape of `jidoka.toml`, shown when the file is missing or wrong.
+const EXPECTED_SHAPE: &str = r#"Expected shape (commands are argument arrays, started without a shell):
+
+[verify]
+command = ["make", "check"]                # required: the full verification
+ticket = ["make", "check-quick"]           # optional: per ticket; falls back to command
+timeout-minutes = 30                       # optional: default 30
+windows-command = ["pwsh", "-File", "check.ps1"]   # optional: falls back to command
+windows-ticket = ["pwsh", "-File", "check.ps1", "-Quick"]  # optional: falls back to windows-command, ticket, command"#;
+
+/// Which verification to run: the full one, or the quicker one for a single ticket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    Full,
+    Ticket,
+}
+
+/// The `[verify]` settings of a project, with every command checked to name a program.
+#[derive(Debug)]
+pub(crate) struct VerifyConfig {
+    command: Vec<String>,
+    ticket: Option<Vec<String>>,
+    windows_command: Option<Vec<String>>,
+    windows_ticket: Option<Vec<String>>,
+    timeout: Duration,
+}
+
+impl VerifyConfig {
+    /// The command to run for `scope` on this platform, after the fallbacks.
+    pub(crate) fn command(&self, scope: Scope) -> &[String] {
+        self.command_for(scope, cfg!(windows))
+    }
+
+    /// The command for `scope` on Windows or Linux. On Linux `ticket` falls back to `command`; on Windows
+    /// `windows-ticket` falls back to `windows-command`, then `ticket`, then `command`.
+    fn command_for(&self, scope: Scope, windows: bool) -> &[String] {
+        let candidates = match (scope, windows) {
+            (Scope::Full, false) => vec![],
+            (Scope::Ticket, false) => vec![&self.ticket],
+            (Scope::Full, true) => vec![&self.windows_command],
+            (Scope::Ticket, true) => {
+                vec![&self.windows_ticket, &self.windows_command, &self.ticket]
+            }
+        };
+        candidates
+            .into_iter()
+            .find_map(Option::as_ref)
+            .unwrap_or(&self.command)
+    }
+
+    /// How long the command may run before it is stopped.
+    pub(crate) fn timeout(&self) -> Duration {
+        self.timeout
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfigFile {
+    verify: Option<VerifySection>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct VerifySection {
+    command: Option<Vec<String>>,
+    ticket: Option<Vec<String>>,
+    timeout_minutes: Option<u64>,
+    windows_command: Option<Vec<String>>,
+    windows_ticket: Option<Vec<String>>,
+}
+
+/// Reads the `[verify]` settings from `jidoka.toml` in `dir`.
+///
+/// # Errors
+///
+/// Returns a message with the expected file shape when the file is missing, cannot be parsed, has unknown
+/// keys or has no `[verify] command`, and when a command is empty or the timeout is zero.
+pub(crate) fn read_config(dir: &Path) -> Result<VerifyConfig, String> {
+    let path = dir.join(CONFIG_FILE);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(format!(
+                "{} does not exist, so Jidoka does not know how to verify this project. Commit it at the \
+                 repository root.\n\n{EXPECTED_SHAPE}",
+                path.display()
+            ));
+        }
+        Err(error) => return Err(format!("{} could not be read: {error}", path.display())),
+    };
+    parse_config(&text, &path)
+}
+
+fn parse_config(text: &str, path: &Path) -> Result<VerifyConfig, String> {
+    let file: ConfigFile = toml::from_str(text)
+        .map_err(|error| format!("{} is not valid: {error}\n{EXPECTED_SHAPE}", path.display()))?;
+    let Some(VerifySection {
+        command: Some(command),
+        ticket,
+        timeout_minutes,
+        windows_command,
+        windows_ticket,
+    }) = file.verify
+    else {
+        return Err(format!(
+            "{} has no `[verify] command`, so Jidoka does not know how to verify this project.\n\n\
+             {EXPECTED_SHAPE}",
+            path.display()
+        ));
+    };
+    let named = [
+        ("command", Some(&command)),
+        ("ticket", ticket.as_ref()),
+        ("windows-command", windows_command.as_ref()),
+        ("windows-ticket", windows_ticket.as_ref()),
+    ];
+    for (key, value) in named {
+        if value.is_some_and(|argv| argv.first().is_none_or(String::is_empty)) {
+            return Err(format!(
+                "`[verify] {key}` in {} must name a program and its arguments, such as [\"make\", \"check\"]",
+                path.display()
+            ));
+        }
+    }
+    let minutes = timeout_minutes.unwrap_or(DEFAULT_TIMEOUT_MINUTES);
+    if minutes == 0 {
+        return Err(format!(
+            "`[verify] timeout-minutes` in {} must be at least 1",
+            path.display()
+        ));
+    }
+    Ok(VerifyConfig {
+        command,
+        ticket,
+        windows_command,
+        windows_ticket,
+        timeout: Duration::from_secs(minutes.saturating_mul(60)),
+    })
+}
+
+/// How a verification command ended.
+#[derive(Debug)]
+pub(crate) struct Outcome {
+    /// Whether the command exited with status 0 before the timeout.
+    pub(crate) success: bool,
+    /// The exit code; `None` when the command timed out or was ended by a signal.
+    pub(crate) exit_code: Option<i32>,
+    /// Whether the command was stopped because it ran past the timeout.
+    pub(crate) timed_out: bool,
+    /// How long the command ran.
+    pub(crate) duration: Duration,
+}
+
+/// Runs `command` (program and arguments, no shell) in `working_dir` with stdin closed, writing stdout and
+/// stderr to the new file `log_path`, and stops it after `timeout`.
+///
+/// # Errors
+///
+/// Returns a message when `command` is empty, the log file cannot be created or the program cannot be
+/// started or waited for.
+pub(crate) fn run(
+    command: &[String],
+    working_dir: &Path,
+    log_path: &Path,
+    timeout: Duration,
+) -> Result<Outcome, String> {
+    let Some((program, args)) = command.split_first() else {
+        return Err("the verification command is empty".into());
+    };
+    let log = create_log(log_path)
+        .map_err(|error| format!("{} could not be created: {error}", log_path.display()))?;
+    let log_for_stderr = log
+        .try_clone()
+        .map_err(|error| format!("{} could not be opened twice: {error}", log_path.display()))?;
+    let started = Instant::now();
+    let mut child = Command::new(resolve_program(program, working_dir))
+        .args(args)
+        .current_dir(working_dir)
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(log_for_stderr)
+        .spawn()
+        .map_err(|error| {
+            format!(
+                "`{program}` could not be started in {}: {error}",
+                working_dir.display()
+            )
+        })?;
+    let status = wait_with_timeout(&mut child, timeout)
+        .map_err(|error| format!("waiting for `{program}` failed: {error}"))?;
+    Ok(Outcome {
+        success: status.is_some_and(|status| status.success()),
+        exit_code: status.and_then(|status| status.code()),
+        timed_out: status.is_none(),
+        duration: started.elapsed(),
+    })
+}
+
+fn create_log(log_path: &Path) -> io::Result<File> {
+    if let Some(folder) = log_path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    File::create(log_path)
+}
+
+/// What to start for `program`: a path with a folder in it, such as `scripts/verify`, is taken relative to
+/// the working directory; a bare name is looked up on `PATH` so Windows `.cmd` launchers start too.
+fn resolve_program(program: &str, working_dir: &Path) -> PathBuf {
+    if Path::new(program).components().count() > 1 {
+        working_dir.join(program)
+    } else {
+        program_on_path(program)
+    }
+}
+
+/// Waits for `child` to exit; returns `None` after killing it when it is still running at `timeout`.
+fn wait_with_timeout(child: &mut Child, timeout: Duration) -> io::Result<Option<ExitStatus>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if Instant::now() >= deadline {
+            child.kill()?;
+            child.wait()?;
+            return Ok(None);
+        }
+        thread::sleep(POLL_INTERVAL);
+    }
+}
+
+/// The last `lines` lines of the log file at `path`, joined with newlines. Output that is not UTF-8 is
+/// shown with replacement characters.
+///
+/// # Errors
+///
+/// Returns the error when the file cannot be read.
+pub(crate) fn log_tail(path: &Path, lines: usize) -> io::Result<String> {
+    let bytes = fs::read(path)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let all: Vec<&str> = text.lines().collect();
+    let start = all.len().saturating_sub(lines);
+    Ok(all[start..].join("\n"))
+}
+
+#[cfg(test)]
+mod tests;

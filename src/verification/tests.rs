@@ -1,0 +1,204 @@
+use super::*;
+
+fn config(text: &str) -> Result<VerifyConfig, String> {
+    parse_config(text, Path::new(CONFIG_FILE))
+}
+
+fn argv(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_string()).collect()
+}
+
+#[test]
+fn missing_file_names_the_file_and_shows_the_shape() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = read_config(dir.path()).unwrap_err();
+    assert!(error.contains("jidoka.toml does not exist"), "{error}");
+    assert!(error.contains("[verify]"), "{error}");
+}
+
+#[test]
+fn file_without_a_command_is_refused() {
+    for text in ["", "[verify]\nticket = [\"make\", \"quick\"]\n"] {
+        let error = config(text).unwrap_err();
+        assert!(error.contains("has no `[verify] command`"), "{error}");
+    }
+}
+
+#[test]
+fn unknown_keys_and_bad_syntax_are_invalid() {
+    for (text, expected) in [
+        (
+            "[verify]\ncommand = [\"make\"]\ncomand = [\"make\"]\n",
+            "comand",
+        ),
+        ("[verfy]\ncommand = [\"make\"]\n", "verfy"),
+        ("[verify]\ncommand = \"make check\"\n", "is not valid"),
+        ("[verify\n", "is not valid"),
+    ] {
+        let error = config(text).unwrap_err();
+        assert!(error.contains(expected), "{text:?}: {error}");
+        assert!(error.contains("Expected shape"), "{text:?}: {error}");
+    }
+}
+
+#[test]
+fn empty_commands_and_zero_timeout_are_refused() {
+    for text in [
+        "[verify]\ncommand = []\n",
+        "[verify]\ncommand = [\"make\"]\nwindows-ticket = [\"\"]\n",
+        "[verify]\ncommand = [\"make\"]\ntimeout-minutes = 0\n",
+    ] {
+        assert!(config(text).is_err(), "{text:?} was accepted");
+    }
+}
+
+#[test]
+fn commands_fall_back_per_platform() {
+    let only_command = config("[verify]\ncommand = [\"full\"]\n").unwrap();
+    for (scope, windows) in [
+        (Scope::Full, false),
+        (Scope::Ticket, false),
+        (Scope::Full, true),
+        (Scope::Ticket, true),
+    ] {
+        assert_eq!(only_command.command_for(scope, windows), argv(&["full"]));
+    }
+
+    let with_ticket = config("[verify]\ncommand = [\"full\"]\nticket = [\"quick\"]\n").unwrap();
+    assert_eq!(with_ticket.command_for(Scope::Full, true), argv(&["full"]));
+    assert_eq!(
+        with_ticket.command_for(Scope::Ticket, false),
+        argv(&["quick"])
+    );
+    assert_eq!(
+        with_ticket.command_for(Scope::Ticket, true),
+        argv(&["quick"])
+    );
+
+    let windows = config(
+        "[verify]\ncommand = [\"full\"]\nticket = [\"quick\"]\nwindows-command = [\"win-full\"]\n",
+    )
+    .unwrap();
+    assert_eq!(windows.command_for(Scope::Full, false), argv(&["full"]));
+    assert_eq!(windows.command_for(Scope::Full, true), argv(&["win-full"]));
+    assert_eq!(
+        windows.command_for(Scope::Ticket, true),
+        argv(&["win-full"])
+    );
+
+    let all = config(
+        "[verify]\ncommand = [\"full\"]\nticket = [\"quick\"]\nwindows-command = [\"win-full\"]\n\
+         windows-ticket = [\"win-quick\", \"--fast\"]\n",
+    )
+    .unwrap();
+    assert_eq!(all.command_for(Scope::Ticket, false), argv(&["quick"]));
+    assert_eq!(
+        all.command_for(Scope::Ticket, true),
+        argv(&["win-quick", "--fast"])
+    );
+    assert_eq!(
+        all.command(Scope::Full),
+        all.command_for(Scope::Full, cfg!(windows))
+    );
+}
+
+#[test]
+fn timeout_is_read_in_minutes() {
+    let config = config("[verify]\ncommand = [\"make\"]\ntimeout-minutes = 5\n").unwrap();
+    assert_eq!(config.timeout(), Duration::from_secs(300));
+}
+
+#[test]
+fn successful_command_writes_its_output_to_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("logs").join("verify.log");
+    let outcome = run(
+        &argv(&["git", "--version"]),
+        dir.path(),
+        &log,
+        Duration::from_secs(60),
+    )
+    .unwrap();
+    assert!(outcome.success, "{outcome:?}");
+    assert_eq!(outcome.exit_code, Some(0));
+    assert!(!outcome.timed_out);
+    let output = fs::read_to_string(&log).unwrap();
+    assert!(output.contains("git version"), "{output}");
+}
+
+#[test]
+fn failing_command_reports_its_exit_code_and_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("verify.log");
+    let outcome = run(
+        &argv(&["git", "--no-such-option"]),
+        dir.path(),
+        &log,
+        Duration::from_secs(60),
+    )
+    .unwrap();
+    assert!(!outcome.success, "{outcome:?}");
+    assert!(!outcome.timed_out);
+    assert!(
+        outcome.exit_code.is_some_and(|code| code != 0),
+        "{outcome:?}"
+    );
+    let output = fs::read_to_string(&log).unwrap();
+    assert!(output.contains("no-such-option"), "{output}");
+}
+
+/// A program that runs far longer than the test's timeout, available on a plain Linux or Windows machine.
+fn long_running_command() -> Vec<String> {
+    if cfg!(windows) {
+        argv(&[
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "Start-Sleep -Seconds 120",
+        ])
+    } else {
+        argv(&["sleep", "120"])
+    }
+}
+
+#[test]
+fn command_running_past_the_timeout_is_killed() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("verify.log");
+    let outcome = run(
+        &long_running_command(),
+        dir.path(),
+        &log,
+        Duration::from_millis(200),
+    )
+    .unwrap();
+    assert!(outcome.timed_out, "{outcome:?}");
+    assert!(!outcome.success);
+    assert_eq!(outcome.exit_code, None);
+    assert!(
+        outcome.duration < Duration::from_secs(60),
+        "the command was not stopped at the timeout: {outcome:?}"
+    );
+}
+
+#[test]
+fn unknown_program_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = run(
+        &argv(&["jidoka-no-such-program"]),
+        dir.path(),
+        &dir.path().join("verify.log"),
+        Duration::from_secs(60),
+    )
+    .unwrap_err();
+    assert!(error.contains("jidoka-no-such-program"), "{error}");
+}
+
+#[test]
+fn log_tail_returns_the_last_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("verify.log");
+    fs::write(&log, "one\ntwo\r\nthree\nfour\n").unwrap();
+    assert_eq!(log_tail(&log, 2).unwrap(), "three\nfour");
+    assert_eq!(log_tail(&log, 10).unwrap(), "one\ntwo\nthree\nfour");
+}

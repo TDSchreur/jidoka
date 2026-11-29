@@ -26,6 +26,11 @@ mod test_support;
 mod timestamps;
 mod token;
 mod usage;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "`jidoka run gate` starts using it in #636")
+)]
+mod verification;
 
 use cli::{HELP, execute};
 use run::UPDATE_HELP;
