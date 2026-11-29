@@ -589,7 +589,7 @@ function FindingList({ findings, label, outcome }) {
   </ul>`;
 }
 
-const STATION_STATE = { done: 'done', current: 'current', blocked: 'current, blocked', ahead: 'not reached' };
+const STATION_STATE = { done: 'done', current: 'current', blocked: 'current, blocked', discarded: 'discarded', ahead: 'not reached' };
 
 /** A stop's Findings: its heading line, then each list. */
 function StopFindings({ findings }) {
@@ -719,6 +719,7 @@ function CompletionLabel({ run }) {
     : completion?.kind === 'merged' ? 'PR merge observed'
     : completion?.kind === 'override' ? `Override (${completion.reason})`
     : completion?.kind === 'ci-skipped' ? `CI skipped on ${completion.head} (${completion.reason})`
+    : completion?.kind === 'discarded' ? 'Workspace discarded'
     : 'Reason unavailable';
   return html`<span class="status-item">Completion ${text}</span>`;
 }
@@ -1008,7 +1009,7 @@ function ShippedLog({ entries, now, onOpen, onClear }) {
                 <td>
                   <button type="button" class="link log-open" data-run-key=${runKey(run)} onClick=${() => onOpen(runKey(run))}>
                     ${run.title}
-                  </button>${findingCount(run, 'deferred') ? html`${' '}<span class="chip">${findingCount(run, 'deferred')} deferred</span>` : null}
+                  </button>${run.completion?.kind === 'discarded' ? html`${' '}<span class="chip">Discarded</span>` : null}${findingCount(run, 'deferred') ? html`${' '}<span class="chip">${findingCount(run, 'deferred')} deferred</span>` : null}
                 </td>
                 <td><${ProjectName} path=${projectOf(run)} /></td>
                 <td class="pr-cell">${run.pr ? html`<${RefLink} value=${run.pr} label=${html`Pull request<span class="visually-hidden">${` of ${run.title}`}</span>`} />` : html`<span class="not-set">None</span>`}${' '}<${PrStateLabel} run=${run} /></td>
