@@ -1,5 +1,0 @@
-# The commands Jidoka's verification gates run: `jidoka run gate <id> verified` runs `command`, and
-# `tickets-verified` runs `ticket`. See docs/runs.md#verification-command.
-[verify]
-command = ["bash", "scripts/verify.sh"]
-ticket = ["bash", "scripts/verify.sh", "--quick"]

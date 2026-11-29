@@ -86,20 +86,10 @@ After a pull request merges, finish from the main checkout so local agents alway
 
 GitHub pull requests that only touch ordinary Markdown documentation run a changed-file check. This covers Markdown in `docs/` and `changelog.d/`, plus `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `GLOSSARY.md`, `README.md`, `SECURITY.md` and `SUPPORT.md`. Markdown in the bundled skill directories listed in `build.rs` or under `stages/` also runs the Linux Rust tests. Other pull requests and pushes to `develop` and `master` run full CI. Pull requests also run full CI when the base commit has no classifier. The branch rulesets require `ci-ok` on pull requests into `develop` and `master`.
 
-[`jidoka.toml`](jidoka.toml) gives Jidoka's verification gates the same commands: `verified` runs `scripts/verify.sh` and `tickets-verified` runs `scripts/verify.sh --quick`. `scripts/verify.sh` has no PowerShell version, so on Windows the gates need Git Bash's `bash` before the WSL launcher (`C:\Windows\System32\bash.exe`) on `PATH`.
+Jidoka's verification gates read `.jidoka/jidoka.toml`, which is not committed: run `/jidoka-setup` once per clone, which writes it in the main checkout (see [ADR-0029](docs/adr/0029-jidoka-setup-lives-in-a-folder-that-git-never-sees.md)). Give the gates the same commands as here: `command = ["bash", "scripts/verify.sh"]` for `verified` and `ticket = ["bash", "scripts/verify.sh", "--quick"]` for `tickets-verified`. `scripts/verify.sh` has no PowerShell version, so on Windows the gates need Git Bash's `bash` before the WSL launcher (`C:\Windows\System32\bash.exe`) on `PATH`.
 
 While iterating and when finishing a ticket, run `scripts/verify.sh --quick`: it skips the Windows clippy step and runs the dashboard browser tests only when the dashboard or its tests changed. Run `scripts/verify.sh` without `--quick` before opening a pull request; it runs the same checks as CI, in the same order. A missing tool (`rustfmt`, `clippy`, `python3`, Chromium) is a blocker to install (`rustup component add rustfmt clippy` for the Rust ones), not something to skip and leave to CI. The one exception is the dashboard browser tests: `scripts/verify.sh` skips them on WSL2 and with `JIDOKA_SKIP_BROWSER_TESTS=1`, and you must say in the pull request that they were skipped. These instructions are informed by [Awesome Copilot's Rust instructions](https://github.com/github/awesome-copilot/blob/main/instructions/rust.instructions.md).
 
-## Agent skills
+## Issue tracker
 
-### Issue tracker
-
-Specs and tickets are tracked in GitHub Issues. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Triage uses the default role names as GitHub labels. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-This repository uses a single-context domain layout. See `docs/agents/domain.md`.
+Specs and tickets are tracked in GitHub Issues, with the default triage label names (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). Domain docs use a single-context layout: `GLOSSARY.md` and `docs/adr/`. `/jidoka-setup` keeps its notes on this in `.jidoka/agents/`, which is not committed.
