@@ -624,6 +624,32 @@ mod tests {
         }
     }
 
+    /// The selector quotes the paragraph the workflow skills open with, so the
+    /// agent need not read them; the copies must not drift apart.
+    #[test]
+    fn begin_paragraph_is_the_same_in_the_selector_and_every_workflow_skill() {
+        fn begin_paragraph(text: &str, mode: &str, mode_value: &str) -> String {
+            let (_, rest) = text
+                .split_once("To start a new run")
+                .expect("no begin paragraph");
+            let (paragraph, _) = rest
+                .split_once("never in the user's checkout.")
+                .expect("begin paragraph has no end");
+            paragraph.replace(mode_value, mode)
+        }
+        let selector = bundled_text("jidoka/SKILL.md").replace("\r\n", "\n");
+        let expected = begin_paragraph(
+            &selector,
+            "MODE",
+            "<jidoka-full|jidoka-balanced|jidoka-fast>",
+        );
+        for skill in WORKFLOW_SKILLS {
+            let text = bundled_text(&format!("{skill}/SKILL.md")).replace("\r\n", "\n");
+            let actual = begin_paragraph(&text, "MODE", skill);
+            assert_eq!(actual, expected, "{skill} differs from the selector");
+        }
+    }
+
     #[test]
     fn bundled_skills_carry_the_skill_check() {
         for (path, wording) in [
@@ -741,7 +767,7 @@ mod tests {
             .split_once("An Azure Boards tracker needs")
             .expect("setup has an Azure Boards part");
         assert!(azure.contains("is missing, stop and tell the user"));
-        assert!(azure.contains("partial `docs/agents/issue-tracker.md`"));
+        assert!(azure.contains("partial `.jidoka/agents/issue-tracker.md`"));
     }
 
     #[test]

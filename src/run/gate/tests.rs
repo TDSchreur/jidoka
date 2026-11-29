@@ -9,8 +9,16 @@ use crate::{
         Ticket, TicketStatus,
     },
 };
-use request::AdvanceOptions;
+use request::{AdvanceOptions, GateRequest};
 use std::{cell::RefCell, path::Path};
+
+/// [`super::record`] as the CLI's verify path sends it: a passing verified result names the HEAD it verified.
+fn record(run: &Run, mut gate: Record, git: &dyn Git) -> Result<crate::run::GateResult, String> {
+    if verify::runs_verification(gate.gate) && gate.passed && gate.commit.is_none() {
+        gate.commit = run.worktree_head(git).ok();
+    }
+    super::record(run, gate, git)
+}
 
 /// Records a gate on a run value, as the store does with the result.
 fn record_on(run: &mut Run, gate: Record, git: &dyn Git) -> Result<(), String> {
@@ -76,6 +84,7 @@ fn result(gate: Gate, passed: bool) -> Record {
         passed,
         evidence: None,
         check: (gate == Gate::ChecksRecorded).then(|| "code-review".to_owned()),
+        commit: None,
     }
 }
 /// An open pull request at commit `abc1234` whose CI passes.
@@ -307,7 +316,7 @@ fn full_run_walks_stages_and_rework_with_ticket_verification() {
         next["instructions"]
             .as_str()
             .unwrap()
-            .contains("tickets-verified pass")
+            .contains("jidoka run gate <id> tickets-verified")
     );
     for (reference, commit) in [
         ("https://example.com/1", "abc1234"),
@@ -766,7 +775,10 @@ fn check_requires_recorded_passing_results() {
 fn gate_options_accept_either_order_and_reject_duplicates() {
     let parse = |options: &[&str]| {
         let words = [&["1", "checks-recorded", "pass"][..], options].concat();
-        GateCommand::parse(&words).map(|(_, record)| (record.check, record.evidence))
+        GateCommand::parse(&words).map(|(_, request)| match request {
+            GateRequest::Record(record) => (record.check, record.evidence),
+            GateRequest::Verify(_) => panic!("checks-recorded is recorded, not run"),
+        })
     };
     let expected = (Some("code-review".into()), Some("reviewed".into()));
     assert_eq!(
@@ -778,6 +790,30 @@ fn gate_options_accept_either_order_and_reject_duplicates() {
         expected
     );
     assert!(parse(&["--check", "a", "--check", "b"]).is_err());
+}
+
+#[test]
+fn the_verified_gates_take_no_pass_fail_or_evidence() {
+    for gate in ["verified", "tickets-verified"] {
+        assert!(matches!(
+            GateCommand::parse(&["1", gate]),
+            Ok((_, GateRequest::Verify(_)))
+        ));
+        for words in [
+            &["1", gate, "pass"][..],
+            &["1", gate, "fail"],
+            &["1", gate, "pass", "--evidence", "ran it"],
+        ] {
+            let error = GateCommand::parse(words).err().unwrap().to_string();
+            assert!(error.contains("Jidoka runs"), "{words:?}: {error}");
+        }
+        let error = GateCommand::parse(&["1", gate, "--evidence", "ran it"])
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("takes no options"), "{error}");
+    }
+    assert!(GateCommand::parse(&["1", "checks-recorded"]).is_err());
 }
 
 #[test]
@@ -918,6 +954,7 @@ fn independent_gate_records_merge_but_run_changes_reject_stale_validation() {
                                 passed: true,
                                 evidence: None,
                                 check: None,
+                                commit: None,
                             },
                             &crate::git::RealGit,
                         )
@@ -941,6 +978,7 @@ fn independent_gate_records_merge_but_run_changes_reject_stale_validation() {
         passed: true,
         evidence: None,
         check: None,
+        commit: Some("abc123".into()),
     };
     store
         .record_gate(&run.id, |run| {
@@ -1027,6 +1065,7 @@ fn gate_record_rejects_run_change_reverted_during_validation() {
                     passed: true,
                     evidence: None,
                     check: None,
+                    commit: None,
                 },
                 &Revert {
                     store: &store,

@@ -183,10 +183,14 @@ pub(crate) fn diagnose(project: &Path, agent: Option<Agent>, machine: &Machine) 
     let root = git_output(machine.git, project, &["rev-parse", "--show-toplevel"])
         .map_or_else(|| project.to_path_buf(), PathBuf::from);
     let mut project_checks = git;
-    project_checks.push(setup_docs_check(&root));
+    // `.jidoka/` is not committed, so a linked worktree has none: look in the main checkout.
+    let setup =
+        crate::repository::canonical_repository(&root).map_or_else(|| root.clone(), PathBuf::from);
+    project_checks.push(setup_docs_check(&setup));
     project_checks.push(verification_check(&root, &machine.path));
     // A warning never blocks, so this check stays out of `shared_ok`.
     let windows_lint = windows_lint_check(&root, machine);
+    let verify_command = verify_command_check(&setup);
     let skills_version = skills_version_check(machine);
     let agents: Vec<AgentReport> = checked
         .into_iter()
@@ -201,6 +205,7 @@ pub(crate) fn diagnose(project: &Path, agent: Option<Agent>, machine: &Machine) 
         })
         .collect();
     let shared_ok = project_checks.iter().all(Check::passed);
+    project_checks.push(verify_command);
     project_checks.extend(windows_lint);
     project_checks.extend(skills_version);
     let agents_ok = match agent {
@@ -307,44 +312,18 @@ fn read_doc(path: &Path) -> io::Result<String> {
     Ok(text)
 }
 
-fn setup_docs_check(root: &Path) -> Check {
-    const FIX: &str = "Run `/jidoka-setup` once in the project and commit its output.";
-    let mut missing = Vec::new();
-    if !root.join("docs/agents/issue-tracker.md").is_file() {
-        missing.push("docs/agents/issue-tracker.md".to_string());
-    }
-    match conventions_file(root) {
-        None => missing.push("AGENTS.md or CLAUDE.md".to_string()),
-        Some(file) => match read_doc(&file) {
-            Ok(text)
-                if text
-                    .lines()
-                    .any(|line| line.trim_end() == "## Agent skills") => {}
-            Ok(_) => missing.push(format!(
-                "an \"## Agent skills\" section in {}",
-                file.file_name().unwrap_or_default().to_string_lossy()
-            )),
-            Err(error) => {
-                return Check::fail(
-                    "setup-docs",
-                    format!("cannot read {}: {error}", file.display()),
-                    FIX,
-                );
-            }
-        },
-    }
-    if missing.is_empty() {
+/// Whether the setup output of `/jidoka-setup` is in `setup`, the main checkout that holds `.jidoka/`.
+fn setup_docs_check(setup: &Path) -> Check {
+    const FIX: &str = "Run `/jidoka-setup` once in the project. Its output stays in `.jidoka/`, which is not committed.";
+    if setup.join(".jidoka/agents/issue-tracker.md").is_file() {
         Check::pass(
             "setup-docs",
-            "issue tracker docs and the Agent skills section are in place",
+            "the issue tracker docs in .jidoka/agents are in place",
         )
     } else {
         Check::missing(
             "setup-docs",
-            format!(
-                "Jidoka setup is incomplete: {} (needed by /jidoka-full, and by the lighter workflows when a run reads or publishes a spec or tickets)",
-                missing.join(", ")
-            ),
+            "Jidoka setup is incomplete: .jidoka/agents/issue-tracker.md is missing (needed by /jidoka-full, and by the lighter workflows when a run reads or publishes a spec or tickets)",
             FIX,
         )
     }
@@ -454,6 +433,38 @@ fn verification_check(root: &Path, path: &OsString) -> Check {
             ),
             "Install the missing tools, or correct the commands in the \"## Commands\" section.",
         )
+    }
+}
+
+/// Whether `.jidoka/jidoka.toml` names the command that `jidoka run gate <id> verified` runs. A warning, because
+/// only those gates need it and they refuse with the same advice.
+fn verify_command_check(setup: &Path) -> Check {
+    use crate::verification::{CONFIG_FILE, Scope, parse_config};
+    const FIX: &str = "Run `/jidoka-setup`, or create `.jidoka/jidoka.toml` in the main checkout (it is not committed) with a `[verify]` table whose `command` is the project's full verification as an argument array, for example `command = [\"cargo\", \"test\"]`.";
+    let path = setup.join(CONFIG_FILE);
+    if !path.exists() {
+        return Check::warning(
+            "verify-command",
+            "there is no .jidoka/jidoka.toml, so `jidoka run gate <id> verified` cannot verify this project",
+            FIX,
+        );
+    }
+    match read_doc(&path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))
+        .and_then(|text| parse_config(&text, &path))
+    {
+        Ok(config) => Check::pass(
+            "verify-command",
+            format!(
+                ".jidoka/jidoka.toml verifies with `{}`",
+                config.command(Scope::Full).join(" ")
+            ),
+        ),
+        Err(error) => Check::warning(
+            "verify-command",
+            error.lines().next().unwrap_or_default(),
+            FIX,
+        ),
     }
 }
 

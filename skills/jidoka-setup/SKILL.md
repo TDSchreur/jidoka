@@ -1,6 +1,6 @@
 ---
 name: jidoka-setup
-description: "Configure this repo for the engineering skills: set up its issue tracker, triage label vocabulary, domain doc layout, and verification commands. Run once before first use of the other engineering skills."
+description: "Configure this repo for the engineering skills: set up its issue tracker, triage label vocabulary, domain doc layout, and verification commands. Run once per clone before first use of the other engineering skills; also moves an older committed setup (docs/agents, root jidoka.toml) into the uncommitted .jidoka folder."
 disable-model-invocation: true
 ---
 
@@ -11,7 +11,9 @@ Scaffold the per-repo configuration that the engineering skills assume:
 - **Issue tracker**: where issues live (GitHub by default; Azure Boards and local markdown are the other two)
 - **Triage labels**: the strings used for the five canonical triage roles
 - **Domain docs**: where `GLOSSARY.md` and ADRs live, and the consumer rules for reading them
-- **Verification**: the project checks to run before merging
+- **Verification**: the project checks to run before merging, and the `.jidoka/jidoka.toml` that tells Jidoka which command its verification gates run
+
+The setup output is personal to the person who ran this skill: it goes into a `.jidoka/` folder at the repo root that is kept out of git through the clone's `.git/info/exclude`. Colleagues who do not use Jidoka see no Jidoka files in the repository. `GLOSSARY.md`, `docs/adr/` and the `## Commands` section stay in the repo as ordinary project documents.
 
 This is a prompt-driven skill, not a deterministic script. Explore, present what you found, confirm with the user, then write.
 
@@ -22,10 +24,12 @@ This is a prompt-driven skill, not a deterministic script. Explore, present what
 Look at the current repo to understand its starting state. Read whatever exists; don't assume:
 
 - `git remote -v` and `.git/config`: is this a GitHub repo? Which one? A remote on `dev.azure.com`, `ssh.dev.azure.com` or `*.visualstudio.com` is an Azure Repos repo.
-- `AGENTS.md` and `CLAUDE.md` at the repo root: does either exist? Is there already an `## Agent skills` section in either?
-- `GLOSSARY.md` and `GLOSSARY-MAP.md` at the repo root, and the legacy `CONTEXT.md` / `CONTEXT-MAP.md`. If a legacy file exists, offer to `git mv` it to its `GLOSSARY` name and rewrite those names in `docs/agents/domain.md`.
+- `AGENTS.md` and `CLAUDE.md` at the repo root: does either exist? Is there an `## Agent skills` section left by an earlier version of this skill in either?
+- `GLOSSARY.md` and `GLOSSARY-MAP.md` at the repo root, and the legacy `CONTEXT.md` / `CONTEXT-MAP.md`. If a legacy file exists, offer to `git mv` it to its `GLOSSARY` name and rewrite those names in `.jidoka/agents/domain.md`.
 - `docs/adr/` and any `src/*/docs/adr/` directories
-- `docs/agents/`: does this skill's prior output already exist?
+- `.jidoka/`: does this skill's output already exist (`.jidoka/agents/`, `.jidoka/jidoka.toml`)? Does `.git/info/exclude` already list it? Resolve the clone's file with `git rev-parse --path-format=absolute --git-path info/exclude`.
+- **An older layout** that committed its output: `docs/agents/*.md`, a `jidoka.toml` at the repo root, an `## Agent skills` section in `AGENTS.md` or `CLAUDE.md`, and `.jidoka/` or `.scratch/` lines in `.gitignore`. [migrate-older-layout.md](./migrate-older-layout.md) migrates it (step 4).
+- `.jidoka/jidoka.toml`, or an older `jidoka.toml` at the repo root: does it already have a `[verify]` table?
 - `.scratch/`: a sign that a local-markdown issue tracker convention is already in use
 - Is the `jidoka-triage` skill installed? (a `jidoka-triage` skill folder alongside this one, or `jidoka-triage` in your available skills.) This decides whether Section B runs at all.
 - Verification instructions in agent instructions, contributing docs, build files and CI: which commands check formatting, linting, tests and other required checks? Distinguish quick checks from the full pre-merge verification.
@@ -49,7 +53,7 @@ Default posture: these skills were designed for GitHub. If a `git remote` points
 
 The tracker is independent of where the code is hosted: a GitHub repo can track its work in Azure Boards, and an Azure Repos repo can use any of the three.
 
-Record the choice in `docs/agents/issue-tracker.md`. The GitHub template carries a "PRs as a request surface" flag, defaulted **off**. Leave it off and don't raise it: a user who wants external PRs in the triage queue can flip the flag in the file later. The Azure Boards template fixes this flag at **no**, because pull requests are not work items.
+Record the choice in `.jidoka/agents/issue-tracker.md`. The GitHub template carries a "PRs as a request surface" flag, defaulted **off**. Leave it off and don't raise it: a user who wants external PRs in the triage queue can flip the flag in the file later. The Azure Boards template fixes this flag at **no**, because pull requests are not work items.
 
 A GitHub tracker needs a reachable repo. When the user picks one and no `git remote` points at that host, get the repo URL from them and wire it up (`git init` if needed, `git remote add origin <url>`) before going further. Done when `gh repo view` prints the project from inside this directory; if it can't, stop and tell the user what's missing.
 
@@ -61,7 +65,7 @@ An Azure Boards tracker needs a reachable project and its process details. When 
 4. For each chosen type, read its states and their categories with `az devops invoke --org <org-url> --detect false --area wit --resource workitemtypestates --route-parameters "project=<project>" "type=<type>" --api-version 7.1`. Show the state per category (Proposed, InProgress, Completed, Removed) and propose the Removed state, or the Completed state when the type has none, as the "Wontfix state". Have the user confirm.
 5. Fill in the configuration block of [issue-tracker-azure-boards.md](./issue-tracker-azure-boards.md) with these values.
 
-If `az`, the extension, the sign-in, project access or any value of the configuration block is missing, stop and tell the user exactly what is missing and how to fix it. Do not write a partial `docs/agents/issue-tracker.md`.
+If `az`, the extension, the sign-in, project access or any value of the configuration block is missing, stop and tell the user exactly what is missing and how to fix it. Do not write a partial `.jidoka/agents/issue-tracker.md`.
 
 **Section B: Triage label vocabulary.** Skip this section entirely if the `jidoka-triage` skill isn't installed (exploration told you), since an uninstalled skill needs no labels.
 
@@ -79,53 +83,32 @@ Offer **multi-context** (a root `GLOSSARY-MAP.md` pointing to per-context `GLOSS
 
 Present the checks found during exploration and recommend the complete set required before merging, including any relevant platform-specific checks. Ask the user to confirm or correct them. If none can be inferred, ask the user which commands to run; do not invent commands. If the user has no verification commands, explain that Doctor will report them missing and continue without creating an empty section.
 
+Then offer to create `.jidoka/jidoka.toml`, recommending **yes**. When the file already exists, read its `[verify]` table first and compare it with the checks you found: keep it when it still matches, and otherwise propose only the specific changes, never a replacement. Jidoka's `verified` and `tickets-verified` gates run these commands themselves and refuse to pass without them. Propose:
+
+- `command`: the full pre-merge verification;
+- `ticket`: a quicker check for one ticket, only when the project has one (otherwise the full command is used);
+- `windows-command` and `windows-ticket`: only when verification differs on Windows.
+
+Each command is an argument array, such as `["make", "check"]`, started directly without a shell, so `&&`, pipes and redirects do not work. When the verification is several commands, point it at the project's own script or task-runner target that runs them all; if there is none, ask before creating one. Optionally set `timeout-minutes` (default 30). Skip the file when the user has no verification command, and say that the verification gates will refuse until it exists.
+
 ### 3. Confirm and edit
 
 Show the user a draft of:
 
 - The agreed `## Commands` section or changes to it, if any
-- The `## Agent skills` block to add to whichever of `CLAUDE.md` / `AGENTS.md` is being edited (see step 4 for selection rules)
-- The contents of `docs/agents/issue-tracker.md`, `docs/agents/domain.md`, and `docs/agents/triage-labels.md` (the last only when `jidoka-triage` is installed)
+- The `.jidoka/jidoka.toml` `[verify]` table, or the changes to an existing one, if the user agreed to it
+- The contents of `.jidoka/agents/issue-tracker.md`, `.jidoka/agents/domain.md`, and `.jidoka/agents/triage-labels.md` (the last only when `jidoka-triage` is installed)
+- When step 4 applies, the list of moves and removals it will make
 
 Let them edit before writing.
 
-### 4. Write
+### 4. Migrate an older layout
 
-**Pick the file to edit:**
+Only when exploration found an older layout that committed its output, read [migrate-older-layout.md](./migrate-older-layout.md) and follow it before writing. On a clean repo, skip this step.
 
-- If `CLAUDE.md` exists, edit it.
-- Else if `AGENTS.md` exists, edit it.
-- If neither exists, ask the user which one to create; don't pick for them.
+### 5. Write
 
-Never create `AGENTS.md` when `CLAUDE.md` already exists (or vice versa); always edit the one that's already there.
-
-If an `## Agent skills` block already exists in the chosen file, update its contents in-place rather than appending a duplicate. Don't overwrite user edits to the surrounding sections.
-
-Record the agreed verification commands under `## Commands` in `AGENTS.md` if it exists, otherwise in the chosen instruction file. Doctor reads `AGENTS.md` first when both files exist. Put one command per bullet in inline code (for example, `- Test: ` followed by the command in backticks). Distinguish quick checks from full pre-merge verification when applicable. Preserve existing instructions and unrelated commands; update an existing section in place instead of adding a duplicate. Doctor reads command snippets in bullets under this heading, so keep explanatory inline code out of those bullets. If the user provided no commands, leave the section unchanged.
-
-The block:
-
-```markdown
-## Agent skills
-
-### Issue tracker
-
-[one-line summary of where issues are tracked]. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-[one-line summary of the label vocabulary]. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-[one-line summary of layout: "single-context" or "multi-context"]. See `docs/agents/domain.md`.
-```
-
-Include the `### Triage labels` sub-block, and write `docs/agents/triage-labels.md`, only when `jidoka-triage` is installed and Section B ran. When it isn't, both are omitted.
-
-When Section B ran on GitHub, create each configured label the tracker lacks (`gh label create`). On Azure Boards the triage labels are work item tags, which are created the first time they are applied, so there is nothing to create.
-
-Then write the docs files using the seed templates in this skill folder as a starting point:
+When step 4 migrated an older layout, its moved files count as existing output: update them in place with the answers from Sections A to D instead of re-seeding them from the templates. Create `.jidoka/agents/` and write the docs files into it, using the seed templates in this skill folder as a starting point:
 
 - [issue-tracker-github.md](./issue-tracker-github.md): GitHub issue tracker
 - [issue-tracker-azure-boards.md](./issue-tracker-azure-boards.md): Azure Boards issue tracker
@@ -133,6 +116,24 @@ Then write the docs files using the seed templates in this skill folder as a sta
 - [triage-labels.md](./triage-labels.md): label mapping (only if `jidoka-triage` is installed)
 - [domain.md](./domain.md): domain doc consumer rules + layout
 
-### 5. Done
+Write `.jidoka/agents/triage-labels.md` only when `jidoka-triage` is installed and Section B ran. When Section B ran on GitHub, create each configured label the tracker lacks (`gh label create`). On Azure Boards the triage labels are work item tags, which are created the first time they are applied, so there is nothing to create.
 
-Tell the user the setup is complete, where the verification commands were recorded, and which engineering skills will now read from these files. If no commands were provided, mention that verification remains unconfigured. Mention they can edit `docs/agents/*.md` directly later; re-running this skill is only necessary if they want to switch issue trackers or restart from scratch.
+Write the agreed `.jidoka/jidoka.toml`, or apply only the agreed changes to an existing one, for example:
+
+```toml
+[verify]
+command = ["make", "check"]
+ticket = ["make", "check-quick"]
+```
+
+The file holds only the `[verify]` table, and Jidoka refuses unknown keys. It is never committed: Jidoka reads it from the main checkout, because a run's worktree does not receive ignored files.
+
+**Keep `.jidoka/` out of git.** Find the clone's exclude file with `git rev-parse --path-format=absolute --git-path info/exclude` (every worktree of the clone shares it) and add the line `/.jidoka/` when no line already ignores it (`.jidoka`, `/.jidoka` and `.jidoka/` count alike), creating the file and its folder if needed. Never put it in the project's `.gitignore`: that file is shared with colleagues who do not use Jidoka. `jidoka run begin` also adds `.scratch/` to the exclude file when a run starts, so setup does not. Check with `git status --short` that nothing under `.jidoka/` is listed.
+
+Record the agreed verification commands under `## Commands` in `AGENTS.md` if it exists, otherwise in `CLAUDE.md`. Doctor reads `AGENTS.md` first when both files exist. If neither exists and there are commands to record, ask the user which one to create; don't pick for them. Never create `AGENTS.md` when `CLAUDE.md` already exists (or vice versa). Put one command per bullet in inline code (for example, `- Test: ` followed by the command in backticks). Distinguish quick checks from full pre-merge verification when applicable. Preserve existing instructions and unrelated commands; update an existing section in place instead of adding a duplicate. Doctor reads command snippets in bullets under this heading, so keep explanatory inline code out of those bullets. If the user provided no commands, leave the section unchanged.
+
+This skill no longer writes an `## Agent skills` section: the engineering skills know to read `.jidoka/agents/` themselves.
+
+### 6. Done
+
+Tell the user the setup is complete, that its output is in `.jidoka/` (kept out of git through `.git/info/exclude`, so there is nothing to commit), where the verification commands were recorded, and which engineering skills will now read from these files. If step 4 ran, list what it moved and removed and remind the user to commit those removals. If no commands were provided, mention that verification remains unconfigured. Mention they can edit `.jidoka/agents/*.md` directly later; re-running this skill is only necessary if they want to switch issue trackers or restart from scratch, and each clone that uses Jidoka runs it once.

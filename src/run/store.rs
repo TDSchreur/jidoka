@@ -440,6 +440,23 @@ impl RunStore {
                         run.block(&reason, LifecycleSource::Workspace, now)
                     }
                 }
+                LifecycleRequest::WorkspaceDiscarded { worktree, branch } => {
+                    if run.completion == Some(super::Completion::Discarded) {
+                        return Ok(Edit::Skip);
+                    }
+                    if run.worktree != worktree || run.branch != branch {
+                        return Err(io_invalid("The recorded workspace changed during discard"));
+                    }
+                    run.worktree = None;
+                    run.branch = None;
+                    run.status = RunStatus::Done;
+                    run.finished_at.get_or_insert(now);
+                    run.completion = Some(super::Completion::Discarded);
+                    run.activity = Some(super::lifecycle::DISCARDED_WORKSPACE.into());
+                    run.blocking_reason = None;
+                    run.block_source = None;
+                    Ok(())
+                }
                 LifecycleRequest::WorkspaceReady { .. } => {
                     Err("Workspace update was already handled".into())
                 }

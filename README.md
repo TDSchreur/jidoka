@@ -48,7 +48,7 @@ Windows Defender sometimes flags the unsigned Windows build; see [what to do](do
 
    The command prints the dashboard URL (<http://127.0.0.1:4311>, or another port when 4311 is taken); open it to follow your runs.
 
-2. **Prepare a repository** once: in your project, ask your agent to run `/jidoka-setup`. It records the issue tracker and conventions the workflows use.
+2. **Prepare a repository** once per clone: in your project, ask your agent to run `/jidoka-setup`. It records the issue tracker and conventions the workflows use in a `.jidoka/` folder, and offers to create `.jidoka/jidoka.toml`, which names the verification command Jidoka runs before a run may move on ([Verification command](docs/runs.md#verification-command)). `.jidoka/` is kept out of git through `.git/info/exclude`, so colleagues who do not use Jidoka see no Jidoka files and there is nothing to commit. An older setup that committed its files is moved there when you run the skill again.
 
 3. **Start a run.** Ask your agent to run `/jidoka` with your task, for example:
 
@@ -87,7 +87,7 @@ Run `jidoka --help` for every command.
 
 | Skill | What it does |
 | --- | --- |
-| [`/jidoka-setup`](skills/jidoka-setup/SKILL.md) | Prepares a repository once: issue tracker, triage labels, domain docs and verification commands. |
+| [`/jidoka-setup`](skills/jidoka-setup/SKILL.md) | Prepares a clone once: issue tracker, triage labels, domain docs and verification commands. |
 | [`/jidoka-setup-knowledge-repo`](skills/jidoka-setup-knowledge-repo/SKILL.md) | Creates or fills a knowledge repo: your repositories, hosts, checkouts and shared platform notes. |
 | [`/jidoka-cross-repo-change`](skills/jidoka-cross-repo-change/SKILL.md) | Guides one change across several repositories: shared spec, one run per repository, a change group. |
 | [`/jidoka-work-through-plan <plan-file>`](skills/jidoka-work-through-plan/SKILL.md) | Works through a multi-step plan file unattended: a fresh agent per step, each taken to a merged pull request, with the plan file updated after every step. |

@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Break a plan, spec, or conversation into a set of **tickets**: tracer-bullet vertical slices, each declaring the tickets that **block** it.
 
-The issue tracker and triage label vocabulary should have been provided to you. If not, tell the user to run `/jidoka-setup`.
+The issue tracker and triage label vocabulary are described in `.jidoka/agents/issue-tracker.md` and `.jidoka/agents/triage-labels.md` in the project's main checkout (a run's worktree has a copy). If they are missing, tell the user to run `/jidoka-setup`.
 
 ## Process
 

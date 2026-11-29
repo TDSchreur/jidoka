@@ -4,7 +4,9 @@
 
 **Stage**: The current part of a run: Define, Build, Check, or Finish. Which Stages a run goes through, and in what order, depends on its Workflow mode and is owned by the CLI: a run changes Stage only through `jidoka run advance`, or through Rework.
 
-**Gate**: A condition that must hold before a run may leave a Stage, such as all tickets done, verification passed on the head commit, a review recorded, or CI passed. Agents record manual Gate results with `jidoka run gate`. The CLI and dashboard share the same evaluation for local Gates. Advance evaluates live CI when required. Each accepted exit preserves its gate evidence for that stage pass.
+**Gate**: A condition that must hold before a run may leave a Stage, such as all tickets done, verification passed on the head commit, a review recorded, or CI passed. Agents record manual Gate results with `jidoka run gate`; for `verified` and `tickets-verified`, `jidoka run gate` runs the Verification command and records its result. The CLI and dashboard share the same evaluation for local Gates. Advance evaluates live CI when required. Each accepted exit preserves its gate evidence for that stage pass.
+
+**Verification command**: The project's verification, named as an argument array in the `[verify]` table of `.jidoka/jidoka.toml` in the main checkout, which is kept out of git (`command`, and optionally a quicker `ticket` command and Windows variants). Jidoka runs it without a shell on the run's clean worktree HEAD for the `verified` and `tickets-verified` Gates and records pass or fail from its exit status; agents cannot record those Gates themselves.
 
 **Stage exit**: How a run left one Pass through a Stage: gates accepted, an override with its reason, an observed merge, or a Rework with its Finding. It keeps the evidence as it was at that moment, and is the only way a Stage changes. The gates supply the evidence of an accepted exit; the Stage exit alone decides where it leads, and only an exit from Finish carries the CI result that completes the run.
 
@@ -18,7 +20,7 @@
 
 **Done** means Jidoka ended work on a run. Done runs appear under Completed in the dashboard. The run's Completion and its pull request state are recorded separately.
 
-**Completion**: How Jidoka ended work on a done run: CI passed on the pull request's head (or the project has no CI), the pull request was seen merged, or an override with its reason. A run that finished before Completions were recorded may have none.
+**Completion**: How Jidoka ended work on a done run: CI passed on the pull request's head (or the project has no CI), the pull request was seen merged, the Workspace was discarded, or an override with its reason. A run that finished before Completions were recorded may have none.
 
 **Pull request state**: Whether a run's pull request is open, a draft, merged or closed. The dashboard server reads it from GitHub with `gh` or from Azure Repos with `az`, keeps it on the run and reads it again about once a minute until it is merged. When it cannot be read, it is unknown, with the reason; it is never guessed.
 

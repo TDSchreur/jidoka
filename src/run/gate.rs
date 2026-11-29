@@ -7,7 +7,8 @@
 //! - `request`: the requests of `jidoka run gate` and `jidoka run advance` and their options;
 //! - `local`: recording gate results and evaluating the exit gates the record and the worktree decide;
 //! - `review_selection`: which Reviews apply to the paths the run changed;
-//! - `ci`: the live CI check that lets a run leave Finish.
+//! - `ci`: the live CI check that lets a run leave Finish;
+//! - `verify`: running the project's verification command for `verified` and `tickets-verified`.
 //!
 //! [`accepted_exit`] puts the local and live evaluations together for an advance. Where an accepted exit
 //! leads, and what its Stage exit records, is decided by [`Run::leave`] alone.
@@ -18,6 +19,7 @@ mod request;
 mod review_selection;
 #[cfg(test)]
 mod tests;
+mod verify;
 
 pub(crate) use local::{AssessmentPurpose, assess_local, latest_ticket_verification, record};
 pub(crate) use request::{AdvanceCommand, AdvanceRequest, GateCommand, Record};
@@ -135,10 +137,10 @@ impl Gate {
                 r#"list tickets with `jidoka run update <id> --ticket "<ref> <title>"` and mark them done with `--ticket-status <ref>=done`, or declare `--unticketed`"#
             }
             Self::Verified => {
-                "run full verification and record `jidoka run gate <id> verified pass`"
+                "commit the candidate and run `jidoka run gate <id> verified`, which runs the project's verification command from .jidoka/jidoka.toml"
             }
             Self::TicketsVerified => {
-                "mark the listed ticket in progress or declare unticketed work, then verify and run `jidoka run gate <id> tickets-verified pass`"
+                "mark the listed ticket in progress or declare unticketed work, commit it, then run `jidoka run gate <id> tickets-verified`, which runs the project's verification command from .jidoka/jidoka.toml"
             }
             Self::ChecksRecorded => {
                 "record each result with `jidoka run gate <id> checks-recorded pass --check <name>`"

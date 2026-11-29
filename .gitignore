@@ -1,5 +1,4 @@
-/target/
-/.jidoka/
+target/
 __pycache__/
-/.scratch/
 .idea/
+.codex/

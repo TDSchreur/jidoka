@@ -10,7 +10,7 @@ Two-axis review of the diff between `HEAD` and a fixed point the user supplies:
 
 Both axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings.
 
-A spec given as a file path needs no tracker. When the spec is a tracker issue that you must fetch and the tracker was not provided to you, tell the user to run `/jidoka-setup`.
+A spec given as a file path needs no tracker. When the spec is a tracker issue that you must fetch and the tracker is not described in `.jidoka/agents/issue-tracker.md` in the project's main checkout, tell the user to run `/jidoka-setup`.
 
 ## Process
 

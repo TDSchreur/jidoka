@@ -131,22 +131,25 @@ function Stages({ reworkCap }) {
     <${Topic} title="Build">
       <p>
         Implement the spec on the Run’s feature branch, in its worktree, one ticket at a time. When model routing routes Build, each ticket runs in a fresh agent on Build’s model.
-        The agent runs the project’s relevant checks as it goes. Before the work leaves Build, it runs the
-        project’s full verification: every command the project’s instructions say to run before merging, which
-        should match its CI. A missing tool or a failing check blocks the Run until it is fixed.
+        The agent runs the project’s relevant checks as it goes. The verification that a gate needs is not the agent’s
+        report: the agent commits the work and runs <${Code}>jidoka run gate ${'<id>'} verified<//>, and Jidoka runs the
+        command configured in the project’s <${Code}>.jidoka/jidoka.toml<//> (kept out of git), which should match its CI, and records
+        pass or fail from its exit status. Without a configured command the gate refuses. A missing tool or a failing
+        check blocks the Run until it is fixed.
       </p>
       <ul>
         <li>
           <strong>Full</strong> builds each ticket test-first with red-green cycles (<${Code}>jidoka-implement<//> and${' '}
-          <${Code}>jidoka-tdd<//>) and runs the full verification after each ticket.
+          <${Code}>jidoka-tdd<//>) and runs <${Code}>jidoka run gate ${'<id>'} tickets-verified<//> after each ticket, which uses
+          the quicker ticket command when <${Code}>.jidoka/jidoka.toml<//> sets one.
         </li>
         <li>
           <strong>Balanced</strong> implements each ticket, then adds behavior tests through public interfaces
-          (<${Code}>jidoka-implement-balanced<//>), and runs the full verification once on the finished work.
+          (<${Code}>jidoka-implement-balanced<//>); the full verification runs in Check, on the reviewed commit.
         </li>
         <li>
           <strong>Fast</strong> implements directly and writes tests only where they help
-          (<${Code}>jidoka-implement-fast<//>), with the full verification once at the end.
+          (<${Code}>jidoka-implement-fast<//>), with <${Code}>jidoka run gate ${'<id>'} verified<//> once at the end of Build.
         </li>
       </ul>
     <//>
@@ -167,7 +170,8 @@ function Stages({ reworkCap }) {
           handling, or dependencies.
         </li>
         <li>
-          With no actionable findings the Run moves to Finish. Otherwise it goes back to Build for a Rework.
+          With no actionable findings the agent runs <${Code}>jidoka run gate ${'<id>'} verified<//> on the reviewed commit
+          and the Run moves to Finish. Otherwise it goes back to Build for a Rework.
         </li>
         <li>
           When model routing routes Check, the review agents use the model and effort it names. A security review the agent runs itself stays on the
@@ -189,8 +193,8 @@ function Stages({ reworkCap }) {
     <//>
     <${Topic} title="Finish">
       <p>
-        The agent writes the pull request description (<${Code}>jidoka-pr<//>), verifies the final commit (reusing the latest
-        passing verification when nothing has changed), pushes the branch and opens the pull request against the base
+        The agent writes the pull request description (<${Code}>jidoka-pr<//>), verifies the final commit with${' '}
+        <${Code}>jidoka run gate ${'<id>'} verified<//> (reusing the latest pass when nothing has changed), pushes the branch and opens the pull request against the base
         branch it chose at the start. Then it watches the pull request’s CI until every check has finished. When a
         check fails it reads the log, fixes the cause in a new commit, verifies again and pushes. When another pull
         request lands first and leaves this one behind its base branch, the agent merges the base into the branch
@@ -293,10 +297,10 @@ function Workflows({ reworkCap }) {
               <td>Implement directly; tests where useful</td>
             </tr>
             <tr>
-              <th scope="row">Full verification</th>
-              <td>After each ticket, and after a Rework</td>
-              <td>Once on the finished work, and after a Rework</td>
-              <td>Once at the end</td>
+              <th scope="row">Verification gates</th>
+              <td>Ticket command after each ticket; full command in Check</td>
+              <td>Full command in Check, on each reviewed commit</td>
+              <td>Full command once at the end of Build</td>
             </tr>
             <tr>
               <th scope="row">Check</th>
@@ -329,7 +333,8 @@ function Workflows({ reworkCap }) {
         <li>A fresh worktree and branch for every Run, and progress reported to this dashboard.</li>
         <li>Build runs one ticket at a time in one worktree; with model routing, each ticket in a fresh agent.</li>
         <li>
-          The project’s own verification, taken from its agent instructions, contributing docs or build files. A
+          The project’s own verification: Jidoka runs the command in its <${Code}>.jidoka/jidoka.toml<//> (kept out of git) for the
+          verification gates, and the agent uses quicker checks from the project’s instructions while it works. A
           missing tool or a failing check blocks the Run; it is never skipped.
         </li>
         <li>A pull request against the base branch, and a CI watch until it is green.</li>
@@ -424,7 +429,7 @@ function Skills() {
       skills=${[
         [
           'jidoka-implement',
-          'Implements the spec and its tickets on the feature branch, each ticket test-first with jidoka-tdd, and runs the project’s verification after each ticket.',
+          'Implements the spec and its tickets on the feature branch, each ticket test-first with jidoka-tdd; in a Full run Jidoka verifies each ticket through the tickets-verified gate.',
           'Full',
         ],
         [

@@ -8,7 +8,13 @@ Once the project's verification has passed on the final commit, push the branch 
 
 ### Pull requests in a change group
 
-When `jidoka run next` prints a Change group, write its facts into the pull request description so a reviewer can check them after you finish. For each prerequisite, say what must happen first in words a reviewer understands, naming repositories and pull requests as reviewers know them rather than by run IDs, dependency IDs or local paths, such as the upstream change that must merge or the version that must be published or deployed. Do not copy the status from `jidoka run next`; it goes stale. When the spec is a web link, link it and say that it holds the current status of each prerequisite and of the related pull requests. When the output says the spec is a local file, still describe the prerequisites but leave out the file's path and name, because reviewers cannot open it. Omit the section for a run with no group or no prerequisites. Jidoka does not check these prerequisites, so never say that Jidoka has verified them.
+When `jidoka run next` prints a Change group, write its facts into the pull request description so a reviewer can check them after you finish.
+For each prerequisite, say what must happen first in words a reviewer understands, naming repositories and pull requests as reviewers know them rather than by run IDs, dependency IDs or local paths, such as the upstream change that must merge or the version that must be published or deployed.
+Do not copy the status from `jidoka run next`; it goes stale.
+When the spec is a web link, link it and say that it holds the current status of each prerequisite and of the related pull requests.
+When the output says the spec is a local file, still describe the prerequisites but leave out the file's path and name, because reviewers cannot open it.
+Omit the section for a run with no group or no prerequisites.
+Jidoka does not check these prerequisites, so never say that Jidoka has verified them.
 
 ### Watching CI
 
@@ -30,8 +36,8 @@ Keep the pull request current with its base branch. A base branch that requires 
 
 - `current` (0): the branch already contains the base.
 - `pushed` (2): it merged the base with a normal merge commit, the base touched none of the change's own files, and it pushed the merge; watch CI again with `jidoka pr wait`.
-- `needs-verification` (3): it merged the base cleanly, but the base touched files of the change, which it lists; rerun the project's verification on the merged code, then push.
-- `conflict` (4): the merge is left in progress with the conflicting files listed; resolve them, rerun the verification on the merged code, commit and push.
+- `needs-verification` (3): it merged the base cleanly, but the base touched files of the change, which it lists; run `jidoka run gate <run-id> verified` on the merged code, then push.
+- `conflict` (4): the merge is left in progress with the conflicting files listed; resolve them, commit, run `jidoka run gate <run-id> verified` on the merged code and push.
 
 Exit status 1 is a problem it explains, such as a dirty tree or a failed fetch. It also refuses (exit 1, nothing merged or pushed) when the pull request is already over: the run's stored pull request state is merged or closed, or the branch has commits of its own and all of them are already in the base. For a merged pull request run `jidoka run cleanup <run-id>` instead. It never rebases, amends, force-pushes, resets or aborts, it never pushes commits of yours that are not pushed yet (it reports them and does not push the merge either), a renamed file counts as touched, and if its own push of a clean merge failed, running it again pushes that merge; it never pushes a merge that needs verification or a conflict you resolved. A base update is neither a Rework nor a CI fix; `jidoka pr sync` notes it on the run. A conflict you cannot resolve with confidence blocks the run with that reason.
 
@@ -41,7 +47,7 @@ Whenever you add to the branch, whether to resolve a conflict or to fix CI, make
 
 ### When CI fails
 
-When the outcome is `failed`, use the effective Build route shown for CI repairs (or the coordinator when CI repairs are not routed) to diagnose and fix the failure. Read the failure details it printed (fetch the full log only when the excerpt is not enough), fix the cause in a new commit on the same branch (never amend or force-push, as above), run the project's full verification on the changed code before pushing, formatting included and not just the failing check, then push, note it with a milestone update, and run `jidoka pr wait` again; repeat until CI is green. CI fixes are not Reworks.
+When the outcome is `failed`, use the effective Build route shown for CI repairs (or the coordinator when CI repairs are not routed) to diagnose and fix the failure. Read the failure details it printed (fetch the full log only when the excerpt is not enough), fix the cause in a new commit on the same branch (never amend or force-push, as above), run `jidoka run gate <run-id> verified` on it before pushing (the full verification, not just the failing check), then push, note it with a milestone update, and run `jidoka pr wait` again; repeat until CI is green. CI fixes are not Reworks.
 
 - After `head-changed`, run it again.
 - For `cancelled` or `timeout`, look at the checks it lists; if the cause is not something you can fix, treat it as a failure you cannot fix.

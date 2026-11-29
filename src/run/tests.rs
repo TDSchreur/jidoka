@@ -1241,6 +1241,43 @@ fn workspace_retry_resumes_its_own_block() {
 }
 
 #[test]
+fn discard_ends_a_blocked_run_and_retains_its_history() {
+    let (_dir, store, id) = event_store();
+    store
+        .update(
+            &id,
+            parse_update(&["--worktree", "/work/feature", "--branch", "feature"]).unwrap(),
+        )
+        .unwrap();
+    let blocked = store
+        .transition(
+            &id,
+            LifecycleRequest::Block {
+                reason: "Waiting".into(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let discard = || LifecycleRequest::WorkspaceDiscarded {
+        worktree: blocked.worktree.clone(),
+        branch: blocked.branch.clone(),
+    };
+    let ended = store.transition(&id, discard()).unwrap().unwrap();
+    assert_eq!(ended.status, RunStatus::Done);
+    assert_eq!(ended.completion, Some(Completion::Discarded));
+    assert!(
+        ended.finished_at.is_some(),
+        "discard should record when the run ended"
+    );
+    assert_eq!((ended.worktree, ended.branch), (None, None));
+    assert_eq!(ended.blocking_reason, None);
+    assert_eq!(ended.stage, blocked.stage);
+    assert_eq!(ended.events, blocked.events);
+    let retried = store.transition(&id, discard()).unwrap().unwrap();
+    assert_eq!(retried.finished_at, ended.finished_at);
+}
+
+#[test]
 fn blocking_and_resuming_record_events_without_touching_the_timeline() {
     let (_dir, store, id) = event_store();
     let block = || LifecycleRequest::Block {
