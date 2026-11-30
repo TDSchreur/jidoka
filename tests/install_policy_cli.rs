@@ -27,10 +27,11 @@ fn install_replaces_the_policy_with_defaults_for_all_agents() {
     let path = config.join("jidoka").join("model-routing.json");
     let value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(value["enabled"], true);
-    for (agent, expected) in [
+    type Rows = &'static [(&'static str, &'static str, &'static str)];
+    let expected_stages: [(&str, Rows); 3] = [
         (
             "claude",
-            [
+            &[
                 ("define", "sonnet", "medium"),
                 ("build", "sonnet", "medium"),
                 ("check", "sonnet", "medium"),
@@ -39,7 +40,7 @@ fn install_replaces_the_policy_with_defaults_for_all_agents() {
         ),
         (
             "codex",
-            [
+            &[
                 ("define", "gpt-6.2-sol", "medium"),
                 ("build", "gpt-6.2-sol", "medium"),
                 ("check", "gpt-6.2-astra", "medium"),
@@ -48,20 +49,28 @@ fn install_replaces_the_policy_with_defaults_for_all_agents() {
         ),
         (
             "copilot",
-            [
+            &[
                 ("define", "claude-sonnet-5.5", "medium"),
                 ("build", "claude-sonnet-5.5", "medium"),
-                ("check", "gpt-6.2-astra", "medium"),
                 ("finish", "claude-haiku-4.5", "low"),
             ],
         ),
-    ] {
-        for (stage, model, effort) in expected {
+    ];
+    for (agent, expected) in expected_stages {
+        for &(stage, model, effort) in expected {
             let choice = &value["agents"][agent]["stages"][stage];
             assert_eq!(choice["model"], model, "{agent} {stage}");
             assert_eq!(choice["effort"], effort, "{agent} {stage}");
         }
     }
+    assert_eq!(
+        value["agents"]["copilot"]["stages"]["check"],
+        serde_json::json!({"model": [
+            {"model": "gpt-6.2-astra", "effort": "medium"},
+            {"model": "gpt-6-astra", "effort": "medium"},
+            {"model": "claude-sonnet-5.5", "effort": "medium"},
+        ]})
+    );
     fs::write(&path, "my existing policy").unwrap();
     assert!(run().status.success());
     assert_eq!(

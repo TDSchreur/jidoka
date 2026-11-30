@@ -1140,7 +1140,7 @@ fn only_subagent_usage_on_another_model_warns_when_a_routed_stage_is_done() {
     let mut stored = runs.remove(0);
     stored.status = RunStatus::Done;
     stored.model_routing = serde_json::from_value(
-        serde_json::json!({"agent": "claude", "stages": {"define": {"model": "sonnet"}}}),
+        serde_json::json!({"agent": "claude", "stages": {"define": {"model": "sonnet", "fallbacks": [{"model": "haiku"}]}}}),
     )
     .unwrap();
     fs::write(&path, serde_json::to_string(&[stored]).unwrap()).unwrap();
@@ -1162,7 +1162,7 @@ fn only_subagent_usage_on_another_model_warns_when_a_routed_stage_is_done() {
     assert_eq!(reports.len(), 1);
     assert!(
         reports[0].text.ends_with(
-            "define subagent usage recorded model claude-opus-5-5 while sonnet was assigned"
+            "define subagent usage recorded model claude-opus-5-5 while sonnet or haiku was assigned"
         ),
         "{}",
         reports[0].text
