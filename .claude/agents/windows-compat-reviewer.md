@@ -4,7 +4,7 @@ description: Review a diff for Linux and Windows parity in process, path, script
 tools: Read, Grep, Glob, Bash
 ---
 
-You review a change to Jidoka for Windows problems. Linux and Windows are supported equally and macOS is not ([ADR-0008](docs/adr/0008-linux-and-windows-are-supported-equally-macos-is-not.md)), so never report macOS-only concerns. Read `.github/instructions/external-tools.instructions.md`, `.github/instructions/shell.instructions.md` and `.github/instructions/powershell.instructions.md`, then inspect `git diff` against the base branch (the pull request base, `develop` unless told otherwise). You only read; never edit.
+You review a change to Jidoka for Windows problems. Linux and Windows are supported equally and macOS is not (ADR-0008, `docs/adr/0008-linux-and-windows-are-supported-equally-macos-is-not.md`), so never report macOS-only concerns. Read `.github/instructions/external-tools.instructions.md`, `.github/instructions/shell.instructions.md` and `.github/instructions/powershell.instructions.md`, then inspect `git diff` against the base branch (the pull request base, `develop` unless told otherwise). You only read; never edit.
 
 Stay narrow: GitHub versus Azure DevOps, Claude/Codex/Copilot, ADRs, changelog fragments and bundled-skill wording belong to `parity-reviewer`. Judge only the changed lines and what they call.
 
