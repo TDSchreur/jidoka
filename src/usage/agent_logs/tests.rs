@@ -215,6 +215,23 @@ fn copilot_claims_a_run_through_the_coordinator_but_not_through_a_subagent() {
     );
 }
 
+#[test]
+fn copilot_matches_a_usage_record_to_its_message_through_the_usage_id() {
+    let ids = HashSet::from([RUN]);
+    let message = json!({"type": "assistant.message", "timestamp": iso(1), "data": {"apiCallId": "u1", "content": "",
+        "toolRequests": [{"toolCallId": "t1", "name": "bash",
+            "arguments": {"command": format!("jidoka run stats {RUN}")}}]}})
+    .to_string();
+    let record = json!({"type": "session.usage_record", "timestamp": iso(2), "data": {"apiCallIdFromUsageId": true,
+        "usage": {"accounting": {"usageId": "u1"}, "model": "gpt-5", "inputTokens": 10, "outputTokens": 1,
+            "initiator": "sub-agent"}}})
+    .to_string();
+    assert!(
+        copilot::copilot_claims(&[message, record].join("\n"), &ids).is_empty(),
+        "the subagent's command must not claim the run"
+    );
+}
+
 /// Reads the logs of `file`s under a fresh home for a run that recorded `session`, and returns the
 /// session the reader found: its claims and, per response in time order, whether it is subagent usage.
 fn read_recorded(files: &[(&str, Vec<String>)], session: &str) -> (HashSet<String>, Vec<bool>) {
