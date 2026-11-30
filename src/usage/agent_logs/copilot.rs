@@ -221,7 +221,7 @@ fn settle_subagents(
 }
 
 /// The responses and claims of one log. A response is a `session.usage_record`; the `assistant.message`
-/// with the same `apiCallId` holds its tool calls, and each call's `tool.execution_complete` holds its
+/// with the same `apiCallId` (or `accounting.usageId`) holds its tool calls, and each call's `tool.execution_complete` holds its
 /// result. Each record also names the effort of its call as `reasoningEffort`.
 fn parse_copilot(text: &str, session: &str, ids: &HashSet<&str>) -> CopilotLog {
     let mut log = CopilotLog::default();
@@ -289,7 +289,10 @@ fn parse_copilot(text: &str, session: &str, ids: &HashSet<&str>) -> CopilotLog {
                     log.skipped.unusable += 1;
                     continue;
                 };
-                let call = usage["apiCallId"].as_str().filter(|id| !id.is_empty());
+                // Newer Copilot CLI versions leave out `apiCallId` and put the same ID in `accounting.usageId`.
+                let call = [&usage["apiCallId"], &usage["accounting"]["usageId"]]
+                    .into_iter()
+                    .find_map(|id| id.as_str().filter(|id| !id.is_empty()));
                 let event = data["id"].as_str().filter(|id| !id.is_empty());
                 let key = match (call, event) {
                     (Some(call), _) => format!("copilot|call|{call}"),
