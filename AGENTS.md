@@ -35,6 +35,7 @@ Jidoka is a small application. Keep it simple and fast to develop:
 - Move fast and try new ideas. Breaking changes are acceptable while the project is on 0.x.
 - Do not use TDD. Write only the minimum tests needed to cover new or fixed behavior, and skip tests for exploratory work.
 - Do not add compatibility layers or migrations for breaking changes; mention them in the changelog fragment.
+- Leave one-off and judgement work to the agent. When a skill has the agent repeat the same deterministic step in every run or pass, such as bookkeeping or checks on Jidoka's own state, consider moving it into the `jidoka` CLI. This is guidance, not a rule. Do not wrap `gh`, `az` or `git`: skills call those directly.
 
 ## Parity rules
 
