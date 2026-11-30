@@ -1037,6 +1037,32 @@ fn codex_compaction_and_a_full_rate_limit_are_pauses_that_end_at_the_next_messag
 }
 
 #[test]
+fn codex_pause_ends_at_a_user_or_agent_message_event() {
+    let world = World::new();
+    let target = run(RUN_A, &[(0, "build", None, None)], None, &["s1"]);
+    let compacted = |at: u64| {
+        json!({"type":"compacted", "timestamp":iso(at), "payload":{"message":""}}).to_string()
+    };
+    let event = |at: u64, kind: &str| {
+        json!({"type":"event_msg", "timestamp":iso(at), "payload":{"type":kind, "message":"SECRET"}})
+            .to_string()
+    };
+    world.write(
+        "codex/sessions/2026/11/05/rollout-fixture.jsonl",
+        &[
+            codex_meta_line("s1", None),
+            compacted(10),
+            event(20, "agent_message"),
+            compacted(30),
+            event(40, "user_message"),
+        ],
+    );
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    let resumed: Vec<_> = usage.pauses.iter().map(|p| p.resumed_at).collect();
+    assert_eq!(resumed, vec![Some(at(20)), Some(at(40))]);
+}
+
+#[test]
 fn codex_async_request_survives_progress_and_waits_for_user_message() {
     let world = World::new();
     let mut target = run(RUN_A, &[(0, "build", None, None)], None, &["s1"]);

@@ -566,13 +566,16 @@ fn response_item(
 /// The pause markers and the moments of activity in a coordinator rollout; only timestamps are kept. A
 /// compaction is a `compacted` line or the legacy `context_compacted` event. A usage limit is inferred: the
 /// limit error is not persisted, so a `token_count` event whose `rate_limits` show the primary or secondary
-/// window at 100% or more counts as one. User and assistant `response_item` messages are activity.
+/// window at 100% or more counts as one. User and assistant `response_item` messages and the `user_message` and
+/// `agent_message` events are activity.
 fn codex_pauses(text: &str, parsed: &mut Markers) {
     for line in text.lines().filter(|line| {
         line.contains("\"compacted\"")
             || line.contains("\"context_compacted\"")
             || line.contains("\"token_count\"")
             || line.contains("\"message\"")
+            || line.contains("\"user_message\"")
+            || line.contains("\"agent_message\"")
     }) {
         let Ok(data) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -600,6 +603,7 @@ fn codex_pauses(text: &str, parsed: &mut Markers) {
             {
                 parsed.activity.push(ts);
             }
+            (Some("event_msg"), Some("user_message" | "agent_message")) => parsed.activity.push(ts),
             _ => {}
         }
     }
