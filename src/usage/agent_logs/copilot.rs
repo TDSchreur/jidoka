@@ -289,17 +289,19 @@ fn parse_copilot(text: &str, session: &str, ids: &HashSet<&str>) -> CopilotLog {
                     log.skipped.unusable += 1;
                     continue;
                 };
-                let call = usage["apiCallId"].as_str().map(str::to_string);
-                let key = match &call {
-                    Some(call) => format!("copilot|{call}"),
-                    None => {
+                let call = usage["apiCallId"].as_str().filter(|id| !id.is_empty());
+                let event = data["id"].as_str().filter(|id| !id.is_empty());
+                let key = match (call, event) {
+                    (Some(call), _) => format!("copilot|call|{call}"),
+                    (None, Some(event)) => format!("copilot|event|{event}"),
+                    (None, None) => {
                         log.skipped.unidentified += 1;
-                        format!("copilot|{session}|line {number}")
+                        format!("copilot|line|{session}|{number}")
                     }
                 };
                 records.push(Record {
                     key,
-                    call,
+                    call: call.map(str::to_string),
                     ts,
                     model,
                     effort: effort_name(&usage["reasoningEffort"]),
