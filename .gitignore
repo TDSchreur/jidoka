@@ -4,3 +4,4 @@ __pycache__/
 .codex/*
 !.codex/agents/
 !.codex/hooks.json
+!.codex/config.toml

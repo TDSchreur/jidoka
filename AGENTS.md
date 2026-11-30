@@ -78,9 +78,10 @@ Read the relevant guide when working on these files or tasks:
 - Skills: `.agents/skills/` is canonical (Codex, Copilot); `.claude/skills/` holds copies for Claude Code, except `rust`, which is a pointer.
 - Reviewer agents: `.claude/agents/*.md` (Claude, Copilot) and `.codex/agents/*.toml` (Codex) carry the same text.
 - Instructions: only in `.github/instructions/`, listed under Scoped guides above for Claude and Codex.
-- Hooks: `.claude/settings.json` (Claude, Copilot) and `.codex/hooks.json` (Codex) register the same scripts in `.claude/hooks/`, which read the payloads of all three agents. Change a hook in both files, then run `cargo test --test agent_hooks`.
+- Hooks: `.claude/settings.json` (Claude, Copilot) and `.codex/hooks.json` (Codex) register the same scripts in `.claude/hooks/`, which read the payloads of all three agents. Every Codex hook also has a `commandWindows`, because Codex on Windows starts hooks with `cmd.exe`. Codex runs project hooks only in a trusted project, after the user reviews them in `/hooks`. Change a hook in both files, then run `cargo test --test agent_hooks`.
+- MCP servers: `.mcp.json` (Claude, Copilot) and `.codex/config.toml` (Codex, loaded only in a trusted project) list the same servers; `cargo test --test agent_config` checks the names.
 - When you add or change a skill or reviewer agent, update every place, then run `cargo test --test agent_config`, which checks the mirrors.
-- Why: [ADR-0031](docs/adr/0031-project-agent-configuration-lives-in-mirrored-folders.md).
+- Why: [ADR-0033](docs/adr/0033-project-agent-configuration-lives-in-mirrored-folders.md); Copilot reading AGENTS.md twice is accepted in [ADR-0034](docs/adr/0034-claude-md-imports-agents-md-and-copilot-reads-it-twice.md).
 
 ## Commands
 
