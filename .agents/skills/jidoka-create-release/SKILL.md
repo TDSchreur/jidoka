@@ -1,6 +1,6 @@
 ---
 name: jidoka-create-release
-description: Create a new release of this project end to end and unattended: pick the next version, bump it through a pull request into develop, open and merge the develop-to-master release pull request, watch the release workflow and verify the published assets. Use when the user asks to release, cut a release, publish a new version, ship a version or bump and release, even if they do not name the steps.
+description: "Create a new release of this project end to end and unattended: pick the next version, bump it through a pull request into develop, open and merge the develop-to-master release pull request, watch the release workflow and verify the published assets. Use when the user asks to release, cut a release, publish a new version, ship a version or bump and release, even if they do not name the steps."
 disable-model-invocation: true
 argument-hint: "[patch|minor|<version>]"
 ---
