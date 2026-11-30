@@ -31,3 +31,12 @@ edited_paths() {
     esac
   done
 }
+
+# Denies the tool call with the reason in $1 and exits 2. Claude and Codex read the reason from stderr;
+# Copilot shows the agent only the permissionDecisionReason on stdout.
+deny() {
+  printf '%s\n' "$1" >&2
+  reason=$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+  printf '{"permissionDecision":"deny","permissionDecisionReason":"%s"}\n' "$reason"
+  exit 2
+}

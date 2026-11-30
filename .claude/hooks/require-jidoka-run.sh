@@ -33,8 +33,7 @@ check_path() {
   [ -f "$top/.claude/hooks/require-jidoka-run.sh" ] || return 0
   [ "$git_dir" != "$common_dir" ] && return 0
 
-  printf 'Blocked: %s is in the main checkout. Start or continue a jidoka run (the jidoka skill) and edit in its worktree.\n' "$path" >&2
-  exit 2
+  deny "Blocked: $path is in the main checkout. Start or continue a jidoka run (the jidoka skill) and edit in its worktree."
 }
 
 main "$@"

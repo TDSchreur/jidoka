@@ -30,8 +30,7 @@ check_path() {
 
   case "$path" in
     "$top"/target/* | "$top"/third-party/* | "$top"/Cargo.lock)
-      printf 'Blocked: %s is generated or vendored. Let cargo update Cargo.lock and target/; change third-party/ by re-vendoring. Set JIDOKA_ALLOW_PROTECTED_EDITS=1 if this edit is intended.\n' "$path" >&2
-      exit 2
+      deny "Blocked: $path is generated or vendored. Let cargo update Cargo.lock and target/; change third-party/ by re-vendoring. Set JIDOKA_ALLOW_PROTECTED_EDITS=1 if this edit is intended."
       ;;
   esac
 }
