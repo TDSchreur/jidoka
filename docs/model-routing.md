@@ -2,7 +2,7 @@
 
 Model routing lets you say which model and effort each Stage runs on, independently of the workflow mode. Jidoka records your choices on the run. Every Stage can be routed: the coordinating session keeps its own model and talks to you, and each routed Stage's work is handed to fresh agents started on that Stage's model and effort. Without a policy file, runs behave as before.
 
-Write one policy file, `model-routing.json`, in Jidoka's config folder: `$XDG_CONFIG_HOME/jidoka/` (or `~/.config/jidoka/` when unset) on Linux, and `%APPDATA%\jidoka\` on Windows. A relative `XDG_CONFIG_HOME` is ignored. One file can hold independent settings for Claude Code and Codex, each under its agent's name in `agents`:
+Write one policy file, `model-routing.json`, in Jidoka's config folder: `$XDG_CONFIG_HOME/jidoka/` (or `~/.config/jidoka/` when unset) on Linux, and `%APPDATA%\jidoka\` on Windows. A relative `XDG_CONFIG_HOME` is ignored. One file can hold independent settings for Claude Code, Codex and Copilot CLI, each under its agent's name in `agents`:
 
 ```json
 {
