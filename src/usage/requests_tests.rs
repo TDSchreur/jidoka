@@ -319,6 +319,29 @@ fn a_recorded_codex_log_that_is_too_large_gets_a_note() {
 }
 
 #[test]
+fn a_too_large_log_of_another_runs_session_gets_no_note_here() {
+    let world = World::new();
+    let path = world.dir.path().join(CODEX_FILE);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::File::create(path)
+        .unwrap()
+        .set_len(65 * 1024 * 1024)
+        .unwrap();
+    // Another run's session whose log cannot be read: its note is not this run's.
+    fs::write(
+        world.dir.path().join(CODEX_FILE.replace("abc", "def")),
+        codex_meta("def", None),
+    )
+    .unwrap();
+    let target = run(RUN_A, 0, Some(100), &["abc"]);
+    let other = run("1793872800000000002", 0, Some(100), &["def"]);
+    let result = world.analyze(&target, &[target.clone(), other]);
+    let notes = result.notes.join("\n");
+    assert!(notes.contains("larger than 64 MiB"), "{notes}");
+    assert!(!notes.contains("no usage entries"), "{notes}");
+}
+
+#[test]
 fn requests_outside_the_run_are_not_counted() {
     let world = World::new();
     world.session(
