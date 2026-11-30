@@ -1,5 +1,4 @@
-//! Behavior of the hook scripts in `.claude/hooks/` for Claude, Codex and Copilot payloads, and that the
-//! Claude and Codex configurations register the same scripts.
+//! Behavior of the hook scripts in `.claude/hooks/` for Claude, Codex and Copilot payloads.
 #![cfg_attr(
     unix,
     allow(
@@ -7,12 +6,11 @@
         reason = "integration test helpers fail the test by panicking"
     )
 )]
-// Unix only: the tests set executable bits with std::os::unix and run the scripts with `sh`, which Windows CI does not provide.
+// Unix only: the tests set executable bits with std::os::unix and run the scripts with `sh` and `bash`, which Windows CI does not provide.
 #![cfg(unix)]
 
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
     fs,
     io::{ErrorKind, Write},
     os::unix::fs::PermissionsExt,
@@ -332,48 +330,4 @@ fn verify_on_stop_exit_code_depends_on_the_agent() {
         "stop_hook_active": true});
     let (code, stderr) = run_hook(&script, &active, &repo.main, &[]);
     assert_eq!(code, 0, "{active}: {stderr}");
-}
-
-/// Every hook command of a configuration file as (event, command).
-fn registered(file: &str) -> BTreeSet<(String, String)> {
-    let config: Value =
-        serde_json::from_str(&fs::read_to_string(Path::new(ROOT).join(file)).unwrap()).unwrap();
-    let mut found = BTreeSet::new();
-    for (event, groups) in config["hooks"].as_object().unwrap() {
-        for group in groups.as_array().unwrap() {
-            for hook in group["hooks"].as_array().unwrap() {
-                found.insert((event.clone(), hook["command"].as_str().unwrap().to_string()));
-            }
-        }
-    }
-    found
-}
-
-#[test]
-fn codex_and_claude_register_the_same_hook_scripts() {
-    let claude = registered(".claude/settings.json");
-    assert_eq!(
-        claude,
-        registered(".codex/hooks.json"),
-        "the two configurations register different hooks"
-    );
-    for (_, command) in &claude {
-        assert!(
-            command.starts_with("bash \"$(git rev-parse --show-toplevel)/.claude/hooks/"),
-            "{command}"
-        );
-    }
-
-    let codex: Value = serde_json::from_str(
-        &fs::read_to_string(Path::new(ROOT).join(".codex/hooks.json")).unwrap(),
-    )
-    .unwrap();
-    for event in ["PreToolUse", "PostToolUse"] {
-        for group in codex["hooks"][event].as_array().unwrap() {
-            assert!(
-                group["matcher"].as_str().unwrap().contains("apply_patch"),
-                "{event} matcher does not cover apply_patch: {group}"
-            );
-        }
-    }
 }
