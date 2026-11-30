@@ -913,7 +913,10 @@ mod tests {
     #[test]
     fn a_cleaned_up_run_shows_its_workspace_as_removed_not_unrecorded() {
         let mut run = with_usage("tracked", &[]);
-        assert!(render(&run).contains("Worktree      unknown (not recorded)\n"));
+        assert!(
+            render(&run).contains("Worktree      unknown (not recorded)\n"),
+            "a run that never recorded a worktree should say so"
+        );
         run.workspace_removed = true;
         let text = render(&run);
         assert!(

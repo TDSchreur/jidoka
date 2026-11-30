@@ -188,7 +188,10 @@ fn entry(check: CheckName, state: State, recorded: Option<&String>, found: Strin
     }
 }
 
+/// The `found` text for a worktree or branch that `run cleanup` cleared, shown instead of "never recorded".
 const REMOVED_BY_CLEANUP: &str = "removed by run cleanup";
+/// The `found` text for checks that need the worktree, which `run cleanup` removed; it names the cause so
+/// the user does not look for a worktree that was never recorded.
 const WORKTREE_REMOVED: &str = "the worktree was removed by run cleanup";
 
 /// What was found at the recorded worktree path.

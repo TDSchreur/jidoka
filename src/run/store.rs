@@ -445,15 +445,15 @@ impl RunStore {
                     }
                 }
                 LifecycleRequest::WorkspaceCleanedUp { worktree, branch } => {
-                    if run.workspace_removed && run.worktree.is_none() && run.branch.is_none() {
+                    if run.worktree.is_none() && run.branch.is_none() {
                         return Ok(Edit::Skip);
                     }
                     if run.worktree != worktree || run.branch != branch {
                         return Err(io_invalid("The recorded workspace changed during cleanup"));
                     }
+                    run.workspace_removed |= worktree.is_some();
                     run.worktree = None;
                     run.branch = None;
-                    run.workspace_removed = true;
                     run.activity = Some(super::lifecycle::CLEANED_UP_WORKSPACE.into());
                     Ok(())
                 }
@@ -464,9 +464,9 @@ impl RunStore {
                     if run.worktree != worktree || run.branch != branch {
                         return Err(io_invalid("The recorded workspace changed during discard"));
                     }
+                    run.workspace_removed |= worktree.is_some();
                     run.worktree = None;
                     run.branch = None;
-                    run.workspace_removed = true;
                     run.status = RunStatus::Done;
                     run.finished_at.get_or_insert(now);
                     run.completion = Some(super::Completion::Discarded);

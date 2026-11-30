@@ -129,7 +129,11 @@ fn a_run_cleaned_up_says_its_worktree_was_removed_not_never_recorded() {
         found(CheckName::WorkingTree),
         "the worktree was removed by run cleanup"
     );
-    assert!(found(CheckName::Repository).ends_with("the worktree was removed by run cleanup"));
+    assert!(
+        found(CheckName::Repository).ends_with("the worktree was removed by run cleanup"),
+        "repository check found {:?}",
+        found(CheckName::Repository)
+    );
     assert_eq!(state(&report, CheckName::Worktree).state, State::Unknown);
 }
 
