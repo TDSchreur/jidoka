@@ -472,14 +472,12 @@ impl crate::cli::Command for CleanupCommand {
                     },
                 )
             }
-            Mode::Merged if cleaned.needs_update() => crate::client::report(
+            Mode::Merged if cleaned.needs_update() => crate::client::send_lifecycle(
                 id,
-                &[
-                    "--clear-worktree",
-                    "--clear-branch",
-                    "--activity",
-                    "Cleaned up worktree and branch",
-                ],
+                &LifecycleRequest::WorkspaceCleanedUp {
+                    worktree: recorded.worktree.clone(),
+                    branch: recorded.branch.clone(),
+                },
             ),
             _ => Ok(()),
         };

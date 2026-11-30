@@ -175,6 +175,7 @@ impl RunStore {
             repository: new.repository,
             worktree: None,
             branch: None,
+            workspace_removed: false,
             base_commit: None,
             mode: None,
             spec: None,
@@ -371,6 +372,9 @@ impl RunStore {
                 _ => None,
             };
             update.activity.apply(&mut next.activity);
+            if matches!(update.worktree, FieldUpdate::Set(_)) {
+                next.workspace_removed = false;
+            }
             update.worktree.apply(&mut next.worktree);
             update.branch.apply(&mut next.branch);
             update.base_commit.map_hex().apply(&mut next.base_commit);
@@ -440,6 +444,19 @@ impl RunStore {
                         run.block(&reason, LifecycleSource::Workspace, now)
                     }
                 }
+                LifecycleRequest::WorkspaceCleanedUp { worktree, branch } => {
+                    if run.workspace_removed && run.worktree.is_none() && run.branch.is_none() {
+                        return Ok(Edit::Skip);
+                    }
+                    if run.worktree != worktree || run.branch != branch {
+                        return Err(io_invalid("The recorded workspace changed during cleanup"));
+                    }
+                    run.worktree = None;
+                    run.branch = None;
+                    run.workspace_removed = true;
+                    run.activity = Some(super::lifecycle::CLEANED_UP_WORKSPACE.into());
+                    Ok(())
+                }
                 LifecycleRequest::WorkspaceDiscarded { worktree, branch } => {
                     if run.completion == Some(super::Completion::Discarded) {
                         return Ok(Edit::Skip);
@@ -449,6 +466,7 @@ impl RunStore {
                     }
                     run.worktree = None;
                     run.branch = None;
+                    run.workspace_removed = true;
                     run.status = RunStatus::Done;
                     run.finished_at.get_or_insert(now);
                     run.completion = Some(super::Completion::Discarded);

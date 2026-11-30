@@ -69,6 +69,7 @@ impl Fixture {
             worktree: Some(self.wt.display().to_string()),
             branch: Some("feature".into()),
             base_commit: Some(self.base.clone()),
+            workspace_removed: false,
         }
     }
 }
@@ -107,6 +108,29 @@ fn a_base_commit_that_is_not_an_ancestor_differs() {
     let base = state(&report, CheckName::BaseCommit);
     assert_eq!(base.state, State::Differs);
     assert_eq!(base.found, "not an ancestor of HEAD");
+}
+
+#[test]
+fn a_run_cleaned_up_says_its_worktree_was_removed_not_never_recorded() {
+    let fx = Fixture::new();
+    let mut run = fx.recorded();
+    run.worktree = None;
+    run.branch = None;
+    run.workspace_removed = true;
+    let report = check(&run, &TestGit::default());
+    let found = |name| state(&report, name).found.as_str();
+    assert_eq!(found(CheckName::Worktree), "removed by run cleanup");
+    assert_eq!(found(CheckName::Branch), "removed by run cleanup");
+    assert_eq!(
+        found(CheckName::BaseCommit),
+        "the worktree was removed by run cleanup"
+    );
+    assert_eq!(
+        found(CheckName::WorkingTree),
+        "the worktree was removed by run cleanup"
+    );
+    assert!(found(CheckName::Repository).ends_with("the worktree was removed by run cleanup"));
+    assert_eq!(state(&report, CheckName::Worktree).state, State::Unknown);
 }
 
 #[test]

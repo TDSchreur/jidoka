@@ -127,6 +127,9 @@ pub(crate) struct Run {
     pub(crate) worktree: Option<String>,
     #[serde(default)]
     pub(crate) branch: Option<String>,
+    /// `run cleanup` removed the worktree and branch, so their being unrecorded is not "never recorded".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) workspace_removed: bool,
     #[serde(default)]
     pub(crate) base_commit: Option<String>,
     #[serde(default)]
