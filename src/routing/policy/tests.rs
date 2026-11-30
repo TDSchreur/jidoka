@@ -446,3 +446,11 @@ fn every_entry_of_a_copilot_list_gets_the_copilot_checks() {
     let text = r#"{"agents": {"copilot": {"stages": {"check": {"model": [{"model": "gpt-6.2-astra"}, {"model": "sonnet"}]}}}}}"#;
     assert!(read_error(text).contains("Claude Code alias"));
 }
+
+#[test]
+fn a_copilot_list_error_names_the_entry_and_a_single_entry_does_not() {
+    let list = r#"{"agents": {"copilot": {"stages": {"check": {"model": [{"model": "gpt-6.2-astra"}, {"model": "claude-sonnet-5.5", "effort": "ultra"}]}}}}}"#;
+    assert!(read_error(list).contains("Entry 2: Effort"));
+    let single = r#"{"agents": {"copilot": {"stages": {"check": {"model": "sonnet"}}}}}"#;
+    assert!(!read_error(single).contains("Entry"));
+}

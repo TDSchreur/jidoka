@@ -150,9 +150,16 @@ impl ModelRouting {
         {
             choice.validate()?;
             if self.agent == Agent::Copilot {
-                choice
-                    .entries()
-                    .try_for_each(ModelChoice::validate_for_copilot)?;
+                let listed = !choice.fallbacks.is_empty();
+                for (index, entry) in choice.entries().enumerate() {
+                    entry.validate_for_copilot().map_err(|problem| {
+                        if listed {
+                            format!("Entry {}: {problem}", index + 1)
+                        } else {
+                            problem
+                        }
+                    })?;
+                }
             }
         }
         Ok(())
