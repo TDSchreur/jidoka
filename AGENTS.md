@@ -8,9 +8,9 @@ Pull requests target `develop`; release pull requests merge `develop` into `mast
 
 Every change (features, fixes, docs, skills, scripts, config) goes through the `jidoka` skill. Start with `jidoka` (or continue the run when given a run ID) and let it pick the workflow.
 
-- Size is never a reason to skip jidoka; small changes use `jidoka-fast`.
+- Small changes use `jidoka-fast`, never no jidoka.
 - Do not edit, commit or open a pull request outside a jidoka run, not even for typos or changelog-only edits.
-- Skip jidoka only when the user explicitly says so in this conversation, never on your own judgment.
+- Skip jidoka only when the user explicitly says so in this conversation.
 - Pure questions and read-only investigation need no run.
 
 ## Rust
@@ -18,7 +18,7 @@ Every change (features, fixes, docs, skills, scripts, config) goes through the `
 - Write idiomatic, safe Rust; avoid `unsafe` without clear need.
 - Follow the binding [CODING_STANDARDS.md](CODING_STANDARDS.md) and the [Rust skill](.agents/skills/rust/SKILL.md); no abstractions without concrete benefit.
 - Handle errors with useful context, especially at user-facing and I/O boundaries.
-- Follow the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/) for public APIs.
+- Follow the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/).
 
 ## Development principles
 
@@ -26,11 +26,11 @@ Every change (features, fixes, docs, skills, scripts, config) goes through the `
 - Add dependencies only for a real need.
 - Breaking changes are acceptable on 0.x: no compatibility layers or migrations; mention them in the changelog fragment.
 - No TDD. Write only the minimum tests for new or fixed behavior; none for exploratory work.
-- Consider moving a deterministic step a skill repeats every run (bookkeeping, checks on Jidoka's own state) into the `jidoka` CLI. Do not wrap `gh`, `az` or `git`.
+- Consider moving a deterministic step a skill repeats every run into the `jidoka` CLI. Do not wrap `gh`, `az` or `git`.
 
 ## Parity rules
 
-GitHub and Azure DevOps, Claude, Codex and Copilot, and Linux and Windows get equal support; macOS is unsupported ([ADR-0008](docs/adr/0008-linux-and-windows-are-supported-equally-macos-is-not.md)). When something cannot be done for one side, discuss it with the user and record an ADR before proceeding.
+GitHub and Azure DevOps, Claude, Codex and Copilot, and Linux and Windows get equal support; macOS is unsupported ([ADR-0008](docs/adr/0008-linux-and-windows-are-supported-equally-macos-is-not.md)). When one side cannot be supported, discuss it with the user and record an ADR first.
 
 ## Architecture decision records
 
@@ -38,11 +38,11 @@ Record decisions in `docs/adr/` ([ADR-FORMAT.md](skills/jidoka-domain-modeling/A
 
 ## Shipped skills are project-agnostic
 
-Skills that `jidoka install` bundles (listed in `build.rs`) must not name this repository's scripts, branches or conventions, such as `scripts/verify.sh` or `develop`; put those in `AGENTS.md`, the README or `.github/instructions/` and word the skill generically. `src/install.rs` tests enforce this.
+Skills that `jidoka install` bundles (listed in `build.rs`) must not name this repository's scripts, branches, tools or conventions, such as `scripts/verify.sh` or `develop`; put those in `AGENTS.md`, the README or `.github/instructions/`. Search changed bundled skills for such names before opening a pull request; `src/install.rs` tests enforce this.
 
 ## Scoped guides
 
-Read the relevant guide first:
+Read the relevant guide. Scoped instructions live only in `.github/instructions/` (not `.claude/rules/`) and are listed here:
 
 - [Reliable tests](.github/instructions/reliable-tests.instructions.md): time, state, files, ports, processes.
 - [External tools](.github/instructions/external-tools.instructions.md): starting `az`, `gh`, `git`; must work on Windows.
@@ -70,11 +70,11 @@ Mirrored ([ADR-0033](docs/adr/0033-project-agent-configuration-lives-in-mirrored
 - Test: `cargo test`
 - Dashboard browser tests: `python3 tests/dashboard-<name>.py` for each `tests/dashboard-*.py` (needs `python3` and Chromium or Chrome)
 
-Iterate with `scripts/verify.sh --quick`; run `scripts/verify.sh` (same as CI) before opening a pull request. Install a missing tool; only the browser tests may be skipped (WSL2, `JIDOKA_SKIP_BROWSER_TESTS=1`), and the pull request must say so.
+Run `scripts/verify.sh --quick` while iterating and when finishing a ticket; run `scripts/verify.sh` (same as CI) before opening a pull request. Install missing tools; only browser tests may be skipped (WSL2, `JIDOKA_SKIP_BROWSER_TESTS=1`), and the pull request must say so.
 
 Run `/jidoka-setup` once per clone to write the uncommitted `.jidoka/jidoka.toml` ([ADR-0029](docs/adr/0029-jidoka-setup-lives-in-a-folder-that-git-never-sees.md)): `command = ["bash", "scripts/verify.sh"]` for `verified`, `ticket = ["bash", "scripts/verify.sh", "--quick"]` for `tickets-verified`. On Windows, Git Bash's `bash` must precede the WSL launcher in `PATH`.
 
-After a merge, from the main checkout run `jidoka run cleanup <run-id>`, then `JIDOKA_AGENT=all scripts/update-local.sh` (pulls `develop`, rebuilds, reinstalls, restarts the dashboard).
+After a merge, from the main checkout run `jidoka run cleanup <run-id>`, then `JIDOKA_AGENT=all scripts/update-local.sh` (pulls, rebuilds, reinstalls, restarts the dashboard).
 
 ## Issue tracker
 

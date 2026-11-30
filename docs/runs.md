@@ -1,6 +1,6 @@
 # Runs and the dashboard
 
-How the dashboard shows your runs, and the `jidoka run` commands that agents and you use to record them. Run `jidoka run <command> --help` for the full option list of any command.
+How the dashboard shows your runs, and the `jidoka run` commands that agents and you use to record them. Run `jidoka --help` for the commands and their options.
 
 ## The dashboard
 
@@ -98,7 +98,7 @@ jidoka run advance <id> --summary finish="<what was completed>"
 
 #### Block, resume and Rework
 
-`run rework` needs a running run in Check and exactly one `--finding <id>=<wording|behavior>` for every open Finding. The server assigns the next [Rework](../GLOSSARY.md) number. It is `behavior` when any Finding is, and Rework 3 and later need the user's authorization with `--decision` ([ADR-0006](adr/0006-reworks-are-capped-and-the-user-decides-past-the-cap.md)). A request that misses, repeats or names a non-open Finding is rejected. On success it prints the Build instructions.
+`run rework` needs a running run in Check and exactly one `--finding <id>=<wording|behavior>` for every open Finding. The server assigns the next [Rework](../GLOSSARY.md) number. It is `behavior` when any Finding is. A `behavior` Rework 3 and every Rework 4 or later need the user's authorization with `--decision`; a wording-only Rework 3 does not ([ADR-0006](adr/0006-reworks-are-capped-and-the-user-decides-past-the-cap.md)). A request that misses, repeats or names a non-open Finding is rejected. On success it prints the Build instructions.
 
 ### Continuing a run
 

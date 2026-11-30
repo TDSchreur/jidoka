@@ -1,6 +1,6 @@
 # Token usage and request analysis
 
-Jidoka reads the session logs your agents already write, to show what each run cost and where its model requests went. See `jidoka run stats --help` and `jidoka run requests --help` for options.
+Jidoka reads the session logs your agents already write, to show what each run cost and where its model requests went. Run `jidoka --help` for commands.
 
 ## Token usage
 
@@ -26,7 +26,7 @@ The dashboard reads token counts from your agents' session logs and shows them p
 - Codex cached tokens use the cached-input rate; reasoning is billed as output.
 - Requests over 272,000 input tokens use the long-context rates of models that list them (gpt-6.x, gpt-5.6-x, gpt-5.5, gpt-5.4). Claude Haiku 5.5 is priced for prompts up to 100,000 tokens only, so larger requests are underestimated ([ADR-0022](adr/0022-haiku-5-5-is-priced-at-its-short-context-tier-only.md)).
 - An OpenAI row with cache writes is `unknown` (retention not reported).
-- An unpriced model (such as `codex-auto-review` or `gpt-5-codex`) or a row with neither input nor output is `unknown`, never `$0.00`. A total including one shows `>= $X (partial)` naming the unpriced models. In `/api/runs` unknown is `null`.
+- An unpriced model (such as `codex-auto-review` or `gpt-5-codex`) or a row with neither input nor output is `unknown`, never `$0.00`. Mixed priced and unpriced rows total as `>= $X (partial)` naming the unpriced models; with no priced row, `unknown`. In `/api/runs` unknown is `null`.
 - Discounts and Priority, Flex, Batch or regional pricing are not applied.
 
 **How a session is tied to a run.** Folder and time are never enough. A session counts when its id was recorded on the run, or its log holds a `jidoka run update`, `inspect`, `stats` or `check`, or `pr open`, `sync` or `wait` command naming the run (an id elsewhere does not count).
