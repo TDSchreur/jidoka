@@ -6,7 +6,7 @@ A run can carry a model-routing selection: the model and effort each Stage's age
 
 ## Reading the selection
 
-Read it with `jidoka run inspect <id> --json`. `model_routing` holds `agent` (`claude`, `codex` or `copilot`), `stages`, `overrides`, and optional `complex` choices; both map a Stage (`define`, `build`, `check`, `finish`) to a `model` and an optional `effort`. The choice for a Stage is `overrides.<stage>`, otherwise `stages.<stage>`. The Stage is not routed, and keeps the session's model, when:
+Read it with `jidoka run inspect <id> --json`. `model_routing` holds `agent` (`claude`, `codex` or `copilot`), `stages`, `overrides`, and optional `complex` choices; both map a Stage (`define`, `build`, `check`, `finish`) to a `model` and an optional `effort`, plus an optional `fallbacks` list of further `model`/`effort` choices in order of preference. The choice for a Stage is `overrides.<stage>`, otherwise `stages.<stage>`. The Stage is not routed, and keeps the session's model, when:
 
 - the run has no `model_routing`, or neither map has the Stage;
 - `agent` is not the agent you are running in;
@@ -22,7 +22,8 @@ Define is also not routed when the run's mode is `jidoka-fast`, or when the chan
   - An unknown or unavailable model silently runs on the session's model, so when the agent finishes, check the model it ran on: `usage.model` of the `session.usage_record` events whose top-level `agentId` is that agent's (for example with jq: `jq -r 'select(.type=="session.usage_record" and .agentId=="<agent-id>") | .data.usage.model' events.jsonl`, or any JSON tool), in the session's `events.jsonl` under `$COPILOT_HOME/session-state/<session-id>/` (`~/.copilot/session-state/<session-id>/` when `COPILOT_HOME` is not set). The `model` in the agent's start and completed events is only what was requested.
   - Compare the models you read with the requested one before you write the Stage summary. Any record with a different model is a failed switch: keep the agent's work and report the switch as Reporting below says. With no record for the agent, you cannot confirm the model, so report it as not applied with that reason. When `jidoka-code-review` starts the review agents, it does this check and reports the result to you.
 - On Codex, set the model and effort of the agent you start through the subagent settings Codex documents.
-- If the recorded model is not one the host takes, or the host refuses a setting, such as a Claude Code that rejects `effort`, start the agent with neither the model nor the effort, so an effort is never paired with a model it was not chosen for.
+- A choice with `fallbacks` is an ordered list of preferences: the choice itself first, then each fallback. Start the agent on the first entry, with that entry's own effort. When the host rejects the model, or on Copilot CLI the check above finds another model ran, discard that attempt and start a fresh agent on the next entry. Never pair an entry's model with another entry's effort.
+- If no entry's model is one the host takes, or the host refuses a setting, such as a Claude Code that rejects `effort`, start the agent with neither the model nor the effort, so an effort is never paired with a model it was not chosen for.
 - Give each agent what it needs to work on its own: the run's worktree, the saved plan or spec by its path or URL, which the agent reads itself rather than a coordinator summary, its task and the skill to follow. For a ticket that changes an agent skill, also point it to "Changing agent skills" in the procedures. It reports back to you, and you record its result on the run.
 
 ## Per Stage
@@ -40,4 +41,5 @@ Say what happened in each Stage summary, with one of these:
 
 - "Build agents ran on sonnet, effort low", when the Stage was routed and the agents ran as recorded.
 - "model routing not applied: <reason>", when the Stage is not routed for one of the reasons above (for Define, "model routing not applied: jidoka-fast" or "model routing not applied: small change"), the model is not one the host takes, or the host refused a setting.
-- "model routing not applied: Copilot ran <actual> instead of <requested>", when the check on Copilot CLI above finds a silent fallback.
+- "model routing not applied: Copilot ran <actual> instead of <requested>", when the check on Copilot CLI above finds a silent fallback and no later entry is left to try.
+- "Build agents ran on <fallback model>, effort <effort> (<first model> was not available)", when a later entry was used.
