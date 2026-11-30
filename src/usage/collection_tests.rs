@@ -904,6 +904,36 @@ fn copilot_coordinator_response_needs_attention_until_the_user_replies() {
 }
 
 #[test]
+fn copilot_compaction_is_a_pause_that_ends_at_the_next_message_of_the_session() {
+    let world = World::new();
+    let target = run(RUN_A, &[(0, "build", None, None)], None, &["c1"]);
+    let start = json!({"type":"session.compaction_start", "timestamp":iso(10),
+        "data":{"trigger":"threshold", "execution":"background"}})
+    .to_string();
+    let subagent = json!({"type":"assistant.message", "agentId":"sub", "timestamp":iso(15),
+        "data":{"content":"SECRET", "toolRequests":[]}})
+    .to_string();
+    let mut lines = vec![start, subagent];
+    world.write("copilot/session-state/c1/events.jsonl", &lines);
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    assert_eq!(
+        usage.pauses,
+        vec![Pause {
+            kind: PauseKind::Compaction,
+            at: at(10),
+            resumed_at: None
+        }]
+    );
+    lines.push(
+        json!({"type":"assistant.message", "timestamp":iso(20), "data":{"content":"SECRET", "toolRequests":[]}})
+            .to_string(),
+    );
+    world.write("copilot/session-state/c1/events.jsonl", &lines);
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    assert_eq!(usage.pauses[0].resumed_at, Some(at(20)));
+}
+
+#[test]
 fn an_unanswered_request_in_an_overtaken_session_does_not_need_attention() {
     let world = World::new();
     let target = run(RUN_A, &[(0, "build", None, None)], None, &["c1", "c2"]);
