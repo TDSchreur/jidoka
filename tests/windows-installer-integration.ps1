@@ -38,6 +38,10 @@ try {
     $output = . (Join-Path $root 'scripts/install.ps1') 6>&1
     if ($output | Where-Object { $_.ToString() -like '*Added * to your user PATH*' }) { throw 'Installer reported an unchanged user PATH as added' }
     if (-not (Get-ChildItem -LiteralPath (Join-Path $env:CLAUDE_CONFIG_DIR 'skills'))) { throw 'JIDOKA_AGENT=claude did not install Claude skills' }
+
+    $env:JIDOKA_AGENT = 'copilot'
+    . (Join-Path $root 'scripts/install.ps1') 6>&1 | Out-Null
+    if (-not (Get-ChildItem -LiteralPath (Join-Path $env:COPILOT_HOME 'skills'))) { throw 'JIDOKA_AGENT=copilot did not install Copilot skills' }
 }
 finally {
     [Environment]::SetEnvironmentVariable('Path', $oldUserPath, 'User')

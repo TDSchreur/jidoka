@@ -87,6 +87,35 @@ fn copilot_skills(text: &str) -> Vec<(u64, String)> {
     skills
 }
 
+/// The compaction pauses and the moments of activity in a Copilot log; only timestamps are kept. A
+/// compaction is a `session.compaction_start` event; the session's own user and assistant messages are
+/// activity. Subagent events carry an `agentId` and do not count. Copilot writes no usage-limit event, so
+/// none is detected.
+fn copilot_pauses(text: &str) -> (Vec<(PauseKind, u64)>, Vec<u64>) {
+    let (mut pauses, mut activity) = (Vec::new(), Vec::new());
+    for line in text.lines().filter(|line| {
+        line.contains("\"session.compaction_start\"")
+            || line.contains("\"user.message\"")
+            || line.contains("\"assistant.message\"")
+    }) {
+        let Ok(data) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if !data["agentId"].is_null() {
+            continue;
+        }
+        let Some(ts) = timestamp(data.get("timestamp")) else {
+            continue;
+        };
+        match data["type"].as_str() {
+            Some("session.compaction_start") => pauses.push((PauseKind::Compaction, ts)),
+            Some("user.message" | "assistant.message") => activity.push(ts),
+            _ => {}
+        }
+    }
+    (pauses, activity)
+}
+
 /// What one `events.jsonl` gave.
 #[derive(Default)]
 struct CopilotLog {
@@ -298,6 +327,8 @@ struct Kept {
     id: String,
     claims: HashSet<String>,
     skills: Vec<(u64, String)>,
+    pauses: Vec<(PauseKind, u64)>,
+    activity: Vec<u64>,
     attention: Vec<(u64, crate::usage::attention::Signal)>,
 }
 
@@ -337,6 +368,7 @@ fn read_copilot(root: &Path, window: &RunWindow, deadline: Instant, limits: Read
             continue;
         }
         let skills = copilot_skills(&text);
+        let (pauses, activity) = copilot_pauses(&text);
         let attention = crate::usage::attention::copilot_signals(&text);
         drop(text);
         if !plain_id(&session) {
@@ -361,6 +393,8 @@ fn read_copilot(root: &Path, window: &RunWindow, deadline: Instant, limits: Read
             id: session,
             claims: parsed.claims,
             skills,
+            pauses,
+            activity,
             attention,
         });
     }
@@ -375,6 +409,8 @@ fn read_copilot(root: &Path, window: &RunWindow, deadline: Instant, limits: Read
         id,
         claims,
         mut skills,
+        mut pauses,
+        mut activity,
         attention,
     } in sessions
     {
@@ -382,13 +418,16 @@ fn read_copilot(root: &Path, window: &RunWindow, deadline: Instant, limits: Read
         responses.sort_by_key(|response| response.ts);
         skills.sort();
         skills.dedup();
+        pauses.sort_by_key(|(_, at)| *at);
+        activity.sort_unstable();
+        activity.dedup();
         out.sessions.push(LogSession {
             id,
             has_subagent_logs: responses.iter().any(|response| response.subagent),
             claims,
             responses,
-            pauses: Vec::new(),
-            activity: Vec::new(),
+            pauses,
+            activity,
             attention,
             skills,
         });

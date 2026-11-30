@@ -1,5 +1,5 @@
 //! The repository's own agent configuration must stay the same for Claude, Codex and Copilot.
-//! See `docs/adr/0031-project-agent-configuration-lives-in-mirrored-folders.md`.
+//! See `docs/adr/0033-project-agent-configuration-lives-in-mirrored-folders.md`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -283,4 +283,60 @@ fn codex_and_claude_register_the_same_hook_scripts() {
             );
         }
     }
+
+    for (command, windows) in codex_hook_commands(&codex) {
+        let script = command
+            .split('/')
+            .next_back()
+            .unwrap()
+            .trim_end_matches("\"; exit $LASTEXITCODE");
+        assert_eq!(
+            windows,
+            format!(
+                "bash -c \"exec bash \\\"$(git rev-parse --show-toplevel)/.claude/hooks/{script}\\\"\""
+            ),
+            "commandWindows differs from {command}"
+        );
+    }
+}
+
+/// Each Codex hook's `command` with its `commandWindows`; a missing field fails the test.
+fn codex_hook_commands(codex: &serde_json::Value) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for groups in codex["hooks"].as_object().unwrap().values() {
+        for group in groups.as_array().unwrap() {
+            for hook in group["hooks"].as_array().unwrap() {
+                let command = hook["command"].as_str().unwrap().to_string();
+                let windows = hook["commandWindows"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("no commandWindows for {command}"))
+                    .to_string();
+                found.push((command, windows));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn codex_and_claude_configure_the_same_mcp_servers() {
+    let claude: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(repo_path(".mcp.json")).unwrap()).unwrap();
+    let codex: toml::Table = fs::read_to_string(repo_path(".codex/config.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let claude_names: BTreeSet<&str> = claude["mcpServers"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let codex_names: BTreeSet<&str> = codex["mcp_servers"]
+        .as_table()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(claude_names, codex_names);
 }

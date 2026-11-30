@@ -326,19 +326,19 @@ fn a_copilot_starter_reviews_on_another_model_and_offers_complex_choices() {
 }
 
 #[test]
-fn a_starter_for_both_agents_routes_every_stage() {
+fn a_starter_for_every_agent_routes_every_stage() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("model-routing.json");
-    assert!(create_starter(&path, &[Agent::Claude, Agent::Codex]).unwrap());
+    assert!(create_starter(&path, &[Agent::Claude, Agent::Codex, Agent::Copilot]).unwrap());
     assert!(matches!(
         read(&path).unwrap(),
         Policy::Multi {
             claude: Some(_),
             codex: Some(_),
-            copilot: None
+            copilot: Some(_)
         }
     ));
-    for agent in [Agent::Claude, Agent::Codex] {
+    for agent in [Agent::Claude, Agent::Codex, Agent::Copilot] {
         let recorded = load(&path, Some(agent))
             .unwrap()
             .selection

@@ -904,6 +904,36 @@ fn copilot_coordinator_response_needs_attention_until_the_user_replies() {
 }
 
 #[test]
+fn copilot_compaction_is_a_pause_that_ends_at_the_next_message_of_the_session() {
+    let world = World::new();
+    let target = run(RUN_A, &[(0, "build", None, None)], None, &["c1"]);
+    let start = json!({"type":"session.compaction_start", "timestamp":iso(10),
+        "data":{"trigger":"threshold", "execution":"background"}})
+    .to_string();
+    let subagent = json!({"type":"assistant.message", "agentId":"sub", "timestamp":iso(15),
+        "data":{"content":"SECRET", "toolRequests":[]}})
+    .to_string();
+    let mut lines = vec![start, subagent];
+    world.write("copilot/session-state/c1/events.jsonl", &lines);
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    assert_eq!(
+        usage.pauses,
+        vec![Pause {
+            kind: PauseKind::Compaction,
+            at: at(10),
+            resumed_at: None
+        }]
+    );
+    lines.push(
+        json!({"type":"assistant.message", "timestamp":iso(20), "data":{"content":"SECRET", "toolRequests":[]}})
+            .to_string(),
+    );
+    world.write("copilot/session-state/c1/events.jsonl", &lines);
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    assert_eq!(usage.pauses[0].resumed_at, Some(at(20)));
+}
+
+#[test]
 fn an_unanswered_request_in_an_overtaken_session_does_not_need_attention() {
     let world = World::new();
     let target = run(RUN_A, &[(0, "build", None, None)], None, &["c1", "c2"]);
@@ -952,6 +982,84 @@ fn codex_coordinator_response_needs_attention_until_the_next_turn() {
             .attention
             .is_none()
     );
+}
+
+#[test]
+fn codex_compaction_and_a_full_rate_limit_are_pauses_that_end_at_the_next_message() {
+    let world = World::new();
+    let target = run(RUN_A, &[(0, "build", None, None)], None, &["s1"]);
+    let token_count = |at: u64, used: f64| {
+        json!({"type":"event_msg", "timestamp":iso(at), "payload":{"type":"token_count", "info":null,
+            "rate_limits":{"primary":{"used_percent":used, "window_minutes":300}, "secondary":null}}})
+        .to_string()
+    };
+    let message = |at: u64, role: &str| {
+        json!({"type":"response_item", "timestamp":iso(at),
+            "payload":{"type":"message", "role":role, "content":[{"type":"output_text", "text":"SECRET"}]}})
+        .to_string()
+    };
+    let mut lines = vec![
+        codex_meta_line("s1", None),
+        token_count(5, 99.0),
+        json!({"type":"compacted", "timestamp":iso(10), "payload":{"message":"SECRET"}})
+            .to_string(),
+        message(20, "assistant"),
+        json!({"type":"event_msg", "timestamp":iso(25), "payload":{"type":"context_compacted"}})
+            .to_string(),
+        token_count(30, 100.0),
+    ];
+    let path = "codex/sessions/2026/11/05/rollout-fixture.jsonl";
+    let sub = "codex/sessions/2026/11/05/rollout-sub.jsonl";
+    world.write(
+        sub,
+        &[
+            codex_meta_line("sub-1", Some("s1")),
+            json!({"type":"compacted", "timestamp":iso(40), "payload":{"message":""}}).to_string(),
+        ],
+    );
+    world.write(path, &lines);
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    let kinds: Vec<_> = usage.pauses.iter().map(|p| (p.kind, p.at)).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (PauseKind::Compaction, at(10)),
+            (PauseKind::Compaction, at(25)),
+            (PauseKind::UsageLimit, at(30)),
+        ]
+    );
+    assert_eq!(usage.pauses[0].resumed_at, Some(at(20)));
+    assert_eq!(usage.pauses[2].resumed_at, None);
+    lines.push(message(50, "user"));
+    world.write(path, &lines);
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    assert_eq!(usage.pauses[2].resumed_at, Some(at(50)));
+}
+
+#[test]
+fn codex_pause_ends_at_a_user_or_agent_message_event() {
+    let world = World::new();
+    let target = run(RUN_A, &[(0, "build", None, None)], None, &["s1"]);
+    let compacted = |at: u64| {
+        json!({"type":"compacted", "timestamp":iso(at), "payload":{"message":""}}).to_string()
+    };
+    let event = |at: u64, kind: &str| {
+        json!({"type":"event_msg", "timestamp":iso(at), "payload":{"type":kind, "message":"SECRET"}})
+            .to_string()
+    };
+    world.write(
+        "codex/sessions/2026/11/05/rollout-fixture.jsonl",
+        &[
+            codex_meta_line("s1", None),
+            compacted(10),
+            event(20, "agent_message"),
+            compacted(30),
+            event(40, "user_message"),
+        ],
+    );
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    let resumed: Vec<_> = usage.pauses.iter().map(|p| p.resumed_at).collect();
+    assert_eq!(resumed, vec![Some(at(20)), Some(at(40))]);
 }
 
 #[test]

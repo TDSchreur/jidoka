@@ -563,6 +563,52 @@ fn response_item(
     }
 }
 
+/// The pause markers and the moments of activity in a coordinator rollout; only timestamps are kept. A
+/// compaction is a `compacted` line or the legacy `context_compacted` event. A usage limit is inferred: the
+/// limit error is not persisted, so a `token_count` event whose `rate_limits` show the primary or secondary
+/// window at 100% or more counts as one. User and assistant `response_item` messages and the `user_message` and
+/// `agent_message` events are activity.
+fn codex_pauses(text: &str, parsed: &mut Markers) {
+    for line in text.lines().filter(|line| {
+        line.contains("\"compacted\"")
+            || line.contains("\"context_compacted\"")
+            || line.contains("\"token_count\"")
+            || line.contains("\"message\"")
+            || line.contains("\"user_message\"")
+            || line.contains("\"agent_message\"")
+    }) {
+        let Ok(data) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(ts) = timestamp(data.get("timestamp")) else {
+            continue;
+        };
+        let payload = &data["payload"];
+        match (data["type"].as_str(), payload["type"].as_str()) {
+            (Some("compacted"), _) | (Some("event_msg"), Some("context_compacted")) => {
+                parsed.pauses.push((PauseKind::Compaction, ts));
+            }
+            (Some("event_msg"), Some("token_count")) => {
+                let full = ["primary", "secondary"].iter().any(|window| {
+                    payload["rate_limits"][window]["used_percent"]
+                        .as_f64()
+                        .is_some_and(|used| used >= 100.0)
+                });
+                if full {
+                    parsed.pauses.push((PauseKind::UsageLimit, ts));
+                }
+            }
+            (Some("response_item"), Some("message"))
+                if matches!(payload["role"].as_str(), Some("user" | "assistant")) =>
+            {
+                parsed.activity.push(ts);
+            }
+            (Some("event_msg"), Some("user_message" | "agent_message")) => parsed.activity.push(ts),
+            _ => {}
+        }
+    }
+}
+
 /// Reads the responses of one rollout. A response ends at its `token_usage_record`; the calls since the
 /// previous record or the start of the turn belong to it, and their results, which come after it, are added
 /// to it by `call_id`. Its model and effort come from the `turn_context` of its turn. Reasoning tokens are
@@ -805,6 +851,10 @@ fn read_codex(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLi
         };
         let parsed = parse_codex(&text, &rollout.root, rollout.subagent, &window.ids);
         let attention = (!rollout.subagent).then(|| crate::usage::attention::codex_signals(&text));
+        let mut pauses = Markers::default();
+        if !rollout.subagent {
+            codex_pauses(&text, &mut pauses);
+        }
         drop(text);
         let entry = by_root.entry(rollout.root.clone()).or_insert_with(|| Root {
             claims: HashSet::new(),
@@ -822,6 +872,7 @@ fn read_codex(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLi
             .markers
             .attention
             .extend(attention.into_iter().flatten());
+        entry.markers.absorb(pauses);
         for (key, response) in parsed.responses {
             match seen.get_mut(&key) {
                 Some(existing) => {
@@ -858,13 +909,18 @@ fn read_codex(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLi
         let mut skills = root.markers.skills;
         skills.sort();
         skills.dedup();
+        let mut pauses = root.markers.pauses;
+        pauses.sort_by_key(|(_, at)| *at);
+        let mut activity = root.markers.activity;
+        activity.sort_unstable();
+        activity.dedup();
         out.sessions.push(LogSession {
             id,
             has_subagent_logs: root.has_subagent_logs,
             claims: root.claims,
             responses,
-            pauses: Vec::new(),
-            activity: Vec::new(),
+            pauses,
+            activity,
             attention: root.markers.attention,
             skills,
         });
