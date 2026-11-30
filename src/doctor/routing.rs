@@ -180,7 +180,8 @@ fn codex_catalog(machine: &Machine) -> CodexCatalog {
         .collect()
 }
 
-/// The routed choices, labelled by Stage name; a complex choice is "build (complex)".
+/// The routed choices, labelled by Stage name; a complex choice is "build (complex)". Every entry of an
+/// ordered list is checked, and the alternatives are labelled "check #2".
 fn routed_choices(selection: &ModelRouting) -> Vec<(String, &ModelChoice)> {
     let stages = selection
         .stages
@@ -190,7 +191,19 @@ fn routed_choices(selection: &ModelRouting) -> Vec<(String, &ModelChoice)> {
         .complex
         .iter()
         .map(|(stage, choice)| (format!("{} (complex)", stage.name()), choice));
-    stages.chain(complex).collect()
+    stages
+        .chain(complex)
+        .flat_map(|(label, choice)| {
+            choice
+                .entries()
+                .enumerate()
+                .map(|(index, entry)| match index {
+                    0 => (label.clone(), entry),
+                    _ => (format!("{label} #{}", index + 1), entry),
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 fn codex_model_check(selection: &ModelRouting, catalog: &CodexCatalog) -> Check {

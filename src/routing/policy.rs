@@ -234,15 +234,74 @@ where
     }
 }
 
+/// A Stage's choice as written: `model` is a string with an optional `effort`, or an ordered array of
+/// `{ "model", "effort" }` entries that carry their own efforts.
+#[derive(Deserialize)]
+#[serde(try_from = "RawChoice")]
+struct Written(ModelChoice);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawChoice {
+    model: Value,
+    effort: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawListEntry {
+    model: String,
+    effort: Option<String>,
+}
+
+impl TryFrom<RawChoice> for Written {
+    type Error = String;
+
+    fn try_from(raw: RawChoice) -> Result<Self, String> {
+        match raw.model {
+            Value::String(model) => Ok(Self(ModelChoice {
+                model,
+                effort: raw.effort,
+                fallbacks: Vec::new(),
+            })),
+            Value::Array(values) => {
+                if raw.effort.is_some() {
+                    return Err(
+                        "`effort` cannot sit beside a `model` array: give each entry its own"
+                            .into(),
+                    );
+                }
+                let entries = values
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, value)| {
+                        let entry: RawListEntry = serde_json::from_value(value)
+                            .map_err(|error| format!("model entry {}: {error}", index + 1))?;
+                        Ok(ModelChoice {
+                            model: entry.model,
+                            effort: entry.effort,
+                            fallbacks: Vec::new(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                ModelChoice::from_entries(entries)
+                    .map(Self)
+                    .map_err(|problem| format!("`model` array: {problem}"))
+            }
+            _ => Err("`model` must be a string or an array of { \"model\", \"effort\" }".into()),
+        }
+    }
+}
+
 /// One entry of `agents`, as written.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
     #[serde(default = "enabled_by_default")]
     enabled: bool,
-    stages: Unique<Stage, ModelChoice>,
+    stages: Unique<Stage, Written>,
     #[serde(default)]
-    complex: Option<Unique<Stage, ModelChoice>>,
+    complex: Option<Unique<Stage, Written>>,
 }
 
 /// The `agents` object, as written. A repeated agent is a duplicate-field error.
@@ -268,14 +327,21 @@ struct File {
     agents: Agents,
 }
 
+fn unwrap_written(choices: BTreeMap<Stage, Written>) -> BTreeMap<Stage, ModelChoice> {
+    choices
+        .into_iter()
+        .map(|(stage, Written(choice))| (stage, choice))
+        .collect()
+}
+
 impl From<Entry> for AgentPolicy {
     fn from(entry: Entry) -> Self {
         Self {
             enabled: entry.enabled,
-            stages: entry.stages.0,
+            stages: unwrap_written(entry.stages.0),
             complex: entry
                 .complex
-                .map_or_else(BTreeMap::new, |choices| choices.0),
+                .map_or_else(BTreeMap::new, |choices| unwrap_written(choices.0)),
         }
     }
 }
@@ -395,8 +461,16 @@ pub(crate) fn load(path: &Path, host: Option<Agent>) -> Result<Resolution, Strin
 struct StarterStages {
     define: ModelChoice,
     build: ModelChoice,
-    check: ModelChoice,
+    check: StarterModel,
     finish: ModelChoice,
+}
+
+/// A starter Stage model: one choice, or an ordered list written as a `model` array.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum StarterModel {
+    One(ModelChoice),
+    List { model: Vec<ModelChoice> },
 }
 
 /// The stronger models offered for complex Define and Build work.
@@ -439,6 +513,7 @@ fn choice(model: &str, effort: &str) -> ModelChoice {
     ModelChoice {
         model: model.into(),
         effort: Some(effort.into()),
+        fallbacks: Vec::new(),
     }
 }
 
@@ -447,19 +522,25 @@ fn starter_stages(agent: Agent) -> StarterStages {
         Agent::Claude => StarterStages {
             define: choice("sonnet", "medium"),
             build: choice("sonnet", "medium"),
-            check: choice("sonnet", "medium"),
+            check: StarterModel::One(choice("sonnet", "medium")),
             finish: choice("haiku", "low"),
         },
         Agent::Codex => StarterStages {
             define: choice("gpt-6.2-sol", "medium"),
             build: choice("gpt-6.2-sol", "medium"),
-            check: choice("gpt-6.2-astra", "medium"),
+            check: StarterModel::One(choice("gpt-6.2-astra", "medium")),
             finish: choice("gpt-6-luna", "low"),
         },
         Agent::Copilot => StarterStages {
             define: choice("claude-sonnet-5.5", "medium"),
             build: choice("claude-sonnet-5.5", "medium"),
-            check: choice("gpt-6.2-astra", "medium"),
+            check: StarterModel::List {
+                model: vec![
+                    choice("gpt-6.2-astra", "medium"),
+                    choice("gpt-6-astra", "medium"),
+                    choice("claude-sonnet-5.5", "medium"),
+                ],
+            },
             finish: choice("claude-haiku-4.5", "low"),
         },
     }

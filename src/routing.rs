@@ -13,15 +13,23 @@ pub(crate) use policy::{
     load, parse_start_options, policy_path_in, read, replace_starter,
 };
 
-/// A Stage's model and effort. Both are free text: Jidoka keeps no list of valid models. Copilot CLI
-/// entries get a few extra checks (see `validate_for_copilot`), because it ignores what it does not know.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+/// A Stage's model and effort, with the ordered alternatives to try when the host does not accept it.
+/// Model and effort are free text: Jidoka keeps no list of valid models. Copilot CLI entries get a few
+/// extra checks (see `validate_for_copilot`), because it ignores what it does not know. The model and
+/// effort are the primary (first) choice, which is what a single choice means everywhere it is shown.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ModelChoice {
     pub(crate) model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) effort: Option<String>,
+    /// The second, third, ... choice. Alternatives have none of their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) fallbacks: Vec<ModelChoice>,
 }
+
+/// Most entries (the primary choice and its alternatives) a Stage's list can have.
+pub(crate) const MAX_ENTRIES: usize = 5;
 
 /// The selection recorded on a run.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -91,9 +99,13 @@ impl ModelRouting {
                 Agent::Codex => &["minimal", "low", "medium"][..],
                 Agent::Copilot => &["none", "minimal", "low", "medium"][..],
             };
-            if choice.effort.as_deref().is_none_or(|e| lower.contains(&e)) {
-                choice.effort = Some("high".into());
-            }
+            let raise = |entry: &mut ModelChoice| {
+                if entry.effort.as_deref().is_none_or(|e| lower.contains(&e)) {
+                    entry.effort = Some("high".into());
+                }
+            };
+            raise(&mut choice);
+            choice.fallbacks.iter_mut().for_each(raise);
         }
         Some(choice)
     }
@@ -104,7 +116,8 @@ impl ModelRouting {
             self.choice_for(stage)
                 .into_iter()
                 .chain(self.prior_choices.get(&stage).into_iter().flatten())
-                .any(|choice| model_matches(&choice.model, model))
+                .flat_map(ModelChoice::entries)
+                .any(|entry| model_matches(&entry.model, model))
         };
         assigned(stage) || (stage == Stage::Finish && assigned(Stage::Build))
     }
@@ -137,7 +150,9 @@ impl ModelRouting {
         {
             choice.validate()?;
             if self.agent == Agent::Copilot {
-                choice.validate_for_copilot()?;
+                choice
+                    .entries()
+                    .try_for_each(ModelChoice::validate_for_copilot)?;
             }
         }
         Ok(())
@@ -145,26 +160,75 @@ impl ModelRouting {
 }
 
 impl ModelChoice {
+    /// The ordered entries: the primary choice, then its alternatives.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = &ModelChoice> {
+        std::iter::once(self).chain(&self.fallbacks)
+    }
+
+    /// A list of entries in order; the first becomes the primary choice. Each entry must be a plain choice.
+    pub(crate) fn from_entries(entries: Vec<ModelChoice>) -> Result<Self, String> {
+        let mut entries = entries.into_iter();
+        let mut choice = entries
+            .next()
+            .ok_or("A model list needs at least one entry")?;
+        choice.fallbacks = entries.collect();
+        choice.validate()?;
+        Ok(choice)
+    }
+
+    /// Text rules for every entry, then the list rules: 1 to `MAX_ENTRIES` entries, no model twice.
     fn validate(&self) -> Result<(), String> {
-        check_text("Model", &self.model)?;
-        if let Some(effort) = &self.effort {
-            check_text("Effort", effort)?;
+        let count = 1 + self.fallbacks.len();
+        if count > MAX_ENTRIES {
+            return Err(format!(
+                "A model list has at most {MAX_ENTRIES} entries, found {count}"
+            ));
+        }
+        for (index, entry) in self.entries().enumerate() {
+            let position = index + 1;
+            if !entry.fallbacks.is_empty() && index > 0 {
+                return Err(format!(
+                    "Entry {position} cannot have alternatives of its own"
+                ));
+            }
+            check_text("Model", &entry.model)
+                .map_err(|problem| format!("Entry {position}: {problem}"))?;
+            if let Some(effort) = &entry.effort {
+                check_text("Effort", effort)
+                    .map_err(|problem| format!("Entry {position}: {problem}"))?;
+            }
+            if let Some(first) = self
+                .entries()
+                .take(index)
+                .position(|other| other.model == entry.model)
+            {
+                return Err(format!(
+                    "Entry {position} repeats model {:?} of entry {}",
+                    entry.model,
+                    first + 1
+                ));
+            }
         }
         Ok(())
     }
 
-    /// Parses `<model>[:<effort>]`, as given to `--model-routing`.
+    /// Parses `<model>[:<effort>]`, or a comma-separated ordered list of them, as given to `--model-routing`.
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        let (model, effort) = match text.split_once(':') {
-            Some((model, effort)) => (model, Some(effort)),
-            None => (text, None),
-        };
-        let choice = Self {
-            model: model.to_string(),
-            effort: effort.map(str::to_string),
-        };
-        choice.validate()?;
-        Ok(choice)
+        let entries = text
+            .split(',')
+            .map(|part| {
+                let (model, effort) = match part.split_once(':') {
+                    Some((model, effort)) => (model, Some(effort)),
+                    None => (part, None),
+                };
+                Self {
+                    model: model.to_string(),
+                    effort: effort.map(str::to_string),
+                    fallbacks: Vec::new(),
+                }
+            })
+            .collect();
+        Self::from_entries(entries)
     }
 }
 
@@ -224,5 +288,24 @@ mod tests {
                 "{requested} / {observed}"
             );
         }
+    }
+
+    #[test]
+    fn rework_raises_every_entry_and_usage_of_any_entry_is_allowed() {
+        let routing = ModelRouting {
+            agent: Agent::Codex,
+            stages: BTreeMap::from([(
+                Stage::Build,
+                ModelChoice::parse("gpt-6.2-sol:medium,gpt-6-astra:xhigh").unwrap(),
+            )]),
+            overrides: BTreeMap::new(),
+            prior_choices: BTreeMap::new(),
+            complex: BTreeMap::new(),
+        };
+        let raised = routing.effective(Stage::Build, Some(1)).unwrap();
+        assert_eq!(raised.effort.as_deref(), Some("high"));
+        assert_eq!(raised.fallbacks[0].effort.as_deref(), Some("xhigh"));
+        assert!(routing.allows_model(Stage::Build, "gpt-6-astra"));
+        assert!(!routing.allows_model(Stage::Build, "gpt-6"));
     }
 }

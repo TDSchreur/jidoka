@@ -125,6 +125,25 @@ mod tests {
     }
 
     #[test]
+    fn an_override_can_be_an_ordered_list() {
+        let FieldUpdate::Set(overrides) = parsed(&[
+            "--model-routing",
+            "check=gpt-6.2-astra:medium,claude-sonnet-5.5",
+        ])
+        .unwrap()
+        .model_routing
+        else {
+            panic!("overrides were not set");
+        };
+        let check = &overrides[&Stage::Check];
+        assert_eq!(check.model, "gpt-6.2-astra");
+        assert_eq!(check.effort.as_deref(), Some("medium"));
+        assert_eq!(check.fallbacks[0].model, "claude-sonnet-5.5");
+        assert!(parsed(&["--model-routing", "check=a,a"]).is_err());
+        assert!(parsed(&["--model-routing", "check=a,"]).is_err());
+    }
+
+    #[test]
     fn overrides_need_a_routing_selection() {
         let update = parsed(&["--model-routing", "build=opus"]).unwrap();
         assert!(update.apply(&mut sample_run()).is_err());
