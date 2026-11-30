@@ -73,8 +73,6 @@ If you accept an `$expr:expr`, you must treat it as potentially side-effecting.
 - If you use it twice, bind it once (`let tmp = $expr;`) and use the tmp.
 - For fallible extraction, use a `match` to bind and control evaluation.
 
-See: [references/macro_rules-patterns.md](references/macro_rules-patterns.md) for the “single evaluation” building block.
-
 ### Rule 4: Always support trailing commas in list-like macros
 
 If your macro takes a comma-separated list, accept an optional trailing comma:
@@ -126,8 +124,6 @@ Why: proc-macro crates are harder to test and slow down incremental builds; core
 - Parse with `syn` (e.g. `DeriveInput`, `ItemFn`, `ItemImpl`).
 - Generate tokens with `quote!`.
 - Use `proc_macro2::TokenStream` internally; convert at the boundary.
-
-Deep dive patterns: [references/proc-macro-patterns.md](references/proc-macro-patterns.md).
 
 ### Rule 3: Never `unwrap()` macro parsing in a published macro
 
@@ -182,8 +178,6 @@ Defaults:
 - For “should fail with a good error”: use `trybuild` (compile-fail tests) and lock in diagnostics.
 
 **Authority:** syn README: recommends trybuild and cargo expand.
-
-Deep dive: [references/testing-and-debugging-macros.md](references/testing-and-debugging-macros.md).
 
 ## 6) Common mistakes (agent failure modes)
 

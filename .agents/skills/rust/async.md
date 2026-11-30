@@ -23,8 +23,6 @@ This is the first question. The answer determines your entire approach.
 - CPU-bound, simple/few → `spawn_blocking`
 - Runs forever without `.await` → dedicated thread or redesign
 
-For deep dives on `spawn_blocking` vs `rayon` vs dedicated threads, and sync↔async bridging, see [references/blocking-and-bridging.md](references/blocking-and-bridging.md).
-
 ## Core Rules
 
 ### Rule 1: Never block the async runtime
@@ -187,8 +185,6 @@ Channels are the primary communication mechanism between async tasks. Pick the r
 - For multi-consumer where each message goes to one consumer, use
   `async-channel` crate (not in tokio)
 
-For the full channel reference (actor pattern, select!, cycle avoidance), see [references/channels-and-select.md](references/channels-and-select.md).
-
 ## The Shared State Pattern
 
 Wrap `Arc<Mutex<T>>` in a newtype. Isolate all lock calls to non-async methods. This prevents accidentally holding locks across `.await`.
@@ -320,8 +316,6 @@ tokio::select! {
     }
 }
 ```
-
-For graceful shutdown (`CancellationToken`, `TaskTracker`), retry with backoff, backpressure, cancellation safety reference, and `JoinSet`, see [references/production-patterns.md](references/production-patterns.md).
 
 ## More Async and Concurrency Rules
 

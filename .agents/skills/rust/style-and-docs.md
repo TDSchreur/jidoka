@@ -9,7 +9,7 @@
 
 ## Everyday idioms
 
-- **Iterators over hand loops** when the pipeline is short and reads top-down. Collect fallible steps into `Result<Vec<_>, E>` and apply `?`. Keep an explicit `for` when the body is large, does several jobs, or needs awkward early returns. Bind a long chain to a name rather than putting it in a `for` header; prefer `for x in it` to `.for_each(|x| ..)`. See [references/iterators-over-indexing.md](references/iterators-over-indexing.md).
+- **Iterators over hand loops** when the pipeline is short and reads top-down. Collect fallible steps into `Result<Vec<_>, E>` and apply `?`. Keep an explicit `for` when the body is large, does several jobs, or needs awkward early returns. Bind a long chain to a name rather than putting it in a `for` header; prefer `for x in it` to `.for_each(|x| ..)`.
 - **`Option`/`Result` combinators** (`map`, `and_then`, `ok_or_else`, `unwrap_or_else`, `as_ref`, `as_deref`) when clearer than `match`, and `match` when not. See [error-handling.md](error-handling.md).
 - **`format!`/`write!`** with inline args (`format!("{name}: {count}")`) instead of chained `+` or `str::replace`; `write!` into an existing buffer in hot paths.
 - **Explicit types where inference obscures intent**: on `.into()`, `.parse()`, `.collect()`, and complex iterator results. Prefer `let x: Vec<u32> = ..` to a turbofish.

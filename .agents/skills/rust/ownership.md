@@ -102,8 +102,6 @@ fn new(name: impl Into<String>) -> User {
 
 Use `impl AsRef<T>` when you only need to borrow.
 
-For the full function signature reference (AsRef, Into, Cow patterns), see [references/function-signatures.md](references/function-signatures.md).
-
 ### Rule 5: Use `Cow<'_, T>` when you *might* need to own
 
 `Cow` borrows when it can, allocates only when it must. Use it for functions that sometimes modify their input and sometimes pass it through.
@@ -159,8 +157,6 @@ Have reference cycles?
 - Graph structures where nodes have multiple parents
 - Shared configuration/context passed to many components
 - Caches where multiple consumers hold a handle
-
-For the full smart pointer reference (Weak, interior mutability patterns, when Box is unnecessary), see [references/smart-pointers.md](references/smart-pointers.md).
 
 ## Lifetime Essentials
 
@@ -222,8 +218,6 @@ spawn_task(s);  // String: 'static — it has no references at all
 
 **Don't slap `'static` on everything.** If you're adding `'static` bounds to make the compiler happy, you're probably fighting the ownership design instead of fixing it.
 
-For the full lifetime reference (HRTB, variance, multiple lifetime parameters, struct lifetimes), see [references/lifetime-patterns.md](references/lifetime-patterns.md).
-
 ## When Clone is Fine
 
 Clone is not a sin. It's a tool. The goal is *intentional* cloning, not *defensive* cloning.
@@ -281,7 +275,6 @@ fn process(data: &Data) {
 
 ## Cross-References
 
-- [references/borrow-by-default.md](references/borrow-by-default.md) — borrow-by-default API guidance
 - [type-design.md](type-design.md) — Typestate transitions consume `self`, builder ownership patterns
 - [error-handling.md](error-handling.md) — Owned vs borrowed data in error types
 - [traits.md](traits.md) — Trait object lifetimes (`Box<dyn Trait + 'a>`), Send/Sync bounds

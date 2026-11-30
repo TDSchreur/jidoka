@@ -12,8 +12,6 @@ Your default mode is not micro-optimization. Your default mode is: build correct
 2. Are you comparing release builds? If not, stop.
 3. Is the problem algorithmic (O(n²) vs O(n)) / data-structure choice / allocation rate? Fix that before touching micro-details.
 
-If you need tool setup commands, use [references/profiling-and-benchmarking.md](references/profiling-and-benchmarking.md).
-
 ## CRITICAL (do these first)
 
 ### 1. Always measure in `--release`
@@ -44,8 +42,6 @@ Default allocation rules:
 - Preallocate `Vec`/`String` when you can estimate size.
 - Avoid allocating intermediate collections just to iterate them again.
 - Avoid `format!` in hot paths when a borrowed string or `write!` into an existing buffer works.
-
-For concrete patterns, see [references/allocation-and-data-structures.md](references/allocation-and-data-structures.md).
 
 **Authority:** Rust Performance Book “Heap Allocations”.
 
