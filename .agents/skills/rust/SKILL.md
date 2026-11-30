@@ -146,3 +146,4 @@ Run the project's format, lint, and test commands and fix everything they report
 - **[async.md](async.md)**, **[atomics.md](atomics.md)**, and **[unsafe.md](unsafe.md)** — Concurrency, memory ordering, soundness, Miri, `Send`/`Sync` invariants.
 - **[macros.md](macros.md)**, **[testing.md](testing.md)**, and **[performance.md](performance.md)** — Generated code, validation strategy, profiling-first optimization.
 - **[serde.md](serde.md)**, **[interop.md](interop.md)**, and **[project-structure.md](project-structure.md)** — Boundaries, DTOs, FFI, workspaces, features, public API surface.
+- **Bevy** — No bundled reference; use the upstream [API docs](https://docs.rs/bevy/latest/bevy/) and [migration guides](https://bevy.org/learn/migration-guides/) for the version in use.
