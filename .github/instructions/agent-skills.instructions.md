@@ -8,6 +8,7 @@ applyTo: 'skills/**,.agents/skills/**'
 - Give each skill a directory containing `SKILL.md` with YAML frontmatter: a lowercase hyphenated `name` matching the directory and a `description` that says when to use it.
 - Keep the workflow focused and concise. Include instructions that change decisions, and avoid repeating general agent capabilities.
 - Put supporting material in the skill directory and reference it from `SKILL.md`. Include files only when the skill needs them.
+- Keep judgement and one-off steps in the skill. When the skill would have the agent repeat the same deterministic step in every run or pass on Jidoka's own state, consider a `jidoka` command for it instead; see "Development principles" in `AGENTS.md`. Calls to `gh`, `az` or `git` stay in the skill.
 - Preserve user intent and existing permission boundaries. Make dependencies and expected outputs clear.
 - Skills bundled by `jidoka install` (listed in `build.rs`) are used on any project. Do not name this repository's scripts, branches, tools or conventions in them; keep those in `AGENTS.md`, the README or `.github/instructions/`. A test in `src/install.rs` enforces this.
 - Validate frontmatter and check that referenced files exist. Treat copied upstream skills as third-party code; preserve their attribution and license.
