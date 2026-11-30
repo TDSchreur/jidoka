@@ -612,12 +612,17 @@ impl RunStore {
                         // Log model names are untrusted and can exceed a run report's size limit.
                         let model: String = row.model.chars().take(50).collect();
                         let model = crate::run::inspect::shown(&model);
+                        let assigned = choice
+                            .entries()
+                            .map(|entry| entry.model.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" or ");
                         let text = format!(
                             "{}{} subagent usage recorded model {} while {} was assigned",
                             crate::routing::WARNING_PREFIX,
                             row.stage.name(),
                             model,
-                            choice.model
+                            assigned
                         );
                         if run.run_reports.len() < MAX_REPORTS_PER_RUN
                             && !run

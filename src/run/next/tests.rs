@@ -34,6 +34,7 @@ fn routing() -> ModelRouting {
             ModelChoice {
                 model: "sonnet".into(),
                 effort: Some("medium".into()),
+                ..Default::default()
             },
         )]),
         complex: BTreeMap::new(),
@@ -43,6 +44,7 @@ fn routing() -> ModelRouting {
             ModelChoice {
                 model: "opus".into(),
                 effort: None,
+                ..Default::default()
             },
         )]),
     }
@@ -441,6 +443,7 @@ fn complex_policy_option_is_shown_and_override_wins() {
         ModelChoice {
             model: "opus".into(),
             effort: Some("high".into()),
+            ..Default::default()
         },
     );
     let next = build(&run(Mode::Balanced, Stage::Build, Some(routes.clone()))).unwrap();
@@ -450,6 +453,7 @@ fn complex_policy_option_is_shown_and_override_wins() {
         ModelChoice {
             model: "custom".into(),
             effort: Some("xhigh".into()),
+            ..Default::default()
         },
     );
     let mut current = run(Mode::Balanced, Stage::Build, Some(routes));

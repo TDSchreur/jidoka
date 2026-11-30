@@ -64,7 +64,7 @@ ACTIVE = {
     "model_route": {"agent": "claude", "stages": [
         {"stage": "define", "model": "opus", "effort": "high", "override": True,
          "observed": "opus (effort xhigh, +subagents); MISMATCH: effort high was requested, observed xhigh", "mismatch": True},
-        {"stage": "build", "model": "sonnet", "effort": None, "override": False,
+        {"stage": "build", "model": "sonnet", "effort": None, "fallbacks": [{"model": "haiku", "effort": "low"}], "override": False,
          "observed": "sonnet; matches the request (kept on the coordinator)", "mismatch": False},
     ]},
 }
@@ -387,7 +387,7 @@ return labels;
         define, build = self.active["routeRows"]
         self.assertEqual(define[:2], ["Define", "opus, effort high (override)"])
         self.assertEqual(define[2], "Mismatch: opus (effort xhigh, +subagents); MISMATCH: effort high was requested, observed xhigh")
-        self.assertEqual(build, ["Build", "sonnet", "sonnet; matches the request (kept on the coordinator)"])
+        self.assertEqual(build, ["Build", "sonnet > haiku, effort low", "sonnet; matches the request (kept on the coordinator)"])
         # A Run without model routing shows no section.
         for snapshot in (self.shipped, self.blocked):
             self.assertEqual(snapshot["routeRows"], [])
