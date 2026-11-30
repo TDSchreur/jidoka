@@ -473,8 +473,9 @@ pub(crate) fn render(run: &Run) -> String {
     out.push_str(&field("Mode", run.mode.map(Mode::name)));
     out.push_str(&field("Repository", run.repository.as_deref()));
     out.push_str(&field("Started in", Some(&run.project)));
-    out.push_str(&field("Worktree", run.worktree.as_deref()));
-    out.push_str(&field("Branch", run.branch.as_deref()));
+    let removed = run.workspace_removed.then_some("removed by run cleanup");
+    out.push_str(&field("Worktree", run.worktree.as_deref().or(removed)));
+    out.push_str(&field("Branch", run.branch.as_deref().or(removed)));
     out.push_str(&field("Base commit", run.base_commit.as_deref()));
     out.push_str(&field("Spec", run.spec.as_deref()));
     out.push_str(&field("Pull request", run.pr.as_deref()));
@@ -906,6 +907,25 @@ mod tests {
             route_entries(routing, None, None)
                 .iter()
                 .all(|e| !e.mismatch)
+        );
+    }
+
+    #[test]
+    fn a_cleaned_up_run_shows_its_workspace_as_removed_not_unrecorded() {
+        let mut run = with_usage("tracked", &[]);
+        assert!(
+            render(&run).contains("Worktree      unknown (not recorded)\n"),
+            "a run that never recorded a worktree should say so"
+        );
+        run.workspace_removed = true;
+        let text = render(&run);
+        assert!(
+            text.contains("Worktree      removed by run cleanup\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Branch        removed by run cleanup\n"),
+            "{text}"
         );
     }
 
