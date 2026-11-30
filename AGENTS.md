@@ -78,6 +78,7 @@ Read the relevant guide when working on these files or tasks:
 - Skills: `.agents/skills/` is canonical (Codex, Copilot); `.claude/skills/` holds copies for Claude Code, except `rust`, which is a pointer.
 - Reviewer agents: `.claude/agents/*.md` (Claude, Copilot) and `.codex/agents/*.toml` (Codex) carry the same text.
 - Instructions: only in `.github/instructions/`, listed under Scoped guides above for Claude and Codex.
+- Hooks: `.claude/settings.json` (Claude, Copilot) and `.codex/hooks.json` (Codex) register the same scripts in `.claude/hooks/`, which read the payloads of all three agents. Change a hook in both files, then run `cargo test --test agent_hooks`.
 - When you add or change a skill or reviewer agent, update every place, then run `cargo test --test agent_config`, which checks the mirrors.
 - Why: [ADR-0031](docs/adr/0031-project-agent-configuration-lives-in-mirrored-folders.md).
 

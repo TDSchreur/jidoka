@@ -241,3 +241,46 @@ fn every_instruction_is_listed_in_agents_md_scoped_guides() {
         );
     }
 }
+
+/// Every hook command of a configuration file as (event, command).
+fn registered_hooks(file: &str) -> BTreeSet<(String, String)> {
+    let config: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(repo_path(file)).unwrap()).unwrap();
+    let mut found = BTreeSet::new();
+    for (event, groups) in config["hooks"].as_object().unwrap() {
+        for group in groups.as_array().unwrap() {
+            for hook in group["hooks"].as_array().unwrap() {
+                found.insert((event.clone(), hook["command"].as_str().unwrap().to_string()));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn codex_and_claude_register_the_same_hook_scripts() {
+    let claude = registered_hooks(".claude/settings.json");
+    assert_eq!(
+        claude,
+        registered_hooks(".codex/hooks.json"),
+        "the two configurations register different hooks"
+    );
+    for (_, command) in &claude {
+        assert!(
+            command.starts_with("bash \"$(git rev-parse --show-toplevel)/.claude/hooks/")
+                && command.ends_with(".sh\"; exit $LASTEXITCODE"),
+            "{command}"
+        );
+    }
+
+    let codex: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(repo_path(".codex/hooks.json")).unwrap()).unwrap();
+    for event in ["PreToolUse", "PostToolUse"] {
+        for group in codex["hooks"][event].as_array().unwrap() {
+            assert!(
+                group["matcher"].as_str().unwrap().contains("apply_patch"),
+                "{event} matcher does not cover apply_patch: {group}"
+            );
+        }
+    }
+}

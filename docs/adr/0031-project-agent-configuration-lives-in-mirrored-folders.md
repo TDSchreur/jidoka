@@ -10,4 +10,4 @@ Scoped instructions stay only in `.github/instructions/` and are listed in the A
 
 Rejected: mirroring the instructions into `.claude/rules/`, because Copilot CLI also reads `.claude/rules/**` and would load each instruction twice. Rejected: symlinks between the folders, because they need extra rights on Windows.
 
-The Claude hooks are not mirrored yet; that is tracked in issue #660.
+The hooks are registered in `.claude/settings.json` (Claude, Copilot) and `.codex/hooks.json` (Codex) and share the scripts in `.claude/hooks/`; see [ADR-0032](0032-hooks-share-one-set-of-scripts-for-all-three-agents.md).

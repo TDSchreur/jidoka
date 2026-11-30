@@ -3,3 +3,4 @@ __pycache__/
 .idea/
 .codex/*
 !.codex/agents/
+!.codex/hooks.json
