@@ -73,6 +73,14 @@ Read the relevant guide when working on these files or tasks:
 - [Markdown](.github/instructions/markdown.instructions.md): Markdown written or edited in this project.
 - [GitHub Actions](.github/instructions/github-actions-ci-cd-best-practices.instructions.md): GitHub Actions workflows. Use the [github-actions-hardening skill](skills/github-actions-hardening/SKILL.md) to review workflow security.
 
+## Project agent configuration
+
+- Skills: `.agents/skills/` is canonical (Codex, Copilot); `.claude/skills/` holds copies for Claude Code, except `rust`, which is a pointer.
+- Reviewer agents: `.claude/agents/*.md` (Claude, Copilot) and `.codex/agents/*.toml` (Codex) carry the same text.
+- Instructions: only in `.github/instructions/`, listed under Scoped guides above for Claude and Codex.
+- When you add or change a skill or reviewer agent, update every place, then run `cargo test --test agent_config`, which checks the mirrors.
+- Why: [ADR-0031](docs/adr/0031-project-agent-configuration-lives-in-mirrored-folders.md).
+
 ## Commands
 
 - Format: `cargo fmt --check`

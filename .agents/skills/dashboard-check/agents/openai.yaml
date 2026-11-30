@@ -1,0 +1,5 @@
+interface:
+  display_name: "Dashboard check"
+  short_description: "Run the dashboard browser tests and review dashboard changes for accessibility"
+policy:
+  allow_implicit_invocation: false
