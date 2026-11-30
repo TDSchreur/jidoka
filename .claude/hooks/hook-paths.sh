@@ -15,15 +15,22 @@ payload_cwd() {
     sed -e 's/^"cwd"[[:space:]]*:[[:space:]]*"//' -e 's/"$//' -e 's|\\\\|/|g'
 }
 
+# Prints the paths of the patch headers in the payload in $1. Only payloads with a patch are scanned, and only a header
+# right after an escaped newline (the two characters backslash n in the JSON) counts: patch content lines start with
+# "+", "-", a space or "@@", so edit content that merely mentions a header is not read as an edited path.
+patch_paths() {
+  case "$1" in *'*** Begin Patch'*) ;; *) return 0 ;; esac
+  printf '%s' "$1" | grep -Eo "\\\\n\*\*\* (Add File|Update File|Delete File|Move to): ([^\"\\\\]|\\\\\\\\)*" |
+    sed 's/^\\n\*\*\* [A-Za-z ]*: //'
+}
+
 # Prints every edited path in the payload in $1, absolute when the payload has a cwd.
 edited_paths() {
   cwd=$(payload_cwd "$1")
   {
     printf '%s' "$1" | grep -Eo "\"(file_path|notebook_path|path)\"[[:space:]]*:[[:space:]]*\"$json_string\"" |
       sed -e 's/^"[a-z_]*"[[:space:]]*:[[:space:]]*"//' -e 's/"$//'
-    # In the JSON string a patch line ends at the escaped newline, a two character backslash n.
-    printf '%s' "$1" | grep -Eo "\*\*\* (Add File|Update File|Delete File|Move to): ([^\"\\\\]|\\\\\\\\)*" |
-      sed 's/^\*\*\* [A-Za-z ]*: //'
+    patch_paths "$1"
   } | sed 's|\\\\|/|g' | while IFS= read -r edited; do
     case "$edited" in
       /* | [A-Za-z]:/*) printf '%s\n' "$edited" ;;

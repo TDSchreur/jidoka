@@ -14,6 +14,8 @@ main() {
 
   project=${CLAUDE_PROJECT_DIR:-$(payload_cwd "$input")}
   cd -- "${project:-.}" || exit 0
+  # The payload cwd can be a subdirectory, and Codex sets no CLAUDE_PROJECT_DIR.
+  top=$(git rev-parse --show-toplevel 2>/dev/null) && { cd -- "$top" || exit 0; }
   [ -x scripts/verify.sh ] || exit 0
   changed=$(git status --porcelain 2>/dev/null | cut -c4-) || exit 0
   printf '%s\n' "$changed" | grep -Eq '(\.rs|^Cargo\.(toml|lock)|^build\.rs|^dashboard/|^tests/dashboard.*\.py)$|^(src|dashboard)/' || exit 0

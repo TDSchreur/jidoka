@@ -20,16 +20,22 @@ EOT
 # Exits 2 when $1 is a protected path of a repository that carries this hook.
 check_path() {
   path=$1
-  # Start from the nearest existing directory, since Write may create new directories.
+  # Start from the nearest existing directory, since Write may create new directories; $rest is what is below it.
   dir=$(dirname -- "$path")
-  while [ ! -d "$dir" ] && [ "$dir" != "/" ] && [ "$dir" != "." ]; do dir=$(dirname -- "$dir"); done
+  rest=$(basename -- "$path")
+  while [ ! -d "$dir" ] && [ "$dir" != "/" ] && [ "$dir" != "." ]; do
+    rest=$(basename -- "$dir")/$rest
+    dir=$(dirname -- "$dir")
+  done
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
 
   # Only guard repositories that carry this hook.
   [ -f "$top/.claude/hooks/block-protected-paths.sh" ] || return 0
 
-  case "$path" in
-    "$top"/target/* | "$top"/third-party/* | "$top"/Cargo.lock)
+  # git resolves "." and ".." in $dir, so the path is compared relative to the repository top.
+  rel=$(git -C "$dir" rev-parse --show-prefix)$rest
+  case "$rel" in
+    target/* | third-party/* | Cargo.lock)
       deny "Blocked: $path is generated or vendored. Let cargo update Cargo.lock and target/; change third-party/ by re-vendoring. Set JIDOKA_ALLOW_PROTECTED_EDITS=1 if this edit is intended."
       ;;
   esac

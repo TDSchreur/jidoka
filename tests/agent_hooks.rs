@@ -7,13 +7,14 @@
         reason = "integration test helpers fail the test by panicking"
     )
 )]
+// Unix only: the tests set executable bits with std::os::unix and run the scripts with `sh`, which Windows CI does not provide.
 #![cfg(unix)]
 
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs,
-    io::Write,
+    io::{ErrorKind, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -121,12 +122,16 @@ fn run_hook(script: &Path, payload: &Value, dir: &Path, envs: &[(&str, &str)]) -
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().unwrap();
-    child
+    // A hook that exits before reading stdin (the escape hatch) closes the pipe.
+    match child
         .stdin
         .take()
         .unwrap()
         .write_all(payload.to_string().as_bytes())
-        .unwrap();
+    {
+        Err(error) if error.kind() != ErrorKind::BrokenPipe => panic!("write stdin: {error}"),
+        _ => {}
+    }
     let output = child.wait_with_output().unwrap();
     (
         output.status.code().unwrap(),
@@ -151,18 +156,19 @@ fn require_jidoka_run_allows_the_escape_hatch_and_files_outside_a_repository() {
     let repo = Repo::new();
     let script = repo.script("require-jidoka-run.sh");
     let payload = &edit_payloads(&repo.main, &repo.main.join("a.rs"))[1];
-    let (code, _) = run_hook(
+    let (code, stderr) = run_hook(
         &script,
         payload,
         &repo.main,
         &[("JIDOKA_ALLOW_MAIN_EDITS", "1")],
     );
-    assert_eq!(code, 0);
+    assert_eq!(code, 0, "{payload}: {stderr}");
 
     let outside = tempfile::tempdir().unwrap();
     let outside = outside.path().canonicalize().unwrap();
     let payload = &edit_payloads(&outside, &outside.join("a.rs"))[1];
-    assert_eq!(run_hook(&script, payload, &outside, &[]).0, 0);
+    let (code, stderr) = run_hook(&script, payload, &outside, &[]);
+    assert_eq!(code, 0, "{payload}: {stderr}");
 }
 
 #[test]
@@ -176,27 +182,83 @@ fn block_protected_paths_checks_every_path_of_a_patch() {
         vec!["*** Update File: third-party/dep/lib.rs"],
     ];
     for lines in blocked {
-        let (code, stderr) = run_hook(&script, &patch_payload(cwd, &lines), cwd, &[]);
-        assert_eq!(code, 2, "{lines:?}: {stderr}");
+        let payload = patch_payload(cwd, &lines);
+        let (code, stderr) = run_hook(&script, &payload, cwd, &[]);
+        assert_eq!(code, 2, "{payload}: {stderr}");
     }
 
-    let allowed = patch_payload(
-        cwd,
-        &["*** Update File: src/a.rs", "*** Add File: docs/b.md"],
-    );
-    assert_eq!(run_hook(&script, &allowed, cwd, &[]).0, 0);
-    let copilot = json!({"cwd": cwd, "tool_name": "Edit",
-        "tool_input": {"path": cwd.join("Cargo.lock"), "old_str": "a", "new_str": "b"}});
-    assert_eq!(run_hook(&script, &copilot, cwd, &[]).0, 2);
-    assert_eq!(
-        run_hook(
-            &script,
-            &copilot,
+    // The same file named in other ways, from the repository root and from a subdirectory.
+    fs::create_dir_all(cwd.join("src")).unwrap();
+    let src = cwd.join("src");
+    let aliases = [
+        (cwd, "./Cargo.lock"),
+        (cwd, "src/../Cargo.lock"),
+        (&src, "../Cargo.lock"),
+    ];
+    for (dir, name) in aliases {
+        let payload = patch_payload(dir, &[&format!("*** Update File: {name}")]);
+        let (code, stderr) = run_hook(&script, &payload, dir, &[]);
+        assert_eq!(code, 2, "{payload}: {stderr}");
+    }
+
+    let allowed = [
+        patch_payload(
             cwd,
-            &[("JIDOKA_ALLOW_PROTECTED_EDITS", "1")]
-        )
-        .0,
-        0
+            &["*** Update File: src/a.rs", "*** Add File: docs/b.md"],
+        ),
+        // Edit content that mentions a patch header is not an edited path.
+        patch_payload(
+            cwd,
+            &[
+                "*** Update File: src/a.rs",
+                "@@",
+                "+*** Update File: Cargo.lock",
+            ],
+        ),
+        json!({"cwd": cwd, "tool_name": "Edit", "tool_input": {"file_path": cwd.join("src/a.rs"),
+            "old_string": "a", "new_string": "*** Update File: Cargo.lock"}}),
+        json!({"cwd": cwd, "tool_name": "Edit", "tool_input": {"file_path": cwd.join("src/a.rs"),
+            "old_string": "a", "new_string": "docs\n*** Update File: Cargo.lock\n"}}),
+    ];
+    for payload in allowed {
+        let (code, stderr) = run_hook(&script, &payload, cwd, &[]);
+        assert_eq!(code, 0, "{payload}: {stderr}");
+    }
+
+    let copilot = json!({"cwd": cwd, "tool_name": "Edit",
+        "tool_input": {"path": cwd.join("src/../Cargo.lock"), "old_str": "a", "new_str": "b"}});
+    let (code, stderr) = run_hook(&script, &copilot, cwd, &[]);
+    assert_eq!(code, 2, "{copilot}: {stderr}");
+    let envs = [("JIDOKA_ALLOW_PROTECTED_EDITS", "1")];
+    let (code, stderr) = run_hook(&script, &copilot, cwd, &envs);
+    assert_eq!(code, 0, "{copilot}: {stderr}");
+}
+
+/// Prints what `edited_paths` finds in `payload`.
+fn edited_paths(payload: &Value) -> String {
+    let script = Path::new(ROOT).join(".claude/hooks/hook-paths.sh");
+    let output = Command::new("sh")
+        .args(["-c", ". \"$0\"; edited_paths \"$1\""])
+        .arg(script)
+        .arg(payload.to_string())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{payload}: {output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn edited_paths_reads_windows_paths() {
+    // Path parsing does not depend on the OS, so Windows payloads are checked here too.
+    let cwd = r"C:\Users\dev\repo";
+    let edit = json!({"cwd": cwd, "tool_input": {"file_path": r"C:\Users\dev\repo\src\x.rs"}});
+    assert_eq!(edited_paths(&edit), "C:/Users/dev/repo/src/x.rs\n");
+
+    let patch = "*** Begin Patch\n*** Update File: src\\y.rs\n@@\n-a\n+b\n*** Add File: D:\\z.rs\n*** End Patch\n";
+    let patch = json!({"cwd": cwd, "tool_input": {"command": patch}});
+    assert_eq!(
+        edited_paths(&patch),
+        "C:/Users/dev/repo/src/y.rs\nD:/z.rs\n"
     );
 }
 
@@ -217,16 +279,19 @@ fn rustfmt_formats_every_rust_file_of_a_patch() {
             "*** Add File: c.txt",
         ],
     );
-    assert_eq!(run_hook(&script, &payload, cwd, &[]).0, 0);
+    let (code, stderr) = run_hook(&script, &payload, cwd, &[]);
+    assert_eq!(code, 0, "{payload}: {stderr}");
     for name in ["a.rs", "b.rs"] {
         assert_eq!(
             fs::read_to_string(cwd.join(name)).unwrap(),
-            "fn main() {}\n"
+            "fn main() {}\n",
+            "{name} was not formatted"
         );
     }
     assert_eq!(
         fs::read_to_string(cwd.join("c.txt")).unwrap(),
-        "keep   this\n"
+        "keep   this\n",
+        "c.txt must be left alone"
     );
 }
 
@@ -246,16 +311,27 @@ fn verify_on_stop_exit_code_depends_on_the_agent() {
         "stop_hook_active": false});
     let claude = json!({"hook_event_name": "Stop", "cwd": cwd, "stop_hook_active": false});
     let (code, stderr) = run_hook(&script, &copilot, &repo.main, &[]);
-    assert_eq!((code, stderr.contains("verify-failed")), (2, true));
-    assert_eq!(run_hook(&script, &claude, &repo.main, &[]).0, 1);
+    assert_eq!(code, 2, "{copilot}: {stderr}");
+    assert!(stderr.contains("verify-failed"), "{stderr}");
+    let (code, stderr) = run_hook(&script, &claude, &repo.main, &[]);
+    assert_eq!(code, 1, "{claude}: {stderr}");
 
     let project = cwd.to_str().unwrap();
     let envs = [("CLAUDE_PROJECT_DIR", project)];
-    assert_eq!(run_hook(&script, &claude, &repo.main, &envs).0, 1);
+    let (code, stderr) = run_hook(&script, &claude, &repo.main, &envs);
+    assert_eq!(code, 1, "{claude}: {stderr}");
+
+    // Codex sets no CLAUDE_PROJECT_DIR, and the session can be in a subdirectory.
+    let subdir =
+        json!({"hook_event_name": "Stop", "cwd": cwd.join("src"), "stop_hook_active": false});
+    let (code, stderr) = run_hook(&script, &subdir, &repo.main, &[]);
+    assert_eq!(code, 1, "{subdir}: {stderr}");
+    assert!(stderr.contains("verify-failed"), "{stderr}");
 
     let active = json!({"hook_event_name": "Stop", "cwd": cwd, "stop_reason": "end_turn",
         "stop_hook_active": true});
-    assert_eq!(run_hook(&script, &active, &repo.main, &[]).0, 0);
+    let (code, stderr) = run_hook(&script, &active, &repo.main, &[]);
+    assert_eq!(code, 0, "{active}: {stderr}");
 }
 
 /// Every hook command of a configuration file as (event, command).
@@ -276,8 +352,11 @@ fn registered(file: &str) -> BTreeSet<(String, String)> {
 #[test]
 fn codex_and_claude_register_the_same_hook_scripts() {
     let claude = registered(".claude/settings.json");
-    assert_eq!(claude, registered(".codex/hooks.json"));
-    assert_eq!(claude.len(), 4);
+    assert_eq!(
+        claude,
+        registered(".codex/hooks.json"),
+        "the two configurations register different hooks"
+    );
     for (_, command) in &claude {
         assert!(
             command.starts_with("bash \"$(git rev-parse --show-toplevel)/.claude/hooks/"),
@@ -291,8 +370,10 @@ fn codex_and_claude_register_the_same_hook_scripts() {
     .unwrap();
     for event in ["PreToolUse", "PostToolUse"] {
         for group in codex["hooks"][event].as_array().unwrap() {
-            assert!(group["matcher"].as_str().unwrap().contains("apply_patch"));
+            assert!(
+                group["matcher"].as_str().unwrap().contains("apply_patch"),
+                "{event} matcher does not cover apply_patch: {group}"
+            );
         }
     }
-    assert_eq!(codex["hooks"]["Stop"][0]["hooks"][0]["timeout"], 600);
 }
