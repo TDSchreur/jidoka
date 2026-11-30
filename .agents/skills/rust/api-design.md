@@ -1,6 +1,6 @@
 # API Design: Naming, Std Traits, Constructors, Visibility
 
-Conventions for types and public APIs. Library code follows all of it; application code can relax the parts that only protect downstream users (semver, sealing, `#[non_exhaustive]`). Deeper treatment: [traits.md](traits.md), [type-design.md](type-design.md), [project-structure.md](project-structure.md), [references/standard-traits.md](references/standard-traits.md), [references/getter-setter.md](references/getter-setter.md), [references/bool-to-enum.md](references/bool-to-enum.md).
+Conventions for types and public APIs. Library code follows all of it; application code can relax the parts that only protect downstream users (semver, sealing, `#[non_exhaustive]`). Deeper treatment: [traits.md](traits.md), [type-design.md](type-design.md), [project-structure.md](project-structure.md).
 
 ## Naming
 

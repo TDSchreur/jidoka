@@ -109,8 +109,6 @@ Full lists live in serde docs; this is the set you should reach for first.
 - Use `#[serde(other)]` on a unit variant inside tagged enums to handle unknown future variants.
 - Avoid `#[serde(untagged)]` unless you can prove variants are non-overlapping and order-stable.
 
-Deep dives: see `references/attributes-cheatsheet.md`.
-
 ## 5) Enum wire representation: pick intentionally (decision table)
 
 **Authority:** serde.rs “Enum representations”.
@@ -181,8 +179,6 @@ struct EndpointDto {
 }
 ```
 
-Deep dive: `references/adapters-and-custom-impls.md`.
-
 ## 7) Defaults, missing fields, and “optional”
 
 ### Rule 1: Missing field policy must be explicit
@@ -230,8 +226,6 @@ Manual serde impls are appropriate when:
 
 - The representation depends on the format (use `Serializer::is_human_readable()` / `Deserializer::is_human_readable()` patterns).
 - You must accept multiple legacy representations with tight control over error messages.
-
-Deep dive: `references/adapters-and-custom-impls.md`.
 
 ## 11) Common mistakes (agent failure modes)
 

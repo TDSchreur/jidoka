@@ -34,13 +34,13 @@ Take the version from the argument: `<version>` is used as is, `patch` or `minor
 - Minor: a `changelog.d/` fragment added since the last tag that removes or renames a command, option or skill, or says what a user must now do (usually under `## Changed`), or a new user-visible feature under `## Added`.
 - Patch: everything else.
 
-Find the fragments with `git diff --name-only <last-tag>..origin/develop -- changelog.d` and read them. The version must be greater than the last tag, and `git ls-remote --tags origin v<version>` must show nothing; if the tag exists, stop. State the version and the reason in one sentence and carry on; do not ask for approval of a routine choice.
+Find the fragments with `git diff --name-only --diff-filter=A <last-tag>..origin/develop -- changelog.d` and read them. The version must be greater than the last tag, and `git ls-remote --tags origin v<version>` must show nothing; if the tag exists, stop. State the version and the reason in one sentence and carry on; do not ask for approval of a routine choice.
 
 ## 3. Bump the version through a run
 
 Repository changes go through jidoka, so start a Fast run on `develop`: `jidoka run begin "Release <version>: bump version" --agent <the agent you are running in: claude, codex or copilot> --mode jidoka-fast --base develop`, and work in its worktree.
 
-1. Set `version` in `Cargo.toml` and run `cargo check` so `Cargo.lock` follows. The diff must touch only the version in those two files; if it touches more, find out why before going on.
+1. Set `version` in `Cargo.toml` and run `cargo check` so `Cargo.lock` follows. Delete every `changelog.d/` fragment that the new release ships (the ones found in step 2), so the folder holds only unreleased fragments. The diff must touch only the version in those two files and those fragments; if it touches more, find out why before going on.
 2. Run `scripts/verify.sh --quick`. No changelog fragment and no ADR is needed for a version bump; say so in the pull request.
 3. Commit as `Release <version>: bump version`, then take the run through its Finish stage as the run's instructions say (they cover `jidoka pr open`) until the pull request is open and `jidoka pr wait <run-id>` reports `passed`.
 4. Merge it with a squash once `ci-ok` passes (`gh pr merge <number> --squash`). When `develop` moved and the branch is behind, use `jidoka pr sync <run-id>`, watch CI again with `jidoka pr wait <run-id>`, then merge.

@@ -41,8 +41,6 @@ thiserror = "2"
 4. **Centralize versions and metadata with `workspace.package` and `workspace.dependencies`.** This reduces dependency drift and makes upgrades mechanical (Cargo Book: `workspace.package`, `workspace.dependencies`).
 5. **Commit `Cargo.lock` for applications/products.** Lockfiles are part of reproducibility for binaries and deployed services. (For published libraries, locking is usually not required, but a workspace that builds an app should still commit the lockfile.)
 
-For concrete layout patterns (`crates/*`, `xtask`, shared lints), see [references/workspaces-and-layout.md](references/workspaces-and-layout.md).
-
 Module file layout rule (Rust Reference; Edition Guide):
 - Prefer the Rust 2018+ convention `foo.rs` + `foo/bar.rs` over `foo/mod.rs` + `foo/bar.rs`.
 - Never have both `foo.rs` and `foo/mod.rs`.
@@ -81,8 +79,6 @@ This breaks downstream code unpredictably under feature unification and is a sem
 Instead:
 - Feature-gate **impl blocks** (e.g. `impl Serialize for T`) or whole private modules.
 - Provide separate types behind features and re-export a stable facade.
-
-For the full rulebook (with failure cases and `cargo tree -e features` debugging), see [references/features-and-unification.md](references/features-and-unification.md).
 
 ## Crate = Boundary; `lib.rs` = Facade
 
@@ -123,8 +119,6 @@ Do not make your module tree your API by accident (`pub mod everything;`). When 
 `use crate::*;` and `use super::*;` make it harder to see what a module depends on and increase the chance of name clashes during refactors.
 
 Authority: Effective Rust Item 23; clippy lint `wildcard_imports`.
-
-For patterns like “facade module”, “prelude module”, and “re-exporting dependency types that appear in your API”, see [references/public-api-surface.md](references/public-api-surface.md).
 
 ## Cargo.toml Metadata Is Part of the Product
 

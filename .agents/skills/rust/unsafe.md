@@ -49,8 +49,6 @@ Enable and satisfy these lints in codebases that use unsafe:
 - `clippy::missing_safety_doc` and avoid `clippy::unnecessary_safety_doc`.
 - `unsafe_op_in_unsafe_fn` (forces explicit unsafe blocks even inside `unsafe fn`, making audits tractable).
 
-Deep dive patterns: [references/safety-comments-and-unsafe-contracts.md](references/safety-comments-and-unsafe-contracts.md).
-
 ## 4) Know the actual UB triggers (what you must prevent)
 
 The Rust Reference’s UB list is the baseline. If your unsafe code can produce any of these from safe callers, it’s unsound (Authority: Rust Reference “Behavior considered undefined”; Rustonomicon).
@@ -63,8 +61,6 @@ The Rust Reference’s UB list is the baseline. If your unsafe code can produce 
 - **Uninitialized reads**: reading uninitialized bytes as a typed value (except limited union/padding cases).
 - **Aliasing violations**: creating references that violate Rust’s aliasing model (`&T` must not observe mutation; `&mut T` must be unique for its live range, except through `UnsafeCell`).
 - **Data races**: concurrent unsynchronized access is UB, even if it “works on my machine”.
-
-A practical UB checklist with concrete examples: [references/ub-and-validity.md](references/ub-and-validity.md).
 
 ## 5) Prefer the standard unsafe tools (and use them correctly)
 
@@ -103,8 +99,6 @@ A practical UB checklist with concrete examples: [references/ub-and-validity.md]
 - Use sanitizers (ASan/TSan/UBSan) where possible for extra signal; Miri and sanitizers catch different classes.
 - Add property tests and fuzzers for unsafe abstractions; if the input space is large, unit tests are not enough.
 
-Miri workflow and CI patterns: [references/miri-and-unsafe-testing.md](references/miri-and-unsafe-testing.md).
-
 ## More Unsafe and FFI Rules
 
 - Mark a function `unsafe` only when misuse can cause undefined behavior, not because it is dangerous (`delete_database()` is a safe function). A safe function that can cause UB through any sequence of safe calls is unsound, and unsound code is never acceptable. Soundness boundaries are module boundaries.
@@ -120,7 +114,7 @@ Miri workflow and CI patterns: [references/miri-and-unsafe-testing.md](reference
 - Using `mem::transmute` for “parsing” bytes or flags. Parse explicitly (match/convert) or use the dedicated `from_*_bytes` APIs.
 - Slapping on `unsafe impl Send/Sync` to silence the compiler. If you can’t state the concurrency invariant in a short comment, do not ship the impl.
 - Taking `&packed.field` from `#[repr(packed)]` structs. Use raw pointers + `read_unaligned`/`write_unaligned`.
-- Letting panics/unwinding cross a language boundary. The boundary must decide a no-unwind policy (or explicitly use an unwind-capable ABI) and translate failures into the host error mechanism; see [interop.md](interop.md) (C ABI: `references/c-ffi.md`).
+- Letting panics/unwinding cross a language boundary. The boundary must decide a no-unwind policy (or explicitly use an unwind-capable ABI) and translate failures into the host error mechanism; see [interop.md](interop.md).
 
 Incorrect → correct examples you should expect to see in reviews:
 

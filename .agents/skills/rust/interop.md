@@ -8,14 +8,14 @@ Authority: Rustonomicon (FFI); Rust Reference (ABI, unwinding, UB); Cargo Book (
 
 Pick the target first; then use the right tool. Do not reach for raw `extern "C"` unless you actually need a C ABI.
 
-| Target | Preferred tool | Read this reference |
-|---|---|---|
-| C ABI (C, Zig, many other languages via C) | raw `extern "C"` + `#[no_mangle]` + cbindgen/bindgen | [references/c-ffi.md](references/c-ffi.md) |
-| C++ (modern C++ codebase, want higher-level safe bindings) | `cxx` (`cxx::bridge`, `UniquePtr`, `CxxString`) | [references/cxx.md](references/cxx.md) |
-| Python extension module or embedding Python | PyO3 (+ maturin/setuptools-rust) | [references/pyo3.md](references/pyo3.md) |
-| Node.js native addon (N-API / Node-API) | napi-rs (`#[napi]`, generated .d.ts) | [references/napi-rs.md](references/napi-rs.md) |
-| WebAssembly (browser / JS host) | wasm-bindgen (+ wasm-bindgen-futures, web-sys/js-sys) | [references/wasm-bindgen.md](references/wasm-bindgen.md) |
-| Swift/Kotlin/Python multi-language bindings from one Rust library | UniFFI (UDL or proc-macro interface) | [references/uniffi.md](references/uniffi.md) |
+| Target | Preferred tool |
+|---|---|
+| C ABI (C, Zig, many other languages via C) | raw `extern "C"` + `#[no_mangle]` + cbindgen/bindgen |
+| C++ (modern C++ codebase, want higher-level safe bindings) | `cxx` (`cxx::bridge`, `UniquePtr`, `CxxString`) |
+| Python extension module or embedding Python | PyO3 (+ maturin/setuptools-rust) |
+| Node.js native addon (N-API / Node-API) | napi-rs (`#[napi]`, generated .d.ts) |
+| WebAssembly (browser / JS host) | wasm-bindgen (+ wasm-bindgen-futures, web-sys/js-sys) |
+| Swift/Kotlin/Python multi-language bindings from one Rust library | UniFFI (UDL or proc-macro interface) |
 
 ## Universal Rules (apply to every interop boundary)
 
