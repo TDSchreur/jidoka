@@ -29,7 +29,7 @@ The dashboard reads token counts from your agents' session logs and shows them p
 - An unpriced model (such as `codex-auto-review` or `gpt-5-codex`) or a row with neither input nor output is `unknown`, never `$0.00`. Mixed priced and unpriced rows total as `>= $X (partial)` naming the unpriced models; with no priced row, `unknown`. In `/api/runs` unknown is `null`.
 - Discounts and Priority, Flex, Batch or regional pricing are not applied.
 
-**How a session is tied to a run.** Folder and time are never enough. A session counts when its id was recorded on the run, or its log holds a `jidoka run update`, `inspect`, `stats` or `check`, or `pr open`, `sync` or `wait` command naming the run (an id elsewhere does not count).
+**How a session is tied to a run.** Folder and time are never enough. A session counts when its id was recorded on the run, or its log holds a `jidoka run update`, `sync`, `inspect`, `stats` or `check`, or `pr open`, `sync` or `wait` command naming the run (an id elsewhere does not count).
 
 - `jidoka run begin`, `start` and `update` record the session id from the environment (`CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID`/`CODEX_THREAD_ID`, `COPILOT_AGENT_SESSION_ID`); pass `--session <id>` when none is set.
 - Each log entry goes to the stage, Rework and ticket the run was in then; work spanning two runs at once is not assigned.
