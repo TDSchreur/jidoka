@@ -1,8 +1,8 @@
 //! The ticket list of a `jidoka run update`: which tickets exist and how far each one is.
 
 use super::{
-    FieldUpdate, MAX_PATH_BYTES, MAX_TEXT_BYTES, Run, Ticket, TicketStatus, check_reference,
-    check_text, repeated,
+    FieldUpdate, MAX_PATH_BYTES, MAX_TEXT_BYTES, Mode, Run, Stage, Ticket, TicketStatus,
+    check_reference, check_text, gate::require_ticket_verification, repeated,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -181,6 +181,13 @@ impl TicketsUpdate {
                     )
                 })?;
             let previous = run.tickets[index].status;
+            if run.stage == Stage::Build
+                && run.mode == Some(Mode::Full)
+                && status == TicketStatus::Done
+                && previous != TicketStatus::Done
+            {
+                verify_completion(run, &run.tickets[index])?;
+            }
             if matches!(
                 (previous, status),
                 (
@@ -203,6 +210,17 @@ impl TicketsUpdate {
         }
         Ok(())
     }
+}
+
+fn verify_completion(run: &Run, ticket: &Ticket) -> Result<(), String> {
+    let id = &run.id;
+    require_ticket_verification(run, ticket)
+        .map(|_| ())
+        .map_err(|error| {
+            format!(
+                "{error}. If needed, mark it in progress with `jidoka run update {id} --ticket-status \"<ref>=in-progress\"`. If this update first listed the ticket, include the full updated `--ticket` list in that command because the refused update saved nothing. Commit its work, run `jidoka run gate {id} tickets-verified`, then retry the update"
+            )
+        })
 }
 
 #[cfg(test)]

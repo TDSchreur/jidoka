@@ -208,6 +208,26 @@ pub(crate) fn latest_ticket_verification<'a>(
     })
 }
 
+/// Returns the latest result and its verified commit when the ticket's current attempt passed.
+///
+/// # Errors
+///
+/// Returns an error naming the ticket if its latest result is missing, failed, or lacks a commit.
+pub(crate) fn require_ticket_verification<'a>(
+    run: &'a Run,
+    ticket: &Ticket,
+) -> Result<(&'a GateResult, &'a str), String> {
+    latest_ticket_verification(run, ticket)
+        .filter(|result| result.passed)
+        .and_then(|result| Some((result, result.commit.as_deref()?)))
+        .ok_or_else(|| {
+            format!(
+                "Ticket {} has no passing verification for its current attempt",
+                ticket.reference
+            )
+        })
+}
+
 fn unticketed_verification(run: &Run, attempt: u64) -> Option<&GateResult> {
     run.gates.iter().rev().find(|result| {
         result.gate == Gate::TicketsVerified
@@ -238,15 +258,7 @@ fn tickets_verified<'a>(
         .ok_or("Record the run's worktree first")?;
     let mut passed = Vec::new();
     for ticket in &run.tickets {
-        let (result, commit) = latest_ticket_verification(run, ticket)
-            .filter(|result| result.passed)
-            .and_then(|result| Some((result, result.commit.as_deref()?)))
-            .ok_or_else(|| {
-                format!(
-                    "Ticket {} has no passing verification for its current attempt",
-                    ticket.reference
-                )
-            })?;
+        let (result, commit) = require_ticket_verification(run, ticket)?;
         if commit != head {
             match git.status(
                 Path::new(worktree),

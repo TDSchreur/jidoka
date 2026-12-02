@@ -350,13 +350,12 @@ fn full_run_walks_stages_and_rework_with_ticket_verification() {
         .unwrap();
     let reopened = "https://example.com/2";
     update(&["--ticket-status", &format!("{reopened}=in-progress")]);
-    update(&["--ticket-status", &format!("{reopened}=done")]);
-    let error = advance().unwrap_err().to_string();
+    let done = parse_update(&["--ticket-status", &format!("{reopened}=done")]).unwrap();
+    let error = store.update_with("1", done, &git).unwrap_err().to_string();
     assert!(
         error.contains(reopened) && error.contains("current attempt"),
         "{error}"
     );
-    update(&["--ticket-status", &format!("{reopened}=in-progress")]);
     gate(result(Gate::TicketsVerified, true)).unwrap();
     update(&["--ticket-status", &format!("{reopened}=done")]);
     advance().unwrap();
@@ -377,6 +376,73 @@ fn full_run_walks_stages_and_rework_with_ticket_verification() {
         ExitOutcome::Rework { number: 1, .. }
     ));
     assert_ne!(finished.stage_exits[1].gates, finished.stage_exits[3].gates);
+}
+
+#[test]
+fn full_build_completion_requires_the_latest_pass_with_a_commit_for_the_current_attempt() {
+    use crate::run::{RunStore, parse_update};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("runs.json");
+    let git = FakeGit(RefCell::new("abc1234".into()));
+    let mut initial = run(Stage::Build);
+    initial.mode = Some(Mode::Full);
+    initial.tickets.push(Ticket {
+        reference: "work-1".into(),
+        title: "Work".into(),
+        status: TicketStatus::InProgress,
+        work_attempt: 1,
+    });
+    initial.last_work_attempt = 1;
+    record_on(&mut initial, result(Gate::TicketsVerified, true), &git).unwrap();
+    // Older evidence can lack a verified commit.
+    initial.gates[0].commit = None;
+    std::fs::write(&path, serde_json::to_vec(&[initial]).unwrap()).unwrap();
+
+    let store = RunStore::open(&path).unwrap();
+    let update = |options: &[&str]| store.update_with("1", parse_update(options).unwrap(), &git);
+    let complete = || update(&["--ticket-status", "work-1=done"]);
+    let gate = |passed| {
+        store.record_gate("1", |run| {
+            record(run, result(Gate::TicketsVerified, passed), &git)
+        })
+    };
+    let refuse_completion = || {
+        let error = complete().unwrap_err().to_string();
+        assert!(
+            error.contains("work-1") && error.contains("current attempt"),
+            "{error}"
+        );
+    };
+
+    refuse_completion();
+    gate(true).unwrap();
+    gate(false).unwrap();
+    refuse_completion();
+    gate(true).unwrap();
+    let completed = update(&[
+        "--ticket",
+        "work-1 Renamed work",
+        "--ticket-status",
+        "work-1=done",
+    ])
+    .unwrap()
+    .unwrap();
+    assert_eq!(completed.tickets[0].status, TicketStatus::Done);
+
+    update(&["--clear-tickets"]).unwrap();
+    update(&[
+        "--ticket",
+        "work-1 Listed again",
+        "--ticket-status",
+        "work-1=in-progress",
+    ])
+    .unwrap();
+    refuse_completion();
+    gate(true).unwrap();
+    assert_eq!(
+        complete().unwrap().unwrap().tickets[0].status,
+        TicketStatus::Done
+    );
 }
 
 #[test]

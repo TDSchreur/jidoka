@@ -2,13 +2,15 @@
 
 use crate::{
     git::{Git, first_line},
-    run::inspect::shown,
+    run::{Run, Stage, TicketStatus, inspect::shown},
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-/// What the run records about its workspace. `None` is a field that was never recorded, unless
-/// `workspace_removed` says `run cleanup` cleared the worktree and branch.
+/// Run metadata for comparing the workspace and advising on ticket progress.
+///
+/// `None` is a field that was never recorded, unless `workspace_removed` says
+/// `run cleanup` cleared the worktree and branch.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Recorded {
     pub(crate) id: String,
@@ -17,6 +19,27 @@ pub(crate) struct Recorded {
     pub(crate) branch: Option<String>,
     pub(crate) base_commit: Option<String>,
     pub(crate) workspace_removed: bool,
+    build_awaits_ticket: bool,
+}
+
+impl From<Run> for Recorded {
+    fn from(run: Run) -> Self {
+        let build_awaits_ticket = run.stage == Stage::Build
+            && run.active_ticket().is_none()
+            && run
+                .tickets
+                .iter()
+                .any(|ticket| ticket.status == TicketStatus::Pending);
+        Self {
+            id: run.id,
+            repository: run.repository,
+            worktree: run.worktree,
+            branch: run.branch,
+            base_commit: run.base_commit,
+            workspace_removed: run.workspace_removed,
+            build_awaits_ticket,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -93,6 +116,9 @@ pub(crate) struct Report {
     /// Why the commits that are not pushed could not be listed, when they could not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) unpushed_unknown: Option<String>,
+    /// What to do when Build has uncommitted changes and no ticket in progress.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) advisory: Option<String>,
 }
 
 /// The exit status when a check differs; 1 is left for problems.
@@ -551,6 +577,12 @@ pub(crate) fn check(run: &Recorded, git: &dyn Git) -> Report {
         working_tree,
     ];
     let consistent = checks.iter().all(|check| check.state != State::Differs);
+    let advisory = (run.build_awaits_ticket && !changes.is_empty()).then(|| {
+        format!(
+            "Build has uncommitted changes and no ticket in progress. Identify the ticket for these changes and mark it in progress with `jidoka run update {} --ticket-status \"<ref>=in-progress\"` before continuing.",
+            run.id
+        )
+    });
     Report {
         run: run.id.clone(),
         consistent,
@@ -559,6 +591,7 @@ pub(crate) fn check(run: &Recorded, git: &dyn Git) -> Report {
         changes,
         unpushed,
         unpushed_unknown,
+        advisory,
     }
 }
 
@@ -601,6 +634,9 @@ pub(crate) fn render(report: &Report) -> String {
     if let Some(why) = &report.unpushed_unknown {
         out.push_str(&format!("Commits not pushed: not known, {why}\n"));
     }
+    if let Some(advisory) = &report.advisory {
+        out.push_str(&format!("Advisory: {advisory}\n"));
+    }
     out
 }
 
@@ -622,15 +658,7 @@ impl crate::cli::Command for CheckCommand {
 
     fn run((id, _): &Self::Options) -> Result<Report, Box<dyn std::error::Error>> {
         let run = crate::client::get_run(id)?;
-        let recorded = Recorded {
-            id: id.clone(),
-            repository: run.repository,
-            worktree: run.worktree,
-            branch: run.branch,
-            base_commit: run.base_commit,
-            workspace_removed: run.workspace_removed,
-        };
-        Ok(check(&recorded, &crate::git::ReadOnlyGit))
+        Ok(check(&Recorded::from(run), &crate::git::ReadOnlyGit))
     }
 
     fn render(

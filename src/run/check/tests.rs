@@ -70,6 +70,7 @@ impl Fixture {
             branch: Some("feature".into()),
             base_commit: Some(self.base.clone()),
             workspace_removed: false,
+            ..Recorded::default()
         }
     }
 }
@@ -93,6 +94,100 @@ fn a_matching_run_passes_every_check() {
     assert!(report.unpushed.is_empty());
     let text = render(&report);
     assert!(text.contains("matches the repository"), "{text}");
+}
+
+#[test]
+fn check_advises_on_dirty_build_without_an_active_ticket() {
+    use crate::run::Ticket;
+
+    let fx = Fixture::new();
+    let mut run = crate::run::tests::sample_run();
+    run.stage = Stage::Build;
+    run.id = "7".into();
+    run.repository = Some(fx.repo.display().to_string());
+    run.worktree = Some(fx.wt.display().to_string());
+    run.branch = Some("feature".into());
+    run.base_commit = Some(fx.base.clone());
+    run.tickets = vec![Ticket {
+        reference: "work-1".into(),
+        title: "Work".into(),
+        status: TicketStatus::Pending,
+        work_attempt: 1,
+    }];
+    let report = |run: &Run| check(&Recorded::from(run.clone()), &TestGit::default());
+
+    let clean = report(&run);
+    assert!(
+        clean.consistent,
+        "Expected a consistent worktree. {clean:#?}"
+    );
+    assert_eq!(clean.exit_code, 0);
+    assert!(
+        clean.advisory.is_none(),
+        "Expected no advisory for a clean worktree. {clean:#?}"
+    );
+
+    fs::write(fx.wt.join("c.txt"), "uncommitted\n").unwrap();
+    let dirty = report(&run);
+    assert!(
+        !dirty.consistent,
+        "Expected uncommitted changes to make the run inconsistent. {dirty:#?}"
+    );
+    assert_eq!(dirty.exit_code, DIFFERS_EXIT);
+    let text = render(&dirty);
+    assert!(
+        text.contains("Advisory: Build has uncommitted changes"),
+        "Expected the text to advise on the uncommitted changes. {text}"
+    );
+    let json = serde_json::to_value(&dirty).unwrap();
+    assert!(
+        json["advisory"].as_str().is_some_and(|advisory| advisory
+            .contains("jidoka run update 7 --ticket-status \"<ref>=in-progress\"")),
+        "Expected the JSON advisory to show how to start a ticket. {json:#}"
+    );
+
+    run.tickets.push(Ticket {
+        reference: "work-2".into(),
+        title: "Active work".into(),
+        status: TicketStatus::InProgress,
+        work_attempt: 2,
+    });
+    let active = report(&run);
+    assert_eq!(active.checks, dirty.checks);
+    assert_eq!(active.exit_code, DIFFERS_EXIT);
+    assert!(
+        serde_json::to_value(&active)
+            .unwrap()
+            .get("advisory")
+            .is_none(),
+        "Expected the JSON report to omit the advisory with a ticket in progress. {active:#?}"
+    );
+    run.tickets.pop();
+
+    run.stage = Stage::Check;
+    let checking = report(&run);
+    assert!(
+        checking.advisory.is_none(),
+        "Expected no advisory in Check. {checking:#?}"
+    );
+    run.stage = Stage::Build;
+    run.tickets[0].status = TicketStatus::Done;
+    let done = report(&run);
+    assert!(
+        done.advisory.is_none(),
+        "Expected no advisory when every ticket is done. {done:#?}"
+    );
+    run.tickets[0].status = TicketStatus::Pending;
+    run.worktree = None;
+    let missing = report(&run);
+    assert_eq!(
+        state(&missing, CheckName::WorkingTree).state,
+        State::Unknown
+    );
+    assert!(
+        missing.advisory.is_none(),
+        "Expected no advisory without a recorded worktree. {missing:#?}"
+    );
 }
 
 #[test]
