@@ -49,9 +49,6 @@ Preserve the invariant by keeping the inner field private. This is the Rust API 
 
 **Authority:** Rust API Guidelines (C-NEWTYPE, C-CUSTOM-TYPE). std: `NonZero*`, `PathBuf`. Ecosystem: `url::Url`, `semver::Version`.
 
-Implementation details (trait impl strategy, serde, `derive_more`, interop accessors):
-- [references/newtype-patterns.md](references/newtype-patterns.md)
-
 ### 2) Typestate — state machine encoded in types
 
 Do this when operations are only valid in some states and misuse is common.
@@ -100,9 +97,6 @@ impl Door<Locked> {
 If a transition is invalid, **don’t implement it**. Let method absence enforce correctness.
 
 **Authority:** Cliffle (“The Typestate Pattern in Rust”). Production typestate: `serde::Serializer`/`SerializeStruct`.
-
-Advanced patterns (state-with-data, sealed state bounds, fallible transitions, builder-typestate hybrid):
-- [references/typestate-patterns.md](references/typestate-patterns.md)
 
 ### 3) Builder — complex construction without “boolean soup”
 
@@ -171,9 +165,6 @@ fn main() -> Result<(), ConfigError> {
 Use a **consuming** builder (`self -> Self`) when `build()` must move non-`Clone` fields out.
 
 **Authority:** Rust API Guidelines (C-BUILDER). std: `std::process::Command`, `std::thread::Builder`.
-
-More patterns (validation strategies, derive macros, consuming vs non-consuming tradeoffs):
-- [references/builder-patterns.md](references/builder-patterns.md)
 
 ### 4) Phantom types — type-level tags with zero runtime representation
 
@@ -260,7 +251,6 @@ If you have a struct with a `kind` field plus variant-only `Option` fields: dele
 
 ## Cross-references
 
-- [references/enums-as-modeling-tool.md](references/enums-as-modeling-tool.md) — enum-first modeling details
 - [ownership.md](ownership.md) — consuming `self`, borrowing in builder APIs
 - [traits.md](traits.md) — trait design, object safety, and sealing patterns
 - [error-handling.md](error-handling.md) — error types for fallible construction and parsing

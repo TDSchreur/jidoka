@@ -1,6 +1,6 @@
 ---
 name: post-merge-cleanup
-description: Finish a merged jidoka run: remove its worktree and local branch, then update the local jidoka install. Use after a run's pull request has merged. Takes the run ID.
+description: "Finish a merged jidoka run: remove its worktree and local branch, then update the local jidoka install. Use after a run's pull request has merged. Takes the run ID."
 disable-model-invocation: true
 argument-hint: <run-id>
 ---

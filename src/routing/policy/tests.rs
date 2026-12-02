@@ -313,22 +313,32 @@ fn a_copilot_starter_reviews_on_another_model_and_offers_complex_choices() {
         "gpt-6.2-astra"
     );
     assert_eq!(recorded.complex.len(), 2);
+    let models: Vec<&str> = recorded
+        .choice_for(Stage::Check)
+        .unwrap()
+        .entries()
+        .map(|entry| entry.model.as_str())
+        .collect();
+    assert_eq!(
+        models,
+        ["gpt-6.2-astra", "gpt-6-astra", "claude-sonnet-5.5"]
+    );
 }
 
 #[test]
-fn a_starter_for_both_agents_routes_every_stage() {
+fn a_starter_for_every_agent_routes_every_stage() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("model-routing.json");
-    assert!(create_starter(&path, &[Agent::Claude, Agent::Codex]).unwrap());
+    assert!(create_starter(&path, &[Agent::Claude, Agent::Codex, Agent::Copilot]).unwrap());
     assert!(matches!(
         read(&path).unwrap(),
         Policy::Multi {
             claude: Some(_),
             codex: Some(_),
-            copilot: None
+            copilot: Some(_)
         }
     ));
-    for agent in [Agent::Claude, Agent::Codex] {
+    for agent in [Agent::Claude, Agent::Codex, Agent::Copilot] {
         let recorded = load(&path, Some(agent))
             .unwrap()
             .selection
@@ -377,4 +387,70 @@ fn complex_choices_are_optional_validated_and_recorded() {
         read_error(&valid.replace("\"complex\":{\"build\"", "\"complex\":{\"finish\""))
             .contains("Complex")
     );
+}
+
+// --- ordered model lists ----------------------------------------------------------------------------
+
+fn codex_check(model: &str) -> String {
+    format!(r#"{{"agents": {{"codex": {{"stages": {{"check": {{{model}}}}}}}}}}}"#)
+}
+
+#[test]
+fn a_model_array_is_an_ordered_list_whose_first_entry_is_the_primary_choice() {
+    let routing = selection(
+        &codex_check(
+            r#""model": [{"model": "gpt-6.2-astra", "effort": "medium"}, {"model": "gpt-6-astra"}]"#,
+        ),
+        Some(Agent::Codex),
+    );
+    let choice = routing.choice_for(Stage::Check).unwrap();
+    assert_eq!(choice.model, "gpt-6.2-astra");
+    assert_eq!(choice.effort.as_deref(), Some("medium"));
+    assert_eq!(choice.fallbacks.len(), 1);
+    assert_eq!(choice.fallbacks[0].model, "gpt-6-astra");
+    assert!(routing.allows_model(Stage::Check, "gpt-6-astra"));
+}
+
+#[test]
+fn invalid_model_arrays_are_refused_naming_the_problem() {
+    let entry = |n: usize| format!(r#"{{"model": "gpt-{n}"}}"#);
+    let six = (1..=6).map(entry).collect::<Vec<_>>().join(",");
+    for (model, expected) in [
+        (r#""model": []"#.to_string(), "at least one"),
+        (format!(r#""model": [{six}]"#), "at most 5"),
+        (
+            r#""model": [{"model": "a"}, {"model": "a", "effort": "low"}]"#.to_string(),
+            "Entry 2 repeats model",
+        ),
+        (
+            r#""model": [{"model": "a"}], "effort": "low""#.to_string(),
+            "beside a `model` array",
+        ),
+        (
+            r#""model": [{"model": "a"}, {"model": "b c"}]"#.to_string(),
+            "Entry 2",
+        ),
+        (
+            r#""model": [{"effort": "low"}]"#.to_string(),
+            "model entry 1",
+        ),
+        (r#""model": 3"#.to_string(), "string or an array"),
+    ] {
+        let error = read_error(&codex_check(&model));
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+}
+
+#[test]
+fn every_entry_of_a_copilot_list_gets_the_copilot_checks() {
+    let text = r#"{"agents": {"copilot": {"stages": {"check": {"model": [{"model": "gpt-6.2-astra"}, {"model": "sonnet"}]}}}}}"#;
+    assert!(read_error(text).contains("Claude Code alias"));
+}
+
+#[test]
+fn a_copilot_list_error_names_the_entry_and_a_single_entry_does_not() {
+    let list = r#"{"agents": {"copilot": {"stages": {"check": {"model": [{"model": "gpt-6.2-astra"}, {"model": "claude-sonnet-5.5", "effort": "ultra"}]}}}}}"#;
+    assert!(read_error(list).contains("Entry 2: Effort"));
+    let single = r#"{"agents": {"copilot": {"stages": {"check": {"model": "sonnet"}}}}}"#;
+    assert!(!read_error(single).contains("Entry"));
 }

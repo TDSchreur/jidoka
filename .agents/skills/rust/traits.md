@@ -34,8 +34,6 @@ Rules of thumb:
 - Prefer `&dyn Trait` for parameters when you truly need dynamic dispatch and don't need ownership.
 - Prefer `Box<dyn Trait>` only when you must own/store/return the erased type.
 
-For the deep trade-offs (monomorphization costs, lifetime bounds on trait objects, performance notes), see [references/dispatch-patterns.md](references/dispatch-patterns.md).
-
 ## Object Safety (dyn-compatibility) Quick Reference
 
 If you want `dyn Trait`, the trait must be object-safe.
@@ -139,8 +137,6 @@ Default checklist for value types:
 - `Hash` when `Eq` is used as a `HashMap` key
 - `Ord`/`PartialOrd` when ordering is meaningful
 - `Display` for user-facing strings (don’t reuse `Debug`)
-
-For the full checklist + consistency invariants (`Eq`↔`Hash`, `Ord` implies `Eq`, conversion trait hierarchy, `Deref` rules), see [references/standard-traits.md](references/standard-traits.md).
 
 ### Rule 3: Respect coherence (orphan rule)
 
@@ -247,8 +243,6 @@ pub trait IteratorExt: Iterator {
 impl<I: Iterator + ?Sized> IteratorExt for I {}
 ```
 
-For full patterns (blanket Ext vs sealed Ext, return-type combinators, ecosystem examples), see [references/extension-traits.md](references/extension-traits.md).
-
 ### Marker trait (proof of an invariant)
 
 Marker traits are most useful as proofs, not capabilities.
@@ -286,8 +280,6 @@ impl<T: Display> Loggable for T {
 }
 ```
 
-For the broader catalog (conditional impls, newtype delegation, closures vs traits, GATs, etc.), see [references/trait-patterns.md](references/trait-patterns.md).
-
 ## Common Mistakes (Agent Failure Modes)
 
 - **`dyn Trait` as the default** → Follow the dispatch decision path. Most of the time the right answer is `enum` or generics.
@@ -301,7 +293,6 @@ For the broader catalog (conditional impls, newtype delegation, closures vs trai
 
 ## Cross-References
 
-- [references/enums-as-modeling-tool.md](references/enums-as-modeling-tool.md) — Enum-first modeling defaults
 - [type-design.md](type-design.md) — Newtype boundaries, typestate, invariants
 - [ownership.md](ownership.md) — Trait object lifetimes, `Send`/`Sync` bounds, smart pointers
 - [error-handling.md](error-handling.md) — `Error` as a trait, `From` conversions, `Box<dyn Error>`

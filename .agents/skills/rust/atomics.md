@@ -44,8 +44,6 @@ Use `store(..., Release)` on producer and `load(..., Acquire)` on consumer when 
 
 (Authority: `compare_exchange` API contract in std docs.)
 
-See [references/ordering-cheatsheet.md](references/ordering-cheatsheet.md) for intent-to-ordering defaults.
-
 ### Rule 5: Avoid fences unless operation-local orderings cannot express the edge
 
 Prefer expressing ordering directly on atomic operations. Use `fence` only for multi-atomic coordination with a written rationale.
@@ -185,10 +183,6 @@ If mutation waits for exclusive ownership (for example, waiting for clone count 
 
 Fix: move ownership out (`mem::replace`, `Option::take`), mutate, then restore.
 
-See [references/ownership-handoff-deadlocks.md](references/ownership-handoff-deadlocks.md) for the generic pattern and a Salsa case study.
-
-For additional source-backed examples, see [references/patterns-from-rust-atomics-and-locks.md](references/patterns-from-rust-atomics-and-locks.md).
-
 ## Error → Design Question
 
 | Symptom | Don’t just do | Ask instead |
@@ -205,8 +199,6 @@ For additional source-backed examples, see [references/patterns-from-rust-atomic
 - Using wildcard decoding (`_ =>`) for protocol tags stored in atomics.
 - Building custom lock-free structures without a documented invariant.
 - Adding `unsafe impl Send/Sync` without proving synchronization invariants.
-
-For UB boundaries and unsafe obligations, see [references/ub-boundaries.md](references/ub-boundaries.md).
 
 ## Review Checklist
 

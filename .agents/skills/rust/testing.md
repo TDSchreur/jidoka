@@ -224,8 +224,6 @@ proptest! {
 }
 ```
 
-For strategies, shrinking, and `Arbitrary`, see [references/property-testing.md](references/property-testing.md).
-
 **Authority:** proptest book.
 
 ### insta: snapshot tests for complex output
@@ -242,9 +240,6 @@ fn rendered_output_snapshot() {
 
 Workflow: generate → diff → accept via `cargo insta review`.
 
-For redactions, inline snapshots, CI setup, and the mdtest pattern, see
-[references/snapshot-testing.md](references/snapshot-testing.md).
-
 **Authority:** insta docs.
 
 ### criterion/divan: benchmarks (never “bench” with `#[test]`)
@@ -253,15 +248,11 @@ For redactions, inline snapshots, CI setup, and the mdtest pattern, see
 - Use **criterion** for statistical rigor; use **divan** for lightweight iteration.
 - Use `black_box` to prevent optimization.
 
-See [references/benchmarking-and-fuzzing.md](references/benchmarking-and-fuzzing.md).
-
 **Authority:** criterion/divan docs.
 
 ### cargo-fuzz: fuzz untrusted input boundaries
 
 Fuzz anything that parses bytes/strings from the outside world.
-
-See [references/benchmarking-and-fuzzing.md](references/benchmarking-and-fuzzing.md).
 
 **Authority:** Rust Fuzz Book.
 

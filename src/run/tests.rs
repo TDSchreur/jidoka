@@ -1140,7 +1140,7 @@ fn only_subagent_usage_on_another_model_warns_when_a_routed_stage_is_done() {
     let mut stored = runs.remove(0);
     stored.status = RunStatus::Done;
     stored.model_routing = serde_json::from_value(
-        serde_json::json!({"agent": "claude", "stages": {"define": {"model": "sonnet"}}}),
+        serde_json::json!({"agent": "claude", "stages": {"define": {"model": "sonnet", "fallbacks": [{"model": "haiku"}]}}}),
     )
     .unwrap();
     fs::write(&path, serde_json::to_string(&[stored]).unwrap()).unwrap();
@@ -1162,7 +1162,7 @@ fn only_subagent_usage_on_another_model_warns_when_a_routed_stage_is_done() {
     assert_eq!(reports.len(), 1);
     assert!(
         reports[0].text.ends_with(
-            "define subagent usage recorded model claude-opus-5-5 while sonnet was assigned"
+            "define subagent usage recorded model claude-opus-5-5 while sonnet or haiku was assigned"
         ),
         "{}",
         reports[0].text
@@ -1269,12 +1269,83 @@ fn discard_ends_a_blocked_run_and_retains_its_history() {
         ended.finished_at.is_some(),
         "discard should record when the run ended"
     );
+    assert!(
+        ended.workspace_removed,
+        "discard of a recorded worktree should mark the workspace removed"
+    );
     assert_eq!((ended.worktree, ended.branch), (None, None));
     assert_eq!(ended.blocking_reason, None);
     assert_eq!(ended.stage, blocked.stage);
     assert_eq!(ended.events, blocked.events);
     let retried = store.transition(&id, discard()).unwrap().unwrap();
     assert_eq!(retried.finished_at, ended.finished_at);
+}
+
+#[test]
+fn merged_cleanup_marks_the_workspace_removed_until_a_worktree_is_recorded_again() {
+    let (_dir, store, id) = event_store();
+    store
+        .update(
+            &id,
+            parse_update(&["--worktree", "/work/feature", "--branch", "feature"]).unwrap(),
+        )
+        .unwrap();
+    let cleanup = |worktree: &str| LifecycleRequest::WorkspaceCleanedUp {
+        worktree: Some(worktree.into()),
+        branch: Some("feature".into()),
+    };
+    assert!(
+        store.transition(&id, cleanup("/work/other")).is_err(),
+        "cleanup of a workspace that differs from the record should be refused"
+    );
+    let cleaned = store
+        .transition(&id, cleanup("/work/feature"))
+        .unwrap()
+        .unwrap();
+    assert!(
+        cleaned.workspace_removed,
+        "cleanup of a recorded worktree should mark the workspace removed"
+    );
+    assert_eq!((&cleaned.worktree, &cleaned.branch), (&None, &None));
+    assert_eq!(
+        cleaned.activity.as_deref(),
+        Some("Cleaned up worktree and branch")
+    );
+    let again = store
+        .transition(&id, cleanup("/work/feature"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.updated_at, cleaned.updated_at);
+    let rerecorded = store
+        .update(&id, parse_update(&["--worktree", "/work/next"]).unwrap())
+        .unwrap();
+    assert!(
+        !rerecorded.unwrap().workspace_removed,
+        "recording a worktree again should clear the removed marker"
+    );
+}
+
+#[test]
+fn cleaning_up_a_branch_without_a_worktree_does_not_mark_the_workspace_removed() {
+    let (_dir, store, id) = event_store();
+    store
+        .update(&id, parse_update(&["--branch", "feature"]).unwrap())
+        .unwrap();
+    let cleanup = || LifecycleRequest::WorkspaceCleanedUp {
+        worktree: None,
+        branch: Some("feature".into()),
+    };
+    let cleaned = store.transition(&id, cleanup()).unwrap().unwrap();
+    assert_eq!((&cleaned.worktree, &cleaned.branch), (&None, &None));
+    assert!(
+        !cleaned.workspace_removed,
+        "a worktree that was never recorded should not read as removed"
+    );
+    let again = store.transition(&id, cleanup()).unwrap().unwrap();
+    assert_eq!(
+        again.updated_at, cleaned.updated_at,
+        "a repeated cleanup should change nothing"
+    );
 }
 
 #[test]

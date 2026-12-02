@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/require-jidoka-run.sh\""
+            "command": "bash \"$(git rev-parse --show-toplevel)/.claude/hooks/require-jidoka-run.sh\"; exit $LASTEXITCODE"
           }
         ]
       },
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-protected-paths.sh\""
+            "command": "bash \"$(git rev-parse --show-toplevel)/.claude/hooks/block-protected-paths.sh\"; exit $LASTEXITCODE"
           }
         ]
       }
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/rustfmt-on-edit.sh\""
+            "command": "bash \"$(git rev-parse --show-toplevel)/.claude/hooks/rustfmt-on-edit.sh\"; exit $LASTEXITCODE"
           }
         ]
       }
@@ -36,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/verify-on-stop.sh\"",
+            "command": "bash \"$(git rev-parse --show-toplevel)/.claude/hooks/verify-on-stop.sh\"; exit $LASTEXITCODE",
             "timeout": 600
           }
         ]

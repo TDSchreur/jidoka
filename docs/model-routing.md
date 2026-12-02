@@ -2,7 +2,7 @@
 
 Model routing lets you say which model and effort each Stage runs on, independently of the workflow mode. Jidoka records your choices on the run. Every Stage can be routed: the coordinating session keeps its own model and talks to you, and each routed Stage's work is handed to fresh agents started on that Stage's model and effort. Without a policy file, runs behave as before.
 
-Write one policy file, `model-routing.json`, in Jidoka's config folder: `$XDG_CONFIG_HOME/jidoka/` (or `~/.config/jidoka/` when unset) on Linux, and `%APPDATA%\jidoka\` on Windows. A relative `XDG_CONFIG_HOME` is ignored. One file can hold independent settings for Claude Code and Codex, each under its agent's name in `agents`:
+Write one policy file, `model-routing.json`, in Jidoka's config folder: `$XDG_CONFIG_HOME/jidoka/` (or `~/.config/jidoka/` when unset) on Linux, and `%APPDATA%\jidoka\` on Windows. A relative `XDG_CONFIG_HOME` is ignored. One file can hold independent settings for Claude Code, Codex and Copilot CLI, each under its agent's name in `agents`:
 
 ```json
 {
@@ -36,7 +36,13 @@ Write one policy file, `model-routing.json`, in Jidoka's config folder: `$XDG_CO
       "stages": {
         "define": { "model": "claude-sonnet-5.5", "effort": "medium" },
         "build": { "model": "claude-sonnet-5.5", "effort": "medium" },
-        "check": { "model": "gpt-6.2-astra", "effort": "medium" },
+        "check": {
+          "model": [
+            { "model": "gpt-6.2-astra", "effort": "medium" },
+            { "model": "gpt-6-astra", "effort": "medium" },
+            { "model": "claude-sonnet-5.5", "effort": "medium" }
+          ]
+        },
         "finish": { "model": "claude-haiku-4.5", "effort": "low" }
       },
       "complex": {
@@ -51,6 +57,7 @@ Write one policy file, `model-routing.json`, in Jidoka's config folder: `$XDG_CO
 `jidoka install` replaces this policy with the defaults, printing the path. Automatic version refresh also replaces it. Custom settings are lost, so save a copy before installing or upgrading. A symbolic link is replaced rather than followed. `jidoka doctor --create-model-routing` can also create it explicitly, with all three agents or just the one named by `--agent`; see [Checking readiness](doctor.md).
 
 - Each entry under `agents` is `claude`, `codex` or `copilot` and has `stages`, and optionally `enabled`. `stages` maps `define`, `build`, `check` and `finish` to a `model` and an optional `effort`; a Stage you leave out is not routed and keeps the session's model. `enabled` defaults to `true`; set it to `false` at the top to switch routing off for every agent, or inside an entry to switch off that agent only, without deleting anything. The defaults above favour cheap models to keep token use down. They use medium effort for Define, Build and Check because a Rework loop costs more than the extra reasoning, and low effort for Finish.
+- A Stage's `model` is either one model name or an ordered array of `{ "model", "effort" }` entries: first choice, second choice and so on, for `stages` and `complex` alike. Use it when a model may not be available to every account or host, as with Copilot CLI's `task` tool, which runs a model it does not know on the session's model. With an array the Stage has no `effort` of its own, because each entry carries its own; an array has 1 to 5 entries and no model twice. The agents start on the first entry and move to the next when the host rejects the model (on Copilot CLI also when the session's usage shows another model ran); when no entry works, the Stage's agents run on the session's model and the Stage summary says so. On a running run, give `--model-routing` a comma-separated list for one Stage: `--model-routing check=gpt-6.2-astra:medium,claude-sonnet-5.5:medium`. `jidoka run next` and `jidoka run inspect` show the list as `a > b`, and `inspect` counts a request as met when subagents ran any listed model.
 - Models and efforts are plain text of up to 64 letters, digits and `. _ : / -`. Jidoka keeps no list of valid models, so a new model works without a Jidoka release, and checking that your agent accepts a value is up to you. Copilot CLI entries are checked a little further, because it quietly ignores what it does not know: the model must not be a Claude Code alias (`opus`, `sonnet`, `haiku`, `fable`; Copilot needs exact IDs such as `claude-sonnet-5.5`), and the effort must be one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`.
 - `jidoka run start "title" --agent <claude|codex|copilot>` names the agent a run is in; the workflow skills pass it for you. Jidoka reads the file once, records only that agent's policy on the run, and never uses another agent's:
   - The option is required, because the file cannot tell which agent is asking. Without it the start stops and names the agents the file configures. An agent with no entry, or a switched-off entry, is not routed; the first also prints a notice that says which entry to add.

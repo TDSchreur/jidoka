@@ -158,8 +158,6 @@ Reduce repetition. Follow the std convention (`io::Result`, `fmt::Result`).
 pub type Result<T> = std::result::Result<T, Error>;
 ```
 
-For full thiserror attribute reference (all derive attributes, `#[error(transparent)]`, backtrace support), see [references/thiserror-patterns.md](references/thiserror-patterns.md).
-
 ### Rule 7: Define errors in terms of the problem, not the solution
 
 Error variants should describe **what failed** in domain terms, not **how** you tried to solve it. Wrapping dependency error types directly tells callers your implementation details instead of giving them actionable information.
@@ -205,8 +203,6 @@ pub enum FetchTxError {
 **When wrapping is acceptable:**
 - `std::io::Error` with sufficient context (operation + paths) — it's universally familiar and carries OS error codes
 - Converting a lower-level error to a string and attaching it to a descriptive variant — but check for sensitive data leaks
-
-For extended examples and academic grounding, see [references/designing-error-types.md](references/designing-error-types.md).
 
 ### Rule 8: Shrink error types with parse-don't-validate
 
@@ -303,8 +299,6 @@ fn process_command(cmd: &str) -> Result<()> {
 
 `bail!(...)` is `return Err(anyhow!(...))`. `ensure!(cond, ...)` is `if !cond { bail!(...) }`. Both accept format strings.
 
-For the full anyhow API reference (display formats, chain iteration, downcasting), see [references/anyhow-patterns.md](references/anyhow-patterns.md).
-
 ## Result and Option Combinators
 
 The `?` operator handles the common case. Combinators handle the rest. Don't write `match` when a combinator expresses intent more clearly.
@@ -336,8 +330,6 @@ let config = std::env::var("CONFIG_PATH")
     .ok()
     .and_then(|p| std::fs::read_to_string(p).ok());
 ```
-
-For the full combinator quick-reference with more examples, see [references/combinators.md](references/combinators.md).
 
 ## When to Panic
 

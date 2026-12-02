@@ -2,94 +2,80 @@
 
 The old project means [TDSchreur/tds-factory](https://github.com/TDSchreur/tds-factory).
 
-Day-to-day pull requests target `develop`. Release pull requests merge `develop` into `master`; see [the release guide](docs/releasing.md).
+Pull requests target `develop`; release pull requests merge `develop` into `master` ([release guide](docs/releasing.md)).
 
 ## Always work through jidoka
 
-Every change to this repository goes through the `jidoka` skill: features, bug fixes, docs, skills, scripts and config. Start with `jidoka` (or continue the run when given a run ID) and let it pick the workflow.
+Every change (features, fixes, docs, skills, scripts, config) goes through the `jidoka` skill. Start with `jidoka` (or continue the run when given a run ID) and let it pick the workflow.
 
-- "The change is small" is never a reason to skip jidoka. Small changes use `jidoka-fast`, which exists for exactly this: it keeps the run record and workspace without the Check stage.
-- Do not edit files, commit or open a pull request outside a jidoka run. This applies to one-line fixes, typos and changelog-only edits too.
-- Skip jidoka only when the user explicitly says so in this conversation (for example "do this without jidoka"). Your own judgment about size or urgency does not count.
+- Small changes use `jidoka-fast`, never no jidoka.
+- Do not edit, commit or open a pull request outside a jidoka run, not even for typos or changelog-only edits.
+- Skip jidoka only when the user explicitly says so in this conversation.
 - Pure questions and read-only investigation need no run.
 
 ## Rust
 
-- Write idiomatic, safe Rust; avoid `unsafe` unless there is a clear need.
-- Follow the binding [CODING_STANDARDS.md](CODING_STANDARDS.md) when writing or reviewing Rust.
+- Write idiomatic, safe Rust; avoid `unsafe` without clear need.
+- Follow the binding [CODING_STANDARDS.md](CODING_STANDARDS.md) and the [Rust skill](.agents/skills/rust/SKILL.md); no abstractions without concrete benefit.
 - Handle errors with useful context, especially at user-facing and I/O boundaries.
-- Use the [Rust skill](.agents/skills/rust/SKILL.md) for guidance when writing or reviewing Rust. Apply its recommendations with judgment: avoid abstractions that add complexity without a concrete benefit.
-- Consult the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/) when designing public APIs.
-- Follow existing conventions and keep changes proportional to the task.
+- Follow the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/).
 
 ## Development principles
 
-Jidoka is a small application. Keep it simple and fast to develop:
-
-- Prefer straightforward code that a junior developer can understand.
-- Follow existing conventions unless there is a good reason to change them.
-- Optimize for readers: make intent clear and avoid clever abstractions.
-- Keep related concerns together; split modules or services when there is a concrete need.
-- Avoid unnecessary work and complexity before reaching for performance optimizations.
-- Add dependencies only when they solve a real need.
-- Move fast and try new ideas. Breaking changes are acceptable while the project is on 0.x.
-- Do not use TDD. Write only the minimum tests needed to cover new or fixed behavior, and skip tests for exploratory work.
-- Do not add compatibility layers or migrations for breaking changes; mention them in the changelog fragment.
+- Prefer straightforward code a junior developer can understand; follow existing conventions; keep changes proportional.
+- Add dependencies only for a real need.
+- Breaking changes are acceptable on 0.x: no compatibility layers or migrations; mention them in the changelog fragment.
+- No TDD. Write only the minimum tests for new or fixed behavior; none for exploratory work.
+- Consider moving a deterministic step a skill repeats every run into the `jidoka` CLI. Do not wrap `gh`, `az` or `git`.
 
 ## Parity rules
 
-- GitHub and Azure DevOps get the same level of support. When something cannot be implemented for one of them, discuss it with the user and record an ADR in `docs/adr/` before proceeding.
-- Claude, Codex and Copilot get the same level of support. When something cannot be implemented for one of them, discuss it with the user and record an ADR in `docs/adr/` before proceeding.
-- Linux and Windows get the same level of support; macOS is not supported ([ADR-0008](docs/adr/0008-linux-and-windows-are-supported-equally-macos-is-not.md)). When something cannot be implemented for one of them, discuss it with the user and record an ADR in `docs/adr/` before proceeding.
+GitHub and Azure DevOps, Claude, Codex and Copilot, and Linux and Windows get equal support; macOS is unsupported ([ADR-0008](docs/adr/0008-linux-and-windows-are-supported-equally-macos-is-not.md)). When one side cannot be supported, discuss it with the user and record an ADR first.
 
 ## Architecture decision records
 
-Record decisions in `docs/adr/` (format: [ADR-FORMAT.md](skills/jidoka-domain-modeling/ADR-FORMAT.md)), in the same pull request that makes them, so the rejected alternatives are not lost. Write an ADR when a change involves a real trade-off and is hard to reverse or surprising. In this project that usually means a change that:
-
-- sets or changes a format or contract between parts, such as the data folder layout, the dashboard API, tokens or the run record;
-- removes a command, feature, tracker or supported option;
-- sets a cap, default or routing choice that looks arbitrary;
-- overwrites or deletes user files;
-- is a breaking change on 0.x that a user will have to act on.
-
-Skip it for routine fixes and changes that are easy to reverse. If the reason for a decision is unknown, write the ADR with status `proposed` and ask the user instead of guessing. Say in the pull request description which ADR the change adds or follows, or that none was needed.
+Record decisions in `docs/adr/` ([ADR-FORMAT.md](skills/jidoka-domain-modeling/ADR-FORMAT.md)) in the same pull request. Write one for a real trade-off that is hard to reverse or surprising: a format or contract change (data folder, dashboard API, tokens, run record); removing a command, feature, tracker or option; an arbitrary-looking cap, default or routing choice; overwriting or deleting user files; a breaking change users must act on. Skip routine or easy-to-reverse changes. If the reason is unknown, use status `proposed` and ask the user. Name the ADR (or "none needed") in the pull request.
 
 ## Shipped skills are project-agnostic
 
-The skills that `jidoka install` bundles (listed in `build.rs`) are used by anyone, on any kind of project. They must not name this repository's scripts, branches, tools or conventions, such as `scripts/verify.sh` or `develop`. Put those in `AGENTS.md`, the README or `.github/instructions/`, and word the skill generically, for example "the project's verification" or "the base branch chosen in Workspace". A test in `src/install.rs` fails when a bundled skill names this repository; search the skills you changed for this repository's names before opening a pull request.
+Skills that `jidoka install` bundles (listed in `build.rs`) must not name this repository's scripts, branches, tools or conventions, such as `scripts/verify.sh` or `develop`; put those in `AGENTS.md`, the README or `.github/instructions/`. Search changed bundled skills for such names before opening a pull request; `src/install.rs` tests enforce this.
 
 ## Scoped guides
 
-Read the relevant guide when working on these files or tasks:
+Read the relevant guide. Scoped instructions live only in `.github/instructions/` (not `.claude/rules/`) and are listed here:
 
-- [Reliable tests](.github/instructions/reliable-tests.instructions.md): tests involving time, shared state, files, ports, or processes.
-- [External tools](.github/instructions/external-tools.instructions.md): starting `az`, `gh`, `git` or other programs, which must also work on Windows.
-- [Skill authoring](.github/instructions/agent-skills.instructions.md): skills maintained in this project, including how to check a skill change.
-- [Dashboard accessibility](.github/instructions/accessibility.instructions.md): dashboard HTML, CSS, and interactive behavior.
-- [Shell scripts](.github/instructions/shell.instructions.md): `*.sh` files, including the Linux installer.
-- [PowerShell scripts](.github/instructions/powershell.instructions.md): `*.ps1` files, including the Windows installer.
-- [Docs and changelog](.github/instructions/update-docs-on-code-change.instructions.md): code changes that need documentation or a `changelog.d` fragment.
-- [Markdown](.github/instructions/markdown.instructions.md): Markdown written or edited in this project.
-- [GitHub Actions](.github/instructions/github-actions-ci-cd-best-practices.instructions.md): GitHub Actions workflows. Use the [github-actions-hardening skill](skills/github-actions-hardening/SKILL.md) to review workflow security.
+- [Reliable tests](.github/instructions/reliable-tests.instructions.md): time, state, files, ports, processes.
+- [External tools](.github/instructions/external-tools.instructions.md): starting `az`, `gh`, `git`; must work on Windows.
+- [Skill authoring](.github/instructions/agent-skills.instructions.md)
+- [Dashboard accessibility](.github/instructions/accessibility.instructions.md)
+- [Shell](.github/instructions/shell.instructions.md) and [PowerShell](.github/instructions/powershell.instructions.md) scripts
+- [Docs and changelog](.github/instructions/update-docs-on-code-change.instructions.md): code changes needing a `changelog.d` fragment.
+- [Markdown](.github/instructions/markdown.instructions.md)
+- [GitHub Actions](.github/instructions/github-actions-ci-cd-best-practices.instructions.md): review security with the [github-actions-hardening skill](skills/github-actions-hardening/SKILL.md).
+
+## Project agent configuration
+
+Mirrored ([ADR-0033](docs/adr/0033-project-agent-configuration-lives-in-mirrored-folders.md), [ADR-0034](docs/adr/0034-claude-md-imports-agents-md-and-copilot-reads-it-twice.md)):
+
+- Skills: `.agents/skills/` is canonical; `.claude/skills/` copies it (`rust`: pointer).
+- Reviewer agents: `.claude/agents/*.md` and `.codex/agents/*.toml` match.
+- Hooks: `.claude/settings.json` and `.codex/hooks.json` register the same `.claude/hooks/` scripts (Codex ones need `commandWindows`); run `cargo test --test agent_hooks`.
+- MCP servers: `.mcp.json` and `.codex/config.toml` list the same servers.
+- Then run `cargo test --test agent_config`.
 
 ## Commands
 
 - Format: `cargo fmt --check`
 - Lint: `cargo clippy --all-targets -- -D warnings`
 - Test: `cargo test`
-- Dashboard browser tests: `python3 tests/dashboard-<name>.py` for every `tests/dashboard-*.py` (needs `python3` and Chromium or Google Chrome; they share `tests/dashboard_browser.py`, written for Linux and macOS and run on Linux only in CI)
+- Dashboard browser tests: `python3 tests/dashboard-<name>.py` for each `tests/dashboard-*.py` (needs `python3` and Chromium or Chrome)
 
-After a pull request merges, finish from the main checkout so local agents always use the latest jidoka:
+Run `scripts/verify.sh --quick` while iterating and when finishing a ticket; run `scripts/verify.sh` (same as CI) before opening a pull request. Install missing tools; only browser tests may be skipped (WSL2, `JIDOKA_SKIP_BROWSER_TESTS=1`), and the pull request must say so.
 
-1. `jidoka run cleanup <run-id>` removes the run's worktree and local branch.
-2. `JIDOKA_AGENT=all scripts/update-local.sh` pulls `develop`, rebuilds, reinstalls the `jidoka` command and the skills for all agents, and restarts the dashboard.
+Run `/jidoka-setup` once per clone to write the uncommitted `.jidoka/jidoka.toml` ([ADR-0029](docs/adr/0029-jidoka-setup-lives-in-a-folder-that-git-never-sees.md)): `command = ["bash", "scripts/verify.sh"]` for `verified`, `ticket = ["bash", "scripts/verify.sh", "--quick"]` for `tickets-verified`. On Windows, Git Bash's `bash` must precede the WSL launcher in `PATH`.
 
-GitHub pull requests that only touch ordinary Markdown documentation run a changed-file check. This covers Markdown in `docs/` and `changelog.d/`, plus `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `GLOSSARY.md`, `README.md`, `SECURITY.md` and `SUPPORT.md`. Markdown in the bundled skill directories listed in `build.rs` or under `stages/` also runs the Linux Rust tests. Other pull requests and pushes to `develop` and `master` run full CI. Pull requests also run full CI when the base commit has no classifier. The branch rulesets require `ci-ok` on pull requests into `develop` and `master`.
-
-Jidoka's verification gates read `.jidoka/jidoka.toml`, which is not committed: run `/jidoka-setup` once per clone, which writes it in the main checkout (see [ADR-0029](docs/adr/0029-jidoka-setup-lives-in-a-folder-that-git-never-sees.md)). Give the gates the same commands as here: `command = ["bash", "scripts/verify.sh"]` for `verified` and `ticket = ["bash", "scripts/verify.sh", "--quick"]` for `tickets-verified`. `scripts/verify.sh` has no PowerShell version, so on Windows the gates need Git Bash's `bash` before the WSL launcher (`C:\Windows\System32\bash.exe`) on `PATH`.
-
-While iterating and when finishing a ticket, run `scripts/verify.sh --quick`: it skips the Windows clippy step and runs the dashboard browser tests only when the dashboard or its tests changed. Run `scripts/verify.sh` without `--quick` before opening a pull request; it runs the same checks as CI, in the same order. A missing tool (`rustfmt`, `clippy`, `python3`, Chromium) is a blocker to install (`rustup component add rustfmt clippy` for the Rust ones), not something to skip and leave to CI. The one exception is the dashboard browser tests: `scripts/verify.sh` skips them on WSL2 and with `JIDOKA_SKIP_BROWSER_TESTS=1`, and you must say in the pull request that they were skipped. These instructions are informed by [Awesome Copilot's Rust instructions](https://github.com/github/awesome-copilot/blob/main/instructions/rust.instructions.md).
+After a merge, from the main checkout run `jidoka run cleanup <run-id>`, then `JIDOKA_AGENT=all scripts/update-local.sh` (pulls, rebuilds, reinstalls, restarts the dashboard).
 
 ## Issue tracker
 
-Specs and tickets are tracked in GitHub Issues, with the default triage label names (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). Domain docs use a single-context layout: `GLOSSARY.md` and `docs/adr/`. `/jidoka-setup` keeps its notes on this in `.jidoka/agents/`, which is not committed.
+Specs and tickets are GitHub Issues with the default triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). Domain docs: `GLOSSARY.md`, `docs/adr/`.

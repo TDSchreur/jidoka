@@ -7,7 +7,8 @@ use crate::{
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-/// What the run records about its workspace. `None` is a field that was never recorded.
+/// What the run records about its workspace. `None` is a field that was never recorded, unless
+/// `workspace_removed` says `run cleanup` cleared the worktree and branch.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Recorded {
     pub(crate) id: String,
@@ -15,6 +16,7 @@ pub(crate) struct Recorded {
     pub(crate) worktree: Option<String>,
     pub(crate) branch: Option<String>,
     pub(crate) base_commit: Option<String>,
+    pub(crate) workspace_removed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -47,7 +49,7 @@ pub(crate) enum State {
     Matches,
     /// The repository does not agree, or git failed there; `found` says what happened.
     Differs,
-    /// The field was never recorded, so there is nothing to compare.
+    /// The field was never recorded or `run cleanup` removed it, so there is nothing to compare.
     Unknown,
     /// The check needs the recorded worktree, which is missing or differs.
     NotChecked,
@@ -186,18 +188,29 @@ fn entry(check: CheckName, state: State, recorded: Option<&String>, found: Strin
     }
 }
 
+/// The `found` text for a worktree or branch that `run cleanup` cleared, shown instead of "never recorded".
+const REMOVED_BY_CLEANUP: &str = "removed by run cleanup";
+/// The `found` text for checks that need the worktree, which `run cleanup` removed; it names the cause so
+/// the user does not look for a worktree that was never recorded.
+const WORKTREE_REMOVED: &str = "the worktree was removed by run cleanup";
+
 /// What was found at the recorded worktree path.
 enum Worktree {
     NotRecorded,
+    Removed,
     Missing,
     NotGit(String),
     Git { dir: PathBuf, common: PathBuf },
 }
 
 impl Worktree {
-    fn find(git: &dyn Git, recorded: Option<&String>) -> Worktree {
-        let Some(path) = recorded else {
-            return Worktree::NotRecorded;
+    fn find(git: &dyn Git, run: &Recorded) -> Worktree {
+        let Some(path) = &run.worktree else {
+            return if run.workspace_removed {
+                Worktree::Removed
+            } else {
+                Worktree::NotRecorded
+            };
         };
         let dir = PathBuf::from(path);
         if !dir.is_dir() {
@@ -214,6 +227,7 @@ impl Worktree {
 enum Workdir<'a> {
     Usable(&'a Path),
     NotRecorded,
+    Removed,
     Unavailable,
 }
 
@@ -225,11 +239,15 @@ impl Workdir<'_> {
         recorded: Option<&'a String>,
     ) -> Result<(&'a Path, &'a String), Check> {
         let (state, found) = match (recorded, self) {
+            (None, Workdir::Removed) if check == CheckName::Branch => {
+                (State::Unknown, REMOVED_BY_CLEANUP)
+            }
             (None, _) => (State::Unknown, "never recorded"),
             (Some(value), Workdir::Usable(dir)) => return Ok((dir, value)),
             (Some(_), Workdir::NotRecorded) => {
                 (State::NotChecked, "the worktree was never recorded")
             }
+            (Some(_), Workdir::Removed) => (State::NotChecked, WORKTREE_REMOVED),
             (Some(_), Workdir::Unavailable) => {
                 (State::NotChecked, "the recorded worktree is not available")
             }
@@ -294,6 +312,15 @@ fn check_repository(
                 display(&common)
             ),
         ),
+        Worktree::Removed => entry(
+            name,
+            State::NotChecked,
+            recorded,
+            format!(
+                "a git repository ({}); {WORKTREE_REMOVED}",
+                display(&common)
+            ),
+        ),
         Worktree::Missing | Worktree::NotGit(_) => entry(
             name,
             State::NotChecked,
@@ -322,6 +349,12 @@ fn check_worktree(
         Worktree::NotRecorded => {
             return (
                 entry(name, State::Unknown, None, "never recorded".into()),
+                false,
+            );
+        }
+        Worktree::Removed => {
+            return (
+                entry(name, State::Unknown, None, REMOVED_BY_CLEANUP.into()),
                 false,
             );
         }
@@ -422,6 +455,10 @@ fn check_working_tree(git: &dyn Git, workdir: &Workdir) -> (Check, Vec<String>) 
             let found = "the worktree was never recorded".into();
             return (entry(name, State::Unknown, None, found), Vec::new());
         }
+        Workdir::Removed => {
+            let found = WORKTREE_REMOVED.into();
+            return (entry(name, State::Unknown, None, found), Vec::new());
+        }
         Workdir::Unavailable => {
             let found = "the recorded worktree is not available".into();
             return (entry(name, State::NotChecked, None, found), Vec::new());
@@ -486,12 +523,13 @@ fn unpushed_commits(git: &dyn Git, dir: &Path) -> Result<Vec<String>, String> {
 /// Runs the five checks of continuing a run. It only reads: no fetch, reset, clean, checkout, delete or
 /// commit. `git status` takes no optional locks, and the fsmonitor hook and signature checks are off.
 pub(crate) fn check(run: &Recorded, git: &dyn Git) -> Report {
-    let worktree = Worktree::find(git, run.worktree.as_ref());
+    let worktree = Worktree::find(git, run);
     let (repository, repository_dir) = check_repository(git, run, &worktree);
     let (worktree_check, usable) = check_worktree(git, run, &worktree, repository_dir.as_deref());
     let workdir = match (&worktree, usable) {
         (Worktree::Git { dir, .. }, true) => Workdir::Usable(dir),
         (Worktree::NotRecorded, _) => Workdir::NotRecorded,
+        (Worktree::Removed, _) => Workdir::Removed,
         _ => Workdir::Unavailable,
     };
     let branch = check_branch(git, run, &workdir);
@@ -590,6 +628,7 @@ impl crate::cli::Command for CheckCommand {
             worktree: run.worktree,
             branch: run.branch,
             base_commit: run.base_commit,
+            workspace_removed: run.workspace_removed,
         };
         Ok(check(&recorded, &crate::git::ReadOnlyGit))
     }

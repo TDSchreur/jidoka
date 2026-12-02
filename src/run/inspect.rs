@@ -57,40 +57,28 @@ fn routing_section(routing: &ModelRouting, usage: Option<&Usage>, rework: Option
         let choice = routing.choice_for(stage);
         let line = match choice {
             Some(choice) => {
-                let effort = choice
-                    .effort
-                    .as_deref()
-                    .map_or(String::new(), |e| format!(", effort {}", shown(e)));
                 let overridden = if routing.overrides.contains_key(&stage) {
                     " (override)"
                 } else {
                     ""
                 };
-                format!("{}{effort}{overridden}", shown(&choice.model))
+                format!("{}{overridden}", choice_text(choice))
             }
             None => "not routed".to_string(),
         };
         out.push_str(&format!("  {:<6}  {line}\n", stage.name()));
         if let Some(complex) = routing.complex.get(&stage) {
             out.push_str(&format!(
-                "          complex option {}{}\n",
-                shown(&complex.model),
-                complex
-                    .effort
-                    .as_deref()
-                    .map_or(String::new(), |e| format!(", effort {}", shown(e)))
+                "          complex option {}\n",
+                choice_text(complex)
             ));
         }
         if stage == Stage::Finish
             && let Some(build) = effective_build.as_ref()
         {
             out.push_str(&format!(
-                "          CI repair uses Build: {}{}\n",
-                shown(&build.model),
-                build
-                    .effort
-                    .as_deref()
-                    .map_or(String::new(), |e| format!(", effort {}", shown(e)))
+                "          CI repair uses Build: {}\n",
+                choice_text(build)
             ));
         }
         let ci = (stage == Stage::Finish)
@@ -106,22 +94,7 @@ fn routing_section(routing: &ModelRouting, usage: Option<&Usage>, rework: Option
             out.push_str(&format!("          observed: {observed}\n"));
         }
         if let Some(prior) = prior {
-            let choices: Vec<String> = prior
-                .iter()
-                .map(|choice| {
-                    format!(
-                        "{}{}",
-                        shown(&choice.model),
-                        choice
-                            .effort
-                            .as_deref()
-                            .map_or(String::new(), |effort| format!(
-                                ", effort {}",
-                                shown(effort)
-                            ))
-                    )
-                })
-                .collect();
+            let choices: Vec<String> = prior.iter().map(choice_text).collect();
             out.push_str(&format!(
                 "          prior assignments: {}\n",
                 choices.join("; ")
@@ -140,6 +113,9 @@ pub(crate) struct RouteEntry {
     pub stage: Stage,
     pub model: String,
     pub effort: Option<String>,
+    /// The ordered alternatives after `model`, empty for a single choice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallbacks: Vec<ModelChoice>,
     #[serde(rename = "override")]
     pub overridden: bool,
     /// The same text `jidoka run inspect` prints after `observed: `.
@@ -163,6 +139,7 @@ pub(crate) fn route_entries(
                 stage,
                 model: choice.model.clone(),
                 effort: choice.effort.clone(),
+                fallbacks: choice.fallbacks.clone(),
                 overridden: routing.overrides.contains_key(&stage),
                 observed,
                 mismatch,
@@ -324,13 +301,18 @@ fn aggregate_verdict(
 /// Whether the request is met by what was observed. Only subagents are routed, so their models are judged;
 /// a stage with only coordinator usage is neutral.
 fn verdict(requested: &ModelChoice, seen: &[Seen], partial: bool) -> (String, bool) {
-    let model = shown(&requested.model);
+    let model = requested
+        .entries()
+        .map(|entry| shown(&entry.model))
+        .collect::<Vec<_>>()
+        .join(" or ");
     if !seen.iter().any(|s| s.subagents) {
         let note = if partial { "; usage is partial" } else { "" };
-        let text = if seen
-            .iter()
-            .any(|s| model_matches(&requested.model, s.model))
-        {
+        let text = if seen.iter().any(|s| {
+            requested
+                .entries()
+                .any(|entry| model_matches(&entry.model, s.model))
+        }) {
             format!("matches the request (kept on the coordinator{note})")
         } else if partial {
             "kept on the coordinator (usage is partial)".to_string()
@@ -339,11 +321,18 @@ fn verdict(requested: &ModelChoice, seen: &[Seen], partial: bool) -> (String, bo
         };
         return (text, false);
     }
-    let matching: Vec<&Seen> = seen
-        .iter()
-        .filter(|s| s.subagents && model_matches(&requested.model, s.model))
-        .collect();
-    if matching.is_empty() {
+    // The first listed entry that a subagent ran on is the one the effort is compared with.
+    let (requested, matching) = requested
+        .entries()
+        .find_map(|entry| {
+            let matching: Vec<&Seen> = seen
+                .iter()
+                .filter(|s| s.subagents && model_matches(&entry.model, s.model))
+                .collect();
+            (!matching.is_empty()).then_some((entry, matching))
+        })
+        .unzip();
+    let (Some(requested), Some(matching)) = (requested, matching) else {
         return if partial {
             (
                 format!("{model} not observed (usage is partial, so it may be missing)"),
@@ -355,7 +344,7 @@ fn verdict(requested: &ModelChoice, seen: &[Seen], partial: bool) -> (String, bo
                 true,
             )
         };
-    }
+    };
     let mut notes = Vec::new();
     if let Some(want) = &requested.effort {
         let efforts: BTreeSet<&str> = matching
@@ -390,6 +379,25 @@ fn verdict(requested: &ModelChoice, seen: &[Seen], partial: bool) -> (String, bo
         format!("matches the request ({})", notes.join("; "))
     };
     (text, false)
+}
+
+/// A choice as one piece of text, such as `gpt-6, effort medium`; an ordered list shows its entries in order
+/// joined by ` > `.
+pub(crate) fn choice_text(choice: &ModelChoice) -> String {
+    choice
+        .entries()
+        .map(|entry| {
+            format!(
+                "{}{}",
+                shown(&entry.model),
+                entry
+                    .effort
+                    .as_deref()
+                    .map_or(String::new(), |e| format!(", effort {}", shown(e)))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" > ")
 }
 
 /// Efforts as one piece of text, such as `high/medium`.
@@ -465,8 +473,9 @@ pub(crate) fn render(run: &Run) -> String {
     out.push_str(&field("Mode", run.mode.map(Mode::name)));
     out.push_str(&field("Repository", run.repository.as_deref()));
     out.push_str(&field("Started in", Some(&run.project)));
-    out.push_str(&field("Worktree", run.worktree.as_deref()));
-    out.push_str(&field("Branch", run.branch.as_deref()));
+    let removed = run.workspace_removed.then_some("removed by run cleanup");
+    out.push_str(&field("Worktree", run.worktree.as_deref().or(removed)));
+    out.push_str(&field("Branch", run.branch.as_deref().or(removed)));
     out.push_str(&field("Base commit", run.base_commit.as_deref()));
     out.push_str(&field("Spec", run.spec.as_deref()));
     out.push_str(&field("Pull request", run.pr.as_deref()));
@@ -497,7 +506,7 @@ pub(crate) fn render(run: &Run) -> String {
         if run.rework.is_some()
             && let Some(choice) = routing.effective(Stage::Build, run.rework)
         {
-            out.push_str(&format!("  effective Build for rework and CI: {}{} (known lower effort raised to high; unknown or stronger preserved)\n", shown(&choice.model), choice.effort.as_deref().map_or(String::new(), |e| format!(", effort {}", shown(e)))));
+            out.push_str(&format!("  effective Build for rework and CI: {} (known lower effort raised to high; unknown or stronger preserved)\n", choice_text(&choice)));
         }
     }
     for report in &run.run_reports {
@@ -798,6 +807,7 @@ mod tests {
                 ModelChoice {
                     model: "haiku".into(),
                     effort: Some("low".into()),
+                    ..Default::default()
                 },
             );
             render(&run)
@@ -901,6 +911,25 @@ mod tests {
     }
 
     #[test]
+    fn a_cleaned_up_run_shows_its_workspace_as_removed_not_unrecorded() {
+        let mut run = with_usage("tracked", &[]);
+        assert!(
+            render(&run).contains("Worktree      unknown (not recorded)\n"),
+            "a run that never recorded a worktree should say so"
+        );
+        run.workspace_removed = true;
+        let text = render(&run);
+        assert!(
+            text.contains("Worktree      removed by run cleanup\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Branch        removed by run cleanup\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn route_entries_use_effective_build_and_allow_aggregate_history_and_finish_repairs() {
         let mut run = with_usage(
             "tracked",
@@ -918,6 +947,7 @@ mod tests {
             ModelChoice {
                 model: "haiku".into(),
                 effort: None,
+                ..Default::default()
             },
         );
         routing.prior_choices.insert(
@@ -925,6 +955,7 @@ mod tests {
             vec![ModelChoice {
                 model: "opus".into(),
                 effort: None,
+                ..Default::default()
             }],
         );
         set_efforts(&mut run, Stage::Build, "claude-sonnet-5-5", &["medium"]);
@@ -1074,6 +1105,7 @@ mod tests {
             ModelChoice {
                 model: "opus".into(),
                 effort: Some("high".into()),
+                ..Default::default()
             },
         );
         assert!(observed(&render(&run), "build").contains("allowed models observed"));

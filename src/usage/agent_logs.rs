@@ -500,7 +500,7 @@ fn skipped_notes(
     }
     if skipped.unidentified > 0 {
         note(format!(
-            "{} {agent} usage entr(ies) have no response id, so a repeat of them cannot be detected",
+            "Could not check {agent} usage records without IDs for duplicates ({}). Repeated records may inflate totals.",
             skipped.unidentified
         ));
     }

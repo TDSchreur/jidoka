@@ -241,6 +241,17 @@ function stageName(id) {
   return (GROUPS.find(([key]) => key === id) ?? [id, id])[1];
 }
 
+/** A routed model with its effort, such as `gpt-6, effort medium`. */
+function routeChoiceText(choice) {
+  return `${choice.model}${choice.effort ? `, effort ${choice.effort}` : ''}`;
+}
+
+/** The requested choice and its ordered alternatives as one text, such as `a, effort x > b, effort y`. */
+function requestedText(entry) {
+  const choices = [entry, ...(Array.isArray(entry.fallbacks) ? entry.fallbacks : [])];
+  return `${choices.map(routeChoiceText).join(' > ')}${entry.override ? ' (override)' : ''}`;
+}
+
 /** What model routing requested per stage next to what the usage shows, from the run detail's `model_route`. */
 function ModelRoute({ route }) {
   return html`<section aria-labelledby="model-route-heading">
@@ -259,7 +270,7 @@ function ModelRoute({ route }) {
           ${route.stages.map(
             (entry) => html`<tr key=${entry.stage}>
               <td class="text">${stageName(entry.stage)}</td>
-              <td class="text wrap">${entry.model}${entry.effort ? `, effort ${entry.effort}` : ''}${entry.override ? ' (override)' : ''}</td>
+              <td class="text wrap">${requestedText(entry)}</td>
               <td class="text wrap">${entry.mismatch ? html`<strong>Mismatch: </strong>` : null}${entry.observed}</td>
             </tr>`,
           )}

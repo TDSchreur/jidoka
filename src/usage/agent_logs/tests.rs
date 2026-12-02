@@ -124,6 +124,59 @@ fn usage_and_requests_count_the_same_responses_and_tokens_for_every_agent() {
 }
 
 #[test]
+fn copilot_deduplicates_copied_usage_events_without_call_ids() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots::from_homes(|agent| home.path().join(agent.name()));
+    let record = |id: Option<&str>| {
+        json!({"type": "session.usage_record", "id": id, "timestamp": iso(10),
+            "data": {"apiCallIdFromUsageId": true,
+                "usage": {"model": "gpt-test", "inputTokens": 10, "outputTokens": 1}}})
+        .to_string()
+    };
+    let copied = record(Some("event-1"));
+    for (session, records) in [
+        ("cop1", vec![copied.clone(), record(Some("event-2"))]),
+        ("cop2", vec![copied, record(None)]),
+    ] {
+        let dir = roots.get(Agent::Copilot).join(session);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("events.jsonl"), records.join("\n")).unwrap();
+    }
+    let target: Run = serde_json::from_value(json!({
+        "id": RUN, "title": "t", "gates": [], "project": "/p", "stage": "build", "status": "running",
+        "timeline": [{"at": T0, "stage": "build", "rework": null, "ticket": null}],
+        "finished_at": T0 + 100_000, "sessions": ["cop1", "cop2"],
+    }))
+    .unwrap();
+    let window = RunWindow::new(&target, std::slice::from_ref(&target), T0);
+    let read = read_sessions(
+        &roots,
+        &window,
+        Instant::now() + Duration::from_secs(30),
+        ReadLimits::default(),
+    );
+    let requests: usize = read
+        .sessions
+        .iter()
+        .map(|session| session.responses.len())
+        .sum();
+    assert_eq!(
+        requests, 3,
+        "count the copied event once, the distinct event, and the record without either ID"
+    );
+    assert_eq!(
+        read.notes.len(),
+        1,
+        "only the record without either ID needs a warning"
+    );
+    assert_eq!(
+        read.notes[0].session.as_deref(),
+        Some("cop2"),
+        "only cop2 has a record without either ID"
+    );
+}
+
+#[test]
 fn copilot_claims_a_run_through_a_shell_variable_but_not_through_a_prompt() {
     let ids = HashSet::from([RUN]);
     let via_variable = json!({"type": "assistant.message", "timestamp": iso(1), "data": {"apiCallId": "c1", "content": "",
@@ -159,6 +212,23 @@ fn copilot_claims_a_run_through_the_coordinator_but_not_through_a_subagent() {
     assert_eq!(
         copilot::copilot_claims(&coordinator, &ids),
         HashSet::from([RUN.to_string()])
+    );
+}
+
+#[test]
+fn copilot_matches_a_usage_record_to_its_message_through_the_usage_id() {
+    let ids = HashSet::from([RUN]);
+    let message = json!({"type": "assistant.message", "timestamp": iso(1), "data": {"apiCallId": "u1", "content": "",
+        "toolRequests": [{"toolCallId": "t1", "name": "bash",
+            "arguments": {"command": format!("jidoka run stats {RUN}")}}]}})
+    .to_string();
+    let record = json!({"type": "session.usage_record", "timestamp": iso(2), "data": {"apiCallIdFromUsageId": true,
+        "usage": {"accounting": {"usageId": "u1"}, "model": "gpt-5", "inputTokens": 10, "outputTokens": 1,
+            "initiator": "sub-agent"}}})
+    .to_string();
+    assert!(
+        copilot::copilot_claims(&[message, record].join("\n"), &ids).is_empty(),
+        "the subagent's command must not claim the run"
     );
 }
 

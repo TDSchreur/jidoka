@@ -40,6 +40,8 @@ pub(crate) struct ClassifiedFinding {
 }
 
 pub(super) const DISCARDED_WORKSPACE: &str = "Discarded worktree and branch";
+/// The activity a merged `run cleanup` records, worded like `DISCARDED_WORKSPACE` so both cleanups read alike.
+pub(super) const CLEANED_UP_WORKSPACE: &str = "Cleaned up worktree and branch";
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
@@ -57,6 +59,10 @@ pub(crate) enum LifecycleRequest {
     },
     WorkspaceBlocked {
         reason: String,
+    },
+    WorkspaceCleanedUp {
+        worktree: Option<String>,
+        branch: Option<String>,
     },
     WorkspaceDiscarded {
         worktree: Option<String>,

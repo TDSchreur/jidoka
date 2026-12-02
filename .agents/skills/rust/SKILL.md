@@ -34,35 +34,35 @@ Run the project's format, lint, and test commands and fix everything they report
 
 ### Model the domain in types
 
-1. **Every string with domain meaning is a newtype.** Bare `String` erases domain knowledge. The compiler cannot distinguish an email from a username from a URL. Wrap it, validate at construction, keep the field private. See [references/newtypes-and-domain-types.md](references/newtypes-and-domain-types.md).
-2. **Every boolean parameter is a lie — use an enum.** `true` and `false` carry no meaning at the call site and cannot extend to a third state. Replace flags with named variants. Applies to struct fields too: correlated booleans are a state machine in disguise. See [references/bool-to-enum.md](references/bool-to-enum.md).
-3. **Every "I don't know" is explicit.** `Option<bool>` has three states but none of them are named. Empty collections can mean "checked and empty" or "not checked yet." Make each state a named variant. See [references/option-bool-to-enum.md](references/option-bool-to-enum.md).
-4. **Every match on your enum is exhaustive — no wildcard `_ =>` arms.** Wildcards silence the compiler when you add variants. List every variant of enums you control. `_ =>` is for foreign `#[non_exhaustive]` types and primitives. See [references/exhaustive-matching.md](references/exhaustive-matching.md).
+1. **Every string with domain meaning is a newtype.** Bare `String` erases domain knowledge. The compiler cannot distinguish an email from a username from a URL. Wrap it, validate at construction, keep the field private.
+2. **Every boolean parameter is a lie — use an enum.** `true` and `false` carry no meaning at the call site and cannot extend to a third state. Replace flags with named variants. Applies to struct fields too: correlated booleans are a state machine in disguise.
+3. **Every "I don't know" is explicit.** `Option<bool>` has three states but none of them are named. Empty collections can mean "checked and empty" or "not checked yet." Make each state a named variant.
+4. **Every match on your enum is exhaustive — no wildcard `_ =>` arms.** Wildcards silence the compiler when you add variants. List every variant of enums you control. `_ =>` is for foreign `#[non_exhaustive]` types and primitives.
 5. **Every error variant is a domain fact — no `Error(String)`.** String errors throw away structure. Callers cannot match, test, retry, translate, or recover. Libraries expose typed error enums; applications add context. See [error-handling.md](error-handling.md).
-6. **Parse, don't validate.** Validation checks data and throws away the proof. Parsing checks data and returns a type that proves the invariant. After parsing, do not re-check downstream. See [references/parse-dont-validate.md](references/parse-dont-validate.md).
-7. **Enums are the primary modeling tool.** Rust enums are sum types. A struct with a `kind` field plus `Option` payload fields is always an enum waiting to be written. See [references/enums-as-modeling-tool.md](references/enums-as-modeling-tool.md).
+6. **Parse, don't validate.** Validation checks data and throws away the proof. Parsing checks data and returns a type that proves the invariant. After parsing, do not re-check downstream.
+7. **Enums are the primary modeling tool.** Rust enums are sum types. A struct with a `kind` field plus `Option` payload fields is always an enum waiting to be written.
 8. **Closed sets are enums, not trait objects.** If you know all variants at compile time, use an enum: zero-cost dispatch, exhaustive matching, per-variant data. Use generics or `dyn Trait` only when the set is genuinely open. See [traits.md](traits.md).
 9. **Boundaries translate; internals model.** Serde, FFI, CLI, HTTP, and database edges should convert DTOs into domain types. Do not let wire formats become your internal model. See [serde.md](serde.md) and [interop.md](interop.md).
 
 ### Express ownership and API intent
 
-10. **Borrow by default — own when intentional.** Accept `&str`, `&[T]`, and `&Path` unless you need to store, mutate, transform, or transfer ownership. See [references/borrow-by-default.md](references/borrow-by-default.md).
-11. **Function signatures are ownership contracts.** A signature should reveal who owns, who borrows, who mutates, and how long values remain valid. If the signature lies, the borrow checker will make you pay. See [references/function-signatures.md](references/function-signatures.md).
+10. **Borrow by default — own when intentional.** Accept `&str`, `&[T]`, and `&Path` unless you need to store, mutate, transform, or transfer ownership.
+11. **Function signatures are ownership contracts.** A signature should reveal who owns, who borrows, who mutates, and how long values remain valid. If the signature lies, the borrow checker will make you pay.
 12. **Clone is not a design tool.** Clone for independent ownership, thread transfer, or stored copies. Do not clone because E0382 made you sad. See [ownership.md](ownership.md).
-13. **Restructure ownership before `Rc<RefCell<T>>`.** `RefCell` trades compile-time borrow checking for runtime panics. First try split borrows, read-then-write phases, arenas/indices, or explicit ownership flow. See [references/ownership-before-refcell.md](references/ownership-before-refcell.md).
+13. **Restructure ownership before `Rc<RefCell<T>>`.** `RefCell` trades compile-time borrow checking for runtime panics. First try split borrows, read-then-write phases, arenas/indices, or explicit ownership flow.
 14. **Async is for waiting, not for CPU work.** Never block the runtime. Use async I/O, `spawn_blocking` for short blocking calls, and Rayon or dedicated threads for CPU-bound work. See [async.md](async.md).
 15. **Unsafe and atomics require written proofs.** Atomics need a small ordering argument. Unsafe needs the smallest safe wrapper, `# Safety` docs, `// SAFETY:` comments, and Miri when validity or aliasing matters. See [atomics.md](atomics.md) and [unsafe.md](unsafe.md).
 
 ### Express intent in APIs and control flow
 
-16. **Iterators over index loops.** `for i in 0..v.len()` risks off-by-one errors and obscures intent. Use `.iter()`, `.enumerate()`, `.windows()`, `.zip()`, and adapters that say what you mean. See [references/iterators-over-indexing.md](references/iterators-over-indexing.md).
-17. **`Option` over sentinel values.** `-1`, `""`, `0`, and `u32::MAX` as "no value" markers are invisible to the type system. Use `Option<T>`. See [references/option-over-sentinels.md](references/option-over-sentinels.md).
-18. **One entity, one struct — not parallel collections.** Multiple maps or vectors sharing keys depend on discipline, not types. Group related data into a struct and store one collection of that entity. See [references/struct-collections.md](references/struct-collections.md).
-19. **Transform over mutate.** For configuration and construction, prefer consuming `self` chains over `&mut self` setters. Reserve `&mut self` for live objects being operated on. See [references/transform-over-mutate.md](references/transform-over-mutate.md).
-20. **Modules are namespaces, not `impl` blocks.** A unit struct with only associated functions is a Java class in disguise. Use modules for free functions; use traits when method syntax matters. See [references/impl-namespace.md](references/impl-namespace.md).
-21. **Right-size pattern matching.** `matches!()` for boolean checks. `if let` for one variant. `let ... else` for early return. `match` for real alternatives. Exhaustive `match` when adding a variant should break the build. See [references/pattern-matching-tools.md](references/pattern-matching-tools.md).
-22. **Public fields beat trivial getters.** If any value of a field's type is valid, make it `pub`. Do not write `get_x()`/`set_x()` that only forwards. When accessors protect invariants, use Rust naming: `name()`, not `get_name()`. See [references/getter-setter.md](references/getter-setter.md).
-23. **Visibility is a design tool, not cleanup.** `pub` is a semver promise. Default to private or `pub(crate)`, group modules by domain, and curate the public facade with `pub use`. See [references/visibility-and-modules.md](references/visibility-and-modules.md).
+16. **Iterators over index loops.** `for i in 0..v.len()` risks off-by-one errors and obscures intent. Use `.iter()`, `.enumerate()`, `.windows()`, `.zip()`, and adapters that say what you mean.
+17. **`Option` over sentinel values.** `-1`, `""`, `0`, and `u32::MAX` as "no value" markers are invisible to the type system. Use `Option<T>`.
+18. **One entity, one struct — not parallel collections.** Multiple maps or vectors sharing keys depend on discipline, not types. Group related data into a struct and store one collection of that entity.
+19. **Transform over mutate.** For configuration and construction, prefer consuming `self` chains over `&mut self` setters. Reserve `&mut self` for live objects being operated on.
+20. **Modules are namespaces, not `impl` blocks.** A unit struct with only associated functions is a Java class in disguise. Use modules for free functions; use traits when method syntax matters.
+21. **Right-size pattern matching.** `matches!()` for boolean checks. `if let` for one variant. `let ... else` for early return. `match` for real alternatives. Exhaustive `match` when adding a variant should break the build.
+22. **Public fields beat trivial getters.** If any value of a field's type is valid, make it `pub`. Do not write `get_x()`/`set_x()` that only forwards. When accessors protect invariants, use Rust naming: `name()`, not `get_name()`.
+23. **Visibility is a design tool, not cleanup.** `pub` is a semver promise. Default to private or `pub(crate)`, group modules by domain, and curate the public facade with `pub use`.
 24. **Names and std traits follow convention.** No `get_` prefixes, `as_`/`to_`/`into_` signal cost, derive the common std traits, no `Manager`/`Factory`/`Service` suffixes, no `bool` parameters. See [api-design.md](api-design.md).
 25. **Crate boundaries must earn their names.** Stay single-crate until you can name the boundary. Cargo features are additive public capability, not an internal architecture switch. See [project-structure.md](project-structure.md).
 
@@ -109,26 +109,26 @@ Run the project's format, lint, and test commands and fix everything they report
 
 ## Quick Reference
 
-| Code smell | Rust default move | Reference |
+| Code smell | Rust default move | Topic file |
 |---|---|---|
-| Bare `String`/`u64` for domain values | Newtype with private field | [references/newtypes-and-domain-types.md](references/newtypes-and-domain-types.md) |
-| `bool` parameter or state field | Two-variant enum | [references/bool-to-enum.md](references/bool-to-enum.md) |
-| `Option<bool>` / nested `Option` | Named enum variants | [references/option-bool-to-enum.md](references/option-bool-to-enum.md) |
-| `_ =>` on your own enum | List every variant | [references/exhaustive-matching.md](references/exhaustive-matching.md) |
+| Bare `String`/`u64` for domain values | Newtype with private field | — |
+| `bool` parameter or state field | Two-variant enum | — |
+| `Option<bool>` / nested `Option` | Named enum variants | — |
+| `_ =>` on your own enum | List every variant | — |
 | `Error(String)` in a library | Typed error enum scoped to the operation | [error-handling.md](error-handling.md) |
-| Validate then forget | Parse into a domain type | [references/parse-dont-validate.md](references/parse-dont-validate.md) |
-| `kind` field + `Option` payloads | Enum with per-variant data | [references/enums-as-modeling-tool.md](references/enums-as-modeling-tool.md) |
+| Validate then forget | Parse into a domain type | — |
+| `kind` field + `Option` payloads | Enum with per-variant data | — |
 | `Box<dyn Trait>` for a closed set | Enum, or generics if the set is open | [traits.md](traits.md) |
-| Function takes `Vec<T>`/`String` but only reads | Borrow `&[T]` / `&str` | [references/borrow-by-default.md](references/borrow-by-default.md) |
+| Function takes `Vec<T>`/`String` but only reads | Borrow `&[T]` / `&str` | — |
 | Defensive clone or lifetime fight | Redesign ownership before adding escape hatches | [ownership.md](ownership.md) |
-| `for i in 0..v.len()` | Iterator chain | [references/iterators-over-indexing.md](references/iterators-over-indexing.md) |
-| Magic number/string for absence | `Option<T>` | [references/option-over-sentinels.md](references/option-over-sentinels.md) |
-| Parallel collections with shared keys | Single collection of structs | [references/struct-collections.md](references/struct-collections.md) |
-| `&mut self` builder setters | Consuming `self` chains | [references/transform-over-mutate.md](references/transform-over-mutate.md) |
-| Unit struct with only associated functions | Module with free functions | [references/impl-namespace.md](references/impl-namespace.md) |
-| One meaningful `match` arm | `if let`, `let ... else`, or `matches!` | [references/pattern-matching-tools.md](references/pattern-matching-tools.md) |
-| Trivial `get_x()` / `set_x()` | Public field or `x()` accessor with invariant | [references/getter-setter.md](references/getter-setter.md) |
-| Everything `pub` / one giant file | Modules plus curated visibility | [references/visibility-and-modules.md](references/visibility-and-modules.md) |
+| `for i in 0..v.len()` | Iterator chain | — |
+| Magic number/string for absence | `Option<T>` | — |
+| Parallel collections with shared keys | Single collection of structs | — |
+| `&mut self` builder setters | Consuming `self` chains | — |
+| Unit struct with only associated functions | Module with free functions | — |
+| One meaningful `match` arm | `if let`, `let ... else`, or `matches!` | — |
+| Trivial `get_x()` / `set_x()` | Public field or `x()` accessor with invariant | — |
+| Everything `pub` / one giant file | Modules plus curated visibility | — |
 | Blocking work or unbounded fan-out in async code | Async waits; CPU blocks elsewhere; bound everything | [async.md](async.md) |
 | Atomic ordering chosen by vibe | Use atomics only with a written proof | [atomics.md](atomics.md) |
 | Unsafe added to bypass compiler friction | Isolate unsafe and document the invariant | [unsafe.md](unsafe.md) |
@@ -146,14 +146,4 @@ Run the project's format, lint, and test commands and fix everything they report
 - **[async.md](async.md)**, **[atomics.md](atomics.md)**, and **[unsafe.md](unsafe.md)** — Concurrency, memory ordering, soundness, Miri, `Send`/`Sync` invariants.
 - **[macros.md](macros.md)**, **[testing.md](testing.md)**, and **[performance.md](performance.md)** — Generated code, validation strategy, profiling-first optimization.
 - **[serde.md](serde.md)**, **[interop.md](interop.md)**, and **[project-structure.md](project-structure.md)** — Boundaries, DTOs, FFI, workspaces, features, public API surface.
-
-## Reference Digests
-
-`references/` also holds a condensed digest of each upstream guide. Read one for the reasoning behind a rule, or a complete checklist for a task. Where guides disagree, this skill's topic files say which to follow.
-
-- [references/rust-api-guidelines.md](references/rust-api-guidelines.md) ([source](https://rust-lang.github.io/api-guidelines/)): designing a public API or crate; all 54 checklist items.
-- [references/effective-rust.md](references/effective-rust.md) ([source](https://www.lurklurk.org/effective-rust/)): choosing between alternatives such as generics vs `dyn`, `Result` vs panic, iterators vs loops.
-- [references/rust-design-patterns.md](references/rust-design-patterns.md) ([source](https://rust-unofficial.github.io/patterns/)): idioms, patterns, and anti-patterns.
-- [references/microsoft-rust-guidelines.md](references/microsoft-rust-guidelines.md) ([source](https://microsoft.github.io/rust-guidelines/)): `M-` guidelines on error structs, panic and unsafe policy, async, workspace layout, performance.
-- [references/google-rust-style-guide.md](references/google-rust-style-guide.md) ([source](https://google.github.io/styleguide/rustguide.html)): formatting, imports, module layout, accessor naming.
-- [references/bevy.md](references/bevy.md) ([source](https://docs.rs/bevy/0.20.0)): read first if the crate uses Bevy.
+- **Bevy** — No bundled reference; use the upstream [API docs](https://docs.rs/bevy/latest/bevy/) and [migration guides](https://bevy.org/learn/migration-guides/) for the version in use.

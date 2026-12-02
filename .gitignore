@@ -1,4 +1,7 @@
 target/
 __pycache__/
 .idea/
-.codex/
+.codex/*
+!.codex/agents/
+!.codex/hooks.json
+!.codex/config.toml

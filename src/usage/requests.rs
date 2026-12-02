@@ -127,8 +127,17 @@ pub(crate) fn analyze(
         }
     };
     let read = &scan.read;
+    // A note about another run's session is not this run's: keep the scan-wide ones and the claimed ones,
+    // or, when the run claims nothing, only those about a session recorded on it.
+    let claimed = scan.claimed();
+    let claims_nothing = scan.missing().is_some();
     for note in &read.notes {
-        if !result.notes.contains(&note.text) {
+        let wanted = match &note.session {
+            Some(id) if claims_nothing => target.sessions.contains(id),
+            Some(id) => claimed.iter().any(|s| s.id == *id),
+            None => !claims_nothing,
+        };
+        if wanted && !result.notes.contains(&note.text) {
             result.notes.push(note.text.clone());
         }
     }

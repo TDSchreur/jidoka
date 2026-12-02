@@ -6,7 +6,7 @@ use crate::{
     reviews,
     routing::{ModelChoice, ModelRouting},
     run::gate::{self, AssessmentPurpose, ReviewSelection},
-    run::inspect::shown,
+    run::inspect::{choice_text, shown},
     run::{
         Evaluation, ExitOutcome, GateResult, GateStatus, Mode, ReworkFindings, Run, RunStatus,
         Stage, StageExit, Ticket, TicketStatus,
@@ -502,14 +502,7 @@ pub(crate) fn render(next: &Next) -> String {
             .map_or(String::new(), |n| format!(", rework {n}"))
     ));
     match &next.model {
-        Some(choice) => out.push_str(&format!(
-            "Model {}{}\n",
-            shown(&choice.model),
-            choice
-                .effort
-                .as_deref()
-                .map_or(String::new(), |e| format!(", effort {}", shown(e)))
-        )),
+        Some(choice) => out.push_str(&format!("Model {}\n", choice_text(choice))),
         None => out.push_str("Model not routed\n"),
     }
     if let Some(reason) = next.model_reason {
@@ -518,26 +511,13 @@ pub(crate) fn render(next: &Next) -> String {
         ));
     }
     if let Some(choice) = &next.complex_model {
-        out.push_str(&format!(
-            "Complex option {}, effort {}\n",
-            shown(&choice.model),
-            choice.effort.as_deref().map_or("unspecified".into(), shown)
-        ));
+        out.push_str(&format!("Complex option {}\n", choice_text(choice)));
     }
     if next.stage == Stage::Finish {
         let route = next
             .ci_model
             .as_ref()
-            .map_or("not routed".into(), |choice| {
-                format!(
-                    "{}{}",
-                    shown(&choice.model),
-                    choice
-                        .effort
-                        .as_deref()
-                        .map_or(String::new(), |e| format!(", effort {}", shown(e)))
-                )
-            });
+            .map_or("not routed".into(), choice_text);
         out.push_str(&format!("CI repair model {route}\n"));
     }
     if !next.instructions.is_empty() {
@@ -569,14 +549,7 @@ pub(crate) fn render(next: &Next) -> String {
                 out.push_str(&format!("        gate: {}\n", gate.name()));
             }
             if let Some(model) = &entry.model {
-                out.push_str(&format!(
-                    "        model: {}{}\n",
-                    shown(&model.model),
-                    model
-                        .effort
-                        .as_deref()
-                        .map_or(String::new(), |e| format!(", effort {}", shown(e)))
-                ));
+                out.push_str(&format!("        model: {}\n", choice_text(model)));
             }
         }
         for entry in &checks.skipped {
