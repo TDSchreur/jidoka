@@ -218,7 +218,7 @@ fn verify_completion(run: &Run, ticket: &Ticket) -> Result<(), String> {
         .map(|_| ())
         .map_err(|error| {
             format!(
-                "{error}. Mark it in progress with `jidoka run update {id} --ticket-status \"<ref>=in-progress\"`, commit its work, run `jidoka run gate {id} tickets-verified`, then retry the update"
+                "{error}. If needed, mark it in progress with `jidoka run update {id} --ticket-status \"<ref>=in-progress\"`. If this update first listed the ticket, include the full updated `--ticket` list in that command because the refused update saved nothing. Commit its work, run `jidoka run gate {id} tickets-verified`, then retry the update"
             )
         })
 }

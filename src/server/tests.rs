@@ -532,6 +532,10 @@ async fn full_build_refuses_unverified_ticket_completion_without_saving_any_upda
         "{error}"
     );
     assert!(
+        error.contains("include the full updated `--ticket` list"),
+        "Expected recovery guidance for a ticket first listed by the refused update. Got {error}"
+    );
+    assert!(
         error.contains("jidoka run gate 42 tickets-verified"),
         "{error}"
     );

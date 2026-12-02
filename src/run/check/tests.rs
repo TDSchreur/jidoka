@@ -117,25 +117,33 @@ fn check_advises_on_dirty_build_without_an_active_ticket() {
     let report = |run: &Run| check(&Recorded::from(run.clone()), &TestGit::default());
 
     let clean = report(&run);
-    assert!(clean.consistent);
+    assert!(
+        clean.consistent,
+        "Expected a consistent worktree. {clean:#?}"
+    );
     assert_eq!(clean.exit_code, 0);
-    assert!(clean.advisory.is_none());
+    assert!(
+        clean.advisory.is_none(),
+        "Expected no advisory for a clean worktree. {clean:#?}"
+    );
 
     fs::write(fx.wt.join("c.txt"), "uncommitted\n").unwrap();
     let dirty = report(&run);
-    assert!(!dirty.consistent);
+    assert!(
+        !dirty.consistent,
+        "Expected uncommitted changes to make the run inconsistent. {dirty:#?}"
+    );
     assert_eq!(dirty.exit_code, DIFFERS_EXIT);
     let text = render(&dirty);
     assert!(
         text.contains("Advisory: Build has uncommitted changes"),
-        "{text}"
+        "Expected the text to advise on the uncommitted changes. {text}"
     );
     let json = serde_json::to_value(&dirty).unwrap();
     assert!(
-        json["advisory"]
-            .as_str()
-            .unwrap()
-            .contains("jidoka run update 7 --ticket-status \"<ref>=in-progress\"")
+        json["advisory"].as_str().is_some_and(|advisory| advisory
+            .contains("jidoka run update 7 --ticket-status \"<ref>=in-progress\"")),
+        "Expected the JSON advisory to show how to start a ticket. {json:#}"
     );
 
     run.tickets.push(Ticket {
@@ -151,15 +159,24 @@ fn check_advises_on_dirty_build_without_an_active_ticket() {
         serde_json::to_value(&active)
             .unwrap()
             .get("advisory")
-            .is_none()
+            .is_none(),
+        "Expected the JSON report to omit the advisory with a ticket in progress. {active:#?}"
     );
     run.tickets.pop();
 
     run.stage = Stage::Check;
-    assert!(report(&run).advisory.is_none());
+    let checking = report(&run);
+    assert!(
+        checking.advisory.is_none(),
+        "Expected no advisory in Check. {checking:#?}"
+    );
     run.stage = Stage::Build;
     run.tickets[0].status = TicketStatus::Done;
-    assert!(report(&run).advisory.is_none());
+    let done = report(&run);
+    assert!(
+        done.advisory.is_none(),
+        "Expected no advisory when every ticket is done. {done:#?}"
+    );
     run.tickets[0].status = TicketStatus::Pending;
     run.worktree = None;
     let missing = report(&run);
@@ -167,7 +184,10 @@ fn check_advises_on_dirty_build_without_an_active_ticket() {
         state(&missing, CheckName::WorkingTree).state,
         State::Unknown
     );
-    assert!(missing.advisory.is_none());
+    assert!(
+        missing.advisory.is_none(),
+        "Expected no advisory without a recorded worktree. {missing:#?}"
+    );
 }
 
 #[test]
