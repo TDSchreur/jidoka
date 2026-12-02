@@ -21,7 +21,10 @@ mod review_selection;
 mod tests;
 mod verify;
 
-pub(crate) use local::{AssessmentPurpose, assess_local, latest_ticket_verification, record};
+pub(crate) use local::{
+    AssessmentPurpose, assess_local, latest_ticket_verification, record,
+    require_ticket_verification,
+};
 pub(crate) use request::{AdvanceCommand, AdvanceRequest, GateCommand, Record};
 pub(crate) use review_selection::ReviewSelection;
 
