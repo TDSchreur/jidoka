@@ -501,6 +501,54 @@ async fn run_context_goes_through_the_api_partially_and_is_readable_by_id() {
 }
 
 #[rocket::async_test]
+async fn full_build_refuses_unverified_ticket_completion_without_saving_any_update_fields() {
+    let dir = TestDir::new();
+    let path = dir.0.path().join("runs.json");
+    fs::write(&path, r#"[{"id":"42","title":"Task","project":"/work","mode":"full","stage":"build","status":"running","gates":[],"tickets":[{"reference":"legacy","title":"Old work","status":"done"}]}]"#).unwrap();
+    let api = client(&dir).await;
+
+    let no_op = report(
+        &api,
+        "42",
+        r#"{"ticket_status":{"legacy":"done"},"activity":"Continuing legacy run"}"#,
+    )
+    .await;
+    assert_eq!(no_op.status(), HttpStatus::Ok);
+
+    let before = fs::read(&path).unwrap();
+    let body = r#"{
+        "tickets":[{"reference":"legacy","title":"Renamed work"},{"reference":"work-2","title":"New work"}],
+        "ticket_status":{"legacy":"pending","work-2":"done"},
+        "activity":"Finishing ticket",
+        "run_reports":[{"kind":"activity","text":"Implementation complete"}],
+        "sessions":["new-session"]
+    }"#;
+    let refused = report(&api, "42", body).await;
+    assert_eq!(refused.status(), HttpStatus::BadRequest);
+    let error = refused.into_string().await.unwrap();
+    assert!(error.contains("Ticket work-2"), "{error}");
+    assert!(
+        error.contains("jidoka run update 42 --ticket-status"),
+        "{error}"
+    );
+    assert!(
+        error.contains("jidoka run gate 42 tickets-verified"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let unchanged = fetch(&api, "42").await.1.unwrap();
+    assert_eq!(unchanged.tickets.len(), 1);
+    assert_eq!(unchanged.tickets[0].title, "Old work");
+    assert_eq!(unchanged.tickets[0].status, crate::run::TicketStatus::Done);
+    assert_eq!(unchanged.activity.as_deref(), Some("Continuing legacy run"));
+
+    let reopened = report(&api, "42", r#"{"ticket_status":{"legacy":"in-progress"}}"#).await;
+    assert_eq!(reopened.status(), HttpStatus::Ok);
+    let unverified = report(&api, "42", r#"{"ticket_status":{"legacy":"done"}}"#).await;
+    assert_eq!(unverified.status(), HttpStatus::BadRequest);
+}
+
+#[rocket::async_test]
 async fn linked_worktrees_group_under_their_repository_and_cards_show_progress_and_links() {
     let script = asset("/assets/app.js").await;
     // Rows, names, keys and notifications all use the repository, falling back to where the run started.

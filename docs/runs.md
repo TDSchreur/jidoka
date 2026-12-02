@@ -83,7 +83,9 @@ jidoka run advance <id> --summary finish="<what was completed>"
 #### Gates
 
 - `verified` and `tickets-verified` take no `pass` or `fail`: Jidoka runs the project's verification itself ([Verification command](#verification-command)). Fast requires `verified` in Build; Balanced and Full in Check on the final candidate and current Rework. It must match HEAD.
-- Build needs a ticket plan in every mode: list all tickets or `--unticketed`, and mark one active with `--ticket-status <reference>=in-progress`. In Full, commit its work and run `tickets-verified` while it is active; the verified commit must stay in the Build candidate's history. Reopening or re-listing a ticket needs a new pass; a Rework keeps passes of unaffected tickets. Unticketed Full Build verifies HEAD, each Rework included.
+- Build needs a ticket plan in every mode. List all tickets or use `--unticketed`, and mark listed tickets active one at a time with `--ticket-status <reference>=in-progress`. Unticketed Full Build verifies HEAD for each Build pass, including Rework.
+- In Full Build, commit the active ticket's work and run `jidoka run gate <id> tickets-verified` before setting `--ticket-status <reference>=done`. The CLI and API refuse the whole update unless each newly completed ticket has a latest passing result with a commit for its current attempt. This applies to tickets first listed by that update. `run advance` also checks that the verified commits are in the Build candidate's history.
+- Reopening or re-listing a ticket needs a fresh pass. A Rework keeps passes for unaffected tickets. If an older run already lists an unverified ticket as done, start it again with `--ticket-status <reference>=in-progress`, run `tickets-verified` on committed work, then mark it done. Reporting other progress or restating an existing done status still works.
 - In Check, record `checks-recorded` per applicable check (`--check <name>`) and `no-actionable-findings`, which is refused while any Finding is open (the error names the ids). An open Finding blocks Check even after a recorded pass.
 - Ticket completion, the Finish summary and CI are checked automatically.
 
@@ -117,6 +119,8 @@ Each of five checks reports `matches`, `differs` or `unknown` (never recorded, o
 | `working-tree` | `git status --porcelain` is empty; otherwise the paths are listed. |
 
 Unpushed commits are listed but are no difference. Exit status: 0 when nothing differs (unknown included), 2 when a check differs, 1 for a problem.
+
+When Build has a pending listed ticket and no ticket in progress, `run check` advises marking the relevant ticket in progress if Git reports uncommitted changes. This message appears in the optional `advisory` field in JSON and leaves the consistency result and exit status unchanged. It relies on the current worktree status when you call `run check` and cannot detect work between commands or from commits already made.
 
 `jidoka run sync <run-id> [--json]` reads the run's pull request state (`gh` for GitHub, `az` for Azure Repos): merged completes a run in Finish (keeping its summary or recording "Pull request merged") and clears the activity; closed blocks with "PR closed without merge"; open changes nothing, as does an unreachable host. The dashboard does this for every run with a pull request, as does `jidoka pr wait`.
 
