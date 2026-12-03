@@ -958,6 +958,9 @@ fn reopen_milestone(
         .map_err(group_failure)
 }
 
+/// The longest commit id: 64 hex digits, a SHA-256 object id.
+const MAX_COMMIT_ID_LEN: usize = 64;
+
 /// A CI outcome `pr wait` saw, for the run to remember.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct CiOutcomeRequest {
@@ -977,7 +980,9 @@ fn record_ci_outcome(
         return Err(refusal);
     }
     let request = request.into_inner();
-    if request.head.len() > 64 || !request.head.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if request.head.len() > MAX_COMMIT_ID_LEN
+        || !request.head.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         return Err(HttpStatus::BadRequest);
     }
     match store.record_ci_outcome(id, &request.head, request.outcome) {

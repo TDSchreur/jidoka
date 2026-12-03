@@ -95,6 +95,7 @@ jidoka run advance <id> --summary finish="<what was completed>"
 - `--force --reason "<text>"` skips unmet gates and records "Forced advance from <stage>: <text>" as a run report. 
 - `--skip-ci --reason "<text>"` skips only the live CI check in Finish. It records `ci-skipped` with commit and reason, marks the CI gate bypassed and adds "Skipped CI check on <commit>: <text>" as a run report ([ADR-0026](adr/0026-skip-ci-skips-only-the-ci-gate.md)); not combinable with `--force`.
 - Finish completion needs a Finish summary and an open pull request whose head matches the worktree and whose CI passed or has no checks (GitHub or Azure DevOps; with no checks it waits through a 90-second discovery period).
+- `POST /api/runs/<id>/ci-outcome` takes `{head, outcome}`; the run adds stage and time ([ADR-0038](adr/0038-the-run-record-keeps-a-capped-list-of-ci-outcomes.md)).
 - `POST /api/runs/<id>/advance` accepts `summaries`, `activity`, `sessions`, `agent_homes`, and `force` or `skip_ci` (not together) with a `reason`.
 - Stage exits (Rework, outcome, gate evidence, forced reasons) show on the dashboard and in `run next`.
 

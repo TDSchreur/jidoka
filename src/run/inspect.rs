@@ -162,7 +162,9 @@ pub(crate) fn route_entries(
 pub(crate) fn ci_failures(run: &Run) -> usize {
     run.ci_outcomes
         .iter()
-        .filter(|seen| seen.outcome == crate::pr::wait::Outcome::Failed)
+        .filter(|seen| {
+            seen.stage == Stage::Finish && seen.outcome == crate::pr::wait::Outcome::Failed
+        })
         .count()
 }
 
@@ -1250,6 +1252,7 @@ mod tests {
     #[test]
     fn failed_ci_without_a_subagent_on_the_repair_route_says_repairs_stayed_on_the_coordinator() {
         let mut run = with_usage("tracked", &[("finish", "claude-haiku-4-5", true)]);
+        run.stage = Stage::Finish;
         let record = |run: &mut Run, head: &str, outcome| {
             crate::pr::wait::observe_ci(run, head, outcome, 1);
         };
