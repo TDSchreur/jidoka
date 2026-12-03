@@ -12,7 +12,7 @@ Read it with `jidoka run inspect <id> --json`. `model_routing` holds `agent` (`c
 - `agent` is not the agent you are running in;
 - `jidoka doctor` warned that the policy cannot apply here.
 
-Define is also not routed when the run's mode is `jidoka-fast`, or when the change is small (a clear, bounded request planned in the conversation, without a spec or tickets): routing costs more than it saves there. Finish is routed in every mode, because the cheaper model saves tokens on the pull request text. Build and Check are routed as above.
+Define routes only what can be handed off: fact-finding lookups in every mode, and spec and ticket writing when the run has them. A `jidoka-fast` run or a small change (a clear, bounded request planned in the conversation, without a spec or tickets) has no spec or tickets, so only its lookups are routed, and a run with no lookups has nothing to route. Finish is routed in every mode, because the cheaper model saves tokens on the pull request text. Build and Check are routed as above.
 
 ## Starting a routed agent
 
@@ -28,7 +28,7 @@ Define is also not routed when the run's mode is `jidoka-fast`, or when the chan
 
 ## Per Stage
 
-- **Define**: the interview (jidoka-grill-with-docs) stays with you, because it is a conversation with the user. Unless the run is `jidoka-fast` or the change is small, writing the spec, writing the tickets and fact-finding lookups in the code or docs run in agents on the define choice.
+- **Define**: the interview (jidoka-grill-with-docs) stays with you, because it is a conversation with the user. Fact-finding lookups in the code or docs run in agents on the define choice in every mode; so do writing the spec and writing the tickets, when the run has them (never in `jidoka-fast` or for a small change).
 - **Build**: each ticket runs in its own fresh agent on the build choice, one at a time in the run's worktree, following the workflow's build skill; so do a Rework's fixes. You still run the verification the workflow requires (or confirm the agent ran it on exactly this code) and update the run's tickets and Stage.
 - **Check**: tell `jidoka-code-review` the check choice, because its Standards and Spec sub-agents are the agents to route. Run `jidoka-security-review` on the check choice only when you start it as a separate agent the same way. Run inline in your own session, it uses your model: do not claim a switch for it.
 - **Finish**: an agent on the Finish choice writes the pull request description, and every CI repair goes to a fresh agent on the effective Build choice, even when that is your own model, because the agent's small context is what saves tokens. If a task is unrouted, keep it on the coordinator. You run `jidoka pr open`, `jidoka pr wait` and `jidoka pr sync` yourself.
@@ -40,7 +40,7 @@ When a Stage is not routed, do its work as the workflow says, without handing it
 Say what happened in each Stage summary, with one of these:
 
 - "Build agents ran on sonnet, effort low", when the Stage was routed and the agents ran as recorded.
-- "model routing not applied: <reason>", when the Stage is not routed for one of the reasons above (for Define, "model routing not applied: jidoka-fast" or "model routing not applied: small change"), or the host refused a setting.
+- "model routing not applied: <reason>", when the Stage is not routed for one of the reasons above (for Define with no lookup to route, "Define stayed on the session model: no lookups to route"), or the host refused a setting.
 - "model routing not applied: no listed model was accepted (<reason>)", when every entry failed (the host rejected each model, or on Copilot CLI each attempt ran another model) and the agents ran on the session's model; give the host's reason, such as the rejection message.
 - "model routing not applied: Copilot ran <actual> instead of <requested>", when the check on Copilot CLI above finds a silent fallback and no later entry is left to try.
 - "Build agents ran on <fallback model>, effort <effort> (<first model> was not available)", when a later entry was used.
