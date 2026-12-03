@@ -114,8 +114,10 @@ impl AdvanceRequest {
         if advanced.is_err()
             && let Some((head, outcome)) = seen.take()
         {
-            // The refusal is the result; a failed record must not replace it.
-            let _ = store.record_ci_outcome(id, &head, outcome);
+            // The refusal is the result; a failed record is only logged.
+            if let Err(error) = store.record_ci_outcome(id, &head, outcome) {
+                eprintln!("Could not record the CI outcome of run {id}: {error}");
+            }
         }
         advanced
     }

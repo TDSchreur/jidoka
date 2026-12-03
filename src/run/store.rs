@@ -18,8 +18,8 @@ struct Shared {
 ///
 /// The collector-owned fields, which gates never read and background collectors write meanwhile, are listed
 /// only here and blanked, so they cannot make a slow gate check fail spuriously: the Pull request status,
-/// Token usage, run reports, CI outcomes and the timestamps. A slow change applies its outcome to the stored run, so the
-/// values collected meanwhile are kept.
+/// Token usage, run reports, CI outcomes and the timestamps. A slow change applies its outcome to the
+/// stored run, so the values collected meanwhile are kept.
 fn gate_view(run: &Run) -> Result<Vec<u8>, String> {
     let mut view = run.clone();
     view.pr_status = None;

@@ -92,13 +92,14 @@ fn routing_section(
         let ci = (stage == Stage::Finish)
             .then_some(effective_build.as_ref())
             .flatten();
-        let requested = choice.or(ci);
+        let requested = displayed_choice(routing, stage, rework);
         let prior = routing
             .prior_choices
             .get(&stage)
             .filter(|choices| !choices.is_empty());
         if requested.is_some() || prior.is_some() {
-            let (observed, _) = observed_text(requested, stage, usage, routing, rework, ci_failed);
+            let (observed, _) =
+                observed_text(requested.as_ref(), stage, usage, routing, rework, ci_failed);
             out.push_str(&format!("          observed: {observed}\n"));
         }
         if let Some(prior) = prior {
@@ -113,6 +114,19 @@ fn routing_section(
         }
     }
     out
+}
+
+/// The route shown for `stage`: Finish without a route of its own shows the Build route that repairs CI.
+fn displayed_choice(
+    routing: &ModelRouting,
+    stage: Stage,
+    rework: Option<u32>,
+) -> Option<ModelChoice> {
+    routing.effective(stage, rework).or_else(|| {
+        (stage == Stage::Finish)
+            .then(|| routing.effective(Stage::Build, rework))
+            .flatten()
+    })
 }
 
 /// One routed stage for the dashboard: what was requested next to what the usage shows.
@@ -142,12 +156,7 @@ pub(crate) fn route_entries(
     Stage::ALL
         .into_iter()
         .filter_map(|stage| {
-            // Finish without a route of its own shows the Build route, like `routing_section`.
-            let choice = routing.effective(stage, rework).or_else(|| {
-                (stage == Stage::Finish)
-                    .then(|| routing.effective(Stage::Build, rework))
-                    .flatten()
-            })?;
+            let choice = displayed_choice(routing, stage, rework)?;
             let (observed, mismatch) =
                 observed_text(Some(&choice), stage, usage, routing, rework, ci_failed);
             Some(RouteEntry {
@@ -1305,7 +1314,6 @@ mod tests {
     fn a_build_only_policy_gives_finish_the_build_route_in_the_entries() {
         let run = with_usage("tracked", &[("finish", "claude-sonnet-5-5", true)]);
         let routing = run.model_routing.as_ref().unwrap();
-        assert!(routing.choice_for(Stage::Finish).is_none());
         let entries = route_entries(routing, run.usage.as_ref(), run.rework, 0);
         let finish = entries.iter().find(|e| e.stage == Stage::Finish).unwrap();
         assert_eq!(finish.model, "sonnet");
