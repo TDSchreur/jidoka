@@ -1,0 +1,3 @@
+# A failure that also fails on the base branch is not repaired
+
+`jidoka pr wait` says per failed check whether it also fails on the base branch (`base_result`: `failing`, `passing` or `unknown`). A check that fails on the base too and is unrelated to the change does not block the run and is not investigated or repaired; Finish ends with a pull request that says CI is red because of the base and is not ready. A repair is allowed only when the change is expected to fix the base failure, and the pull request says so. We rejected blocking the run, because the user cannot act on a failure the change did not cause, and investigating it, because it only spends coordinator context. An unknown result never counts as failing, so the agent investigates it as before.

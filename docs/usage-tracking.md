@@ -6,7 +6,7 @@ Jidoka reads the session logs your agents already write, to show what each run c
 
 The dashboard reads token counts from your agents' session logs and shows them per run, stage, model and ticket, with an estimated cost. It keeps only counts, identifiers, each call's reasoning effort and skill names ([runs](runs.md)): no conversation text, prompts, tool output or credentials.
 
-- `jidoka run stats <id>` prints the breakdown (stage, model, ticket; Rework and unticketed work in own rows), totals per model and what the figures do not cover. `--all` adds totals over all runs and names those left out.
+- `jidoka run stats <id>` prints the breakdown (stage, model, ticket; Rework and unticketed work in own rows), totals per model and what the figures do not cover. Fresh splits into Subagents and Coordinator (Fresh minus Subagents); `n/a` stays `n/a`. `--all` adds totals over all runs and names those left out.
 - The dashboard shows fresh tokens on a run's row and the breakdown per row, model (fresh tokens, cache reads, cost) and stage in its detail.
 
 **Figures.** Every agent is normalized to four counts:

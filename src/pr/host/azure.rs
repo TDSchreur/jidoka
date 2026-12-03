@@ -6,12 +6,12 @@
 //! Watching CI reads the live source branch ref instead (`AzurePr::live_head`), which shows a push at once.
 
 use super::{
-    Adapter, Head, Host, LOG_BYTES, LOG_LINES, MAX_LOGS, NewPr, OpenPr, Origin, ToolError,
-    ToolOutput, ToolProblem, Tools, encode_segment, excerpt, watch::Snapshot,
+    Adapter, Head, Host, LOG_BYTES, LOG_LINES, MAX_BASE_LOOKUPS, MAX_LOGS, NewPr, OpenPr, Origin,
+    ToolError, ToolOutput, ToolProblem, Tools, encode_segment, excerpt, watch::Snapshot,
 };
 use crate::{
     pr::state::PrState,
-    pr::wait::{BaseState, CheckResult, Failure},
+    pr::wait::{BaseResult, BaseState, CheckResult, Failure},
 };
 use serde_json::Value;
 use std::{
@@ -89,24 +89,31 @@ impl Adapter for Azure {
         })
     }
 
-    fn failures(&self, tools: &dyn Tools, checks: &[CheckResult]) -> Vec<Failure> {
+    fn failures(&self, tools: &dyn Tools, url: &str, checks: &[CheckResult]) -> Vec<Failure> {
         let mut fetched = Vec::new();
+        let mut base = BaseLookup::new(url);
         checks
             .iter()
             .filter(|check| check.bucket == "fail")
             .map(|check| {
                 let mut text = None;
+                let build = Build::from_link(&check.link);
                 if fetched.len() < MAX_LOGS
                     && !fetched.contains(&check.link.as_str())
-                    && let Some(build) = Build::from_link(&check.link)
+                    && let Some(build) = &build
                 {
                     fetched.push(check.link.as_str());
                     // Log access is optional. A missing log still leaves the failed check and its link.
                     text = build.failed_excerpt(tools);
                 }
+                // Only a build policy has a pipeline to compare; a posted status has none.
+                let base_result = build.as_ref().map_or(BaseResult::Unknown, |build| {
+                    base.result(tools, &check.link, build)
+                });
                 Failure {
                     name: check.name.clone(),
                     link: check.link.clone(),
+                    base_result,
                     excerpt: text,
                 }
             })
@@ -135,6 +142,44 @@ impl Adapter for Azure {
         pr: &NewPr,
     ) -> Result<String, ToolProblem> {
         create(tools, repo_of(origin)?, pr)
+    }
+}
+
+/// Looks up how the pipelines of failed builds fare on the pull request's target branch, with at most
+/// `MAX_BASE_LOOKUPS` pipelines asked for and each build link asked for once.
+struct BaseLookup<'a> {
+    url: &'a str,
+    /// The target branch, read on the first lookup; `Some(None)` when it could not be read.
+    target: Option<Option<String>>,
+    by_link: BTreeMap<String, BaseResult>,
+}
+
+impl<'a> BaseLookup<'a> {
+    fn new(url: &'a str) -> Self {
+        Self {
+            url,
+            target: None,
+            by_link: BTreeMap::new(),
+        }
+    }
+
+    fn result(&mut self, tools: &dyn Tools, link: &str, build: &Build) -> BaseResult {
+        if let Some(result) = self.by_link.get(link) {
+            return *result;
+        }
+        if self.by_link.len() >= MAX_BASE_LOOKUPS {
+            return BaseResult::Unknown;
+        }
+        let url = self.url;
+        let target = self.target.get_or_insert_with(|| {
+            let data = AzurePr::parse(url).ok()?.fetch(tools).ok()?;
+            data["targetRefName"].as_str().map(str::to_string)
+        });
+        let result = target.as_deref().map_or(BaseResult::Unknown, |target| {
+            build.base_result(tools, target)
+        });
+        self.by_link.insert(link.to_string(), result);
+        result
     }
 }
 
@@ -202,6 +247,52 @@ impl<'a> Build<'a> {
             ],
         )?;
         read_log_excerpt(&path)
+    }
+
+    /// The result of the latest finished run of this build's pipeline on `target` (a ref such as
+    /// `refs/heads/main`). A lookup that fails, or a run that neither succeeded nor failed, is `Unknown`.
+    fn base_result(&self, tools: &dyn Tools, target: &str) -> BaseResult {
+        let Some(definition) = self
+            .invoke_json(tools, "builds")
+            .and_then(|build| build["definition"]["id"].as_u64())
+            .filter(|id| *id > 0)
+        else {
+            return BaseResult::Unknown;
+        };
+        let definition = definition.to_string();
+        let runs = az_json(
+            tools,
+            &[
+                "pipelines",
+                "runs",
+                "list",
+                "--organization",
+                self.org,
+                "--project",
+                &self.project,
+                "--pipeline-ids",
+                &definition,
+                "--branch",
+                target,
+                "--query-order",
+                "QueueTimeDesc",
+                "--top",
+                "1",
+                "--output",
+                "json",
+                "--detect",
+                "false",
+            ],
+        );
+        match runs
+            .ok()
+            .and_then(|runs| runs[0]["result"].as_str().map(str::to_string))
+            .as_deref()
+        {
+            Some("succeeded") => BaseResult::Passing,
+            Some("failed") => BaseResult::Failing,
+            _ => BaseResult::Unknown,
+        }
     }
 
     /// Reads a Build API response that Azure returns as JSON.
@@ -1367,6 +1458,7 @@ fn az_parsed(args: &[&str], result: Result<ToolOutput, ToolError>) -> Result<Val
         ["repos", "pr", "policy", "list", ..] => "list pull request policies",
         ["repos", "ref", "list", ..] => "read the source branch",
         ["pipelines", "runs", "show", ..] => "read the policy build",
+        ["pipelines", "runs", "list", ..] => "read the pipeline runs on the base branch",
         ["devops", "invoke", ..] => "read pull request checks",
         _ => "read Azure DevOps",
     };

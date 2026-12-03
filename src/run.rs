@@ -68,6 +68,8 @@ const KEEP_SESSIONS: usize = 100;
 pub(crate) const MAX_MARKS: usize = 1000;
 /// Blocked and resumed events kept per run, so a run that blocks over and over cannot grow its record without bound.
 pub(crate) const MAX_EVENTS: usize = 1000;
+/// CI outcomes kept per run; a run that fails CI more often than this is long past needing a count.
+pub(crate) const MAX_CI_OUTCOMES: usize = 100;
 /// Longest title, ticket title, ticket report or run report, in bytes: enough for a sentence or two that still fits
 /// a dashboard card.
 pub(crate) const MAX_TEXT_BYTES: usize = 500;
@@ -163,6 +165,9 @@ pub(crate) struct Run {
     /// When the run was blocked and resumed, oldest first. Separate from the timeline, so passes and usage are unaffected.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) events: Vec<RunEvent>,
+    /// The CI outcomes `pr wait` and the CI gate saw, oldest first, so `inspect` can tell whether CI repairs ran.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) ci_outcomes: Vec<CiObservation>,
     /// When the run was marked done; usage after that is not the run's.
     #[serde(default)]
     pub(crate) finished_at: Option<u64>,
@@ -381,6 +386,15 @@ pub(crate) struct RunEvent {
     pub(crate) reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) source: Option<LifecycleSource>,
+}
+
+/// A CI outcome seen on one head commit, with the stage the run was in and when.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct CiObservation {
+    pub(crate) at: u64,
+    pub(crate) stage: Stage,
+    pub(crate) head: String,
+    pub(crate) outcome: crate::pr::wait::Outcome,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

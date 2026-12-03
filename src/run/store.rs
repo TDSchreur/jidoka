@@ -189,6 +189,7 @@ impl RunStore {
             summaries: BTreeMap::new(),
             timeline: Vec::new(),
             events: Vec::new(),
+            ci_outcomes: Vec::new(),
             finished_at: None,
             completion: None,
             sessions: new.session.into_iter().collect(),
@@ -696,6 +697,24 @@ impl RunStore {
             Ok(Edit::Save)
         })
         .map(|_| ())
+    }
+
+    /// Records a CI outcome the run saw on `head`. Returns false when the run does not exist.
+    pub(crate) fn record_ci_outcome(
+        &self,
+        id: &str,
+        head: &str,
+        outcome: crate::pr::wait::Outcome,
+    ) -> io::Result<bool> {
+        let at = updated_now()?;
+        let found = self.collect(id, |run| {
+            Ok(if crate::pr::wait::observe_ci(run, head, outcome, at) {
+                Edit::Save
+            } else {
+                Edit::Skip
+            })
+        })?;
+        Ok(found.is_some())
     }
 
     /// Records a host result and its run transition together, only for the current pull request.

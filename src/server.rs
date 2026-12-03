@@ -958,6 +958,40 @@ fn reopen_milestone(
         .map_err(group_failure)
 }
 
+/// The longest commit id: 64 hex digits, a SHA-256 object id.
+const MAX_COMMIT_ID_LEN: usize = 64;
+
+/// A CI outcome `pr wait` saw, for the run to remember.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct CiOutcomeRequest {
+    pub(crate) head: String,
+    pub(crate) outcome: pr::wait::Outcome,
+}
+
+/// Records a CI outcome on the run. The run adds the stage and the time.
+#[rocket::post("/api/runs/<id>/ci-outcome", data = "<request>")]
+fn record_ci_outcome(
+    request_security: Security,
+    id: &str,
+    request: Json<CiOutcomeRequest>,
+    store: &State<RunStore>,
+) -> Result<(), HttpStatus> {
+    if let Some(refusal) = request_security.post_refusal() {
+        return Err(refusal);
+    }
+    let request = request.into_inner();
+    if request.head.len() > MAX_COMMIT_ID_LEN
+        || !request.head.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(HttpStatus::BadRequest);
+    }
+    match store.record_ci_outcome(id, &request.head, request.outcome) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(HttpStatus::NotFound),
+        Err(_) => Err(HttpStatus::InternalServerError),
+    }
+}
+
 /// Stores a CLI host result and its transition, if the pull request still matches.
 #[rocket::post("/api/runs/<id>/pr-status", data = "<status>")]
 fn record_pr_status(
@@ -1158,6 +1192,7 @@ fn build_rocket_with_tokens(
                 advance_run,
                 sync_run,
                 record_pr_status,
+                record_ci_outcome,
                 delete_run,
                 list_groups,
                 get_group,

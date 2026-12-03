@@ -430,7 +430,7 @@ fn rework_and_finish_use_effective_build_for_each_host() {
             let next = build(&finishing).unwrap();
             assert!(next.model.is_none());
             assert_eq!(next.ci_model.unwrap().effort.as_deref(), Some(expected));
-            assert!(next.instructions.contains("CI diagnosis"));
+            assert!(next.instructions.contains("every CI repair"));
         }
     }
 }

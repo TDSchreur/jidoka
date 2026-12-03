@@ -60,7 +60,12 @@ pub(super) fn detail(run: &Run, git: &dyn Git) -> serde_json::Result<serde_json:
         run: summary(run)?,
         model_route: run.model_routing.as_ref().map(|routing| ModelRoute {
             agent: routing.agent,
-            stages: inspect::route_entries(routing, run.usage.as_ref(), run.rework),
+            stages: inspect::route_entries(
+                routing,
+                run.usage.as_ref(),
+                run.rework,
+                inspect::ci_failures(run),
+            ),
         }),
         recorded_skipped_checks: recorded.as_ref().map(|skips| skips.checks),
         recorded_skipped_rework: recorded.map(|skips| skips.rework),
