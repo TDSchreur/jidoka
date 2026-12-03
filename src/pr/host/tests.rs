@@ -1519,30 +1519,7 @@ fn azure_watch_reports_a_bounded_failed_task_log_and_keeps_checks_without_logs()
         crate::pr::wait::render(&waited).contains("compiler exited with code 1"),
         "text output did not show the failed task log"
     );
-    // Builds 42 and 44 have a pipeline run on the base; 43 cannot be read, 45 is past the lookup cap,
-    // and a posted status has no pipeline.
-    assert_eq!(
-        failures
-            .iter()
-            .map(|failure| failure.base_result)
-            .collect::<Vec<_>>(),
-        [
-            BaseResult::Failing,
-            BaseResult::Failing,
-            BaseResult::Unknown,
-            BaseResult::Passing,
-            BaseResult::Unknown,
-            BaseResult::Unknown
-        ]
-    );
     let calls = tools.calls.borrow();
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|call| call.starts_with("az pipelines runs list"))
-            .count(),
-        2
-    );
     assert_eq!(
         calls
             .iter()
@@ -1651,6 +1628,45 @@ fn a_failed_base_lookup_leaves_the_outcome_and_gives_unknown() {
             .failures
             .iter()
             .all(|failure| failure.base_result == BaseResult::Unknown)
+    );
+}
+
+#[test]
+fn azure_wait_compares_build_failures_with_the_latest_pipeline_run_on_the_target_branch() {
+    let tools = failed_azure_watch_tools();
+    let waited = Hosts::new(&tools)
+        .watch(
+            AZURE_PR,
+            &Options::default(),
+            &ImmediateClock,
+            &mut |_| {},
+            &mut |_| {},
+        )
+        .unwrap();
+    // Builds 42 and 44 have a pipeline run on the base; 43 cannot be read, 45 is past the lookup cap,
+    // and a posted status has no pipeline.
+    assert_eq!(
+        waited
+            .failures
+            .iter()
+            .map(|failure| failure.base_result)
+            .collect::<Vec<_>>(),
+        [
+            BaseResult::Failing,
+            BaseResult::Failing,
+            BaseResult::Unknown,
+            BaseResult::Passing,
+            BaseResult::Unknown,
+            BaseResult::Unknown
+        ]
+    );
+    let calls = tools.calls.borrow();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("az pipelines runs list"))
+            .count(),
+        2
     );
 }
 
