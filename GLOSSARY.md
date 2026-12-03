@@ -36,7 +36,7 @@
 
 **Coordinator**: The agent session that carries a run through its Stages. It talks with the user, records the run, hands routed work to other agents and checks what they return. Do not call it the coordinating session or the main agent.
 
-**Small change**: A small, clear request planned in the conversation, without a spec or tickets. Its Define stays with the Coordinator instead of being routed, as it does in `jidoka-fast`.
+**Small change**: A small, clear request planned in the conversation, without a spec or tickets. Its Define has no spec or tickets to route, as in `jidoka-fast`; only fact-finding lookups are routed.
 
 **Model routing policy**: The user-owned file that describes model routing: for each agent (Claude Code, Codex, Copilot CLI), a model and optional effort per Stage. A Stage left out keeps the session's model. A run starts in one agent and records only that agent's part. Jidoka reads the file once, when a run starts.
 
