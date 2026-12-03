@@ -29,6 +29,8 @@ Run `jidoka pr wait <run-id>`. It follows the checks of the pull request's curre
 
 Exit status 1 is a problem with the tools or the run (no `gh` or `az`, not signed in, no network, no pull request recorded); its message says what to do. It also says whether the branch is up to date, behind its base or in conflict. It never merges, pushes or updates the branch, and `passed` does not mark Finish done. On `not-open` it brings the run in line with the pull request, as `jidoka run sync <run-id>` does: a merged pull request clears the activity and marks Finish done; a closed one clears it and blocks the run with the reason "PR closed without merge". The dashboard does the same within about a minute, and its "Check PR" button at once. `--fail-fast` gives `failed` as soon as one check fails.
 
+The command blocks until the checks end, so run it with a tool timeout longer than its `--timeout`, or in the background, and wait for its completion. Never restart or poll it: each restart or poll is a full-context request. A host tool that cuts commands off sooner (Claude Code's Bash tool stops after 10 minutes at most; run it with `run_in_background` there, and with an async shell and its completion notification on Copilot CLI or a longer tool timeout on Codex) needs the background form.
+
 ### Keeping the branch current
 
 A base branch that requires up-to-date branches refuses a stale pull request even when CI is green, and another pull request may land while yours is open. Check before you push, and again each time a CI watch ends or a check fails, with `jidoka pr sync <run-id> --base <base>`. It fetches the base, checks that the worktree is clean and on the recorded branch, and reports one outcome:
@@ -46,7 +48,7 @@ Whenever you add to the branch, to resolve a conflict or fix CI, make a new comm
 
 ### When CI fails
 
-On `failed`, use the effective Build route shown for CI repairs (or the coordinator when CI repairs are not routed). Read the failure details it printed (fetch the full log only when the excerpt is not enough), fix the cause in a new commit on the same branch, run `jidoka run gate <run-id> verified` before pushing (the full verification, not just the failing check), push, note it with a milestone update, and run `jidoka pr wait` again; repeat until CI is green. CI fixes are not Reworks.
+On `failed`, read the failure details it printed (`jidoka pr wait --json` has them as data). When `jidoka run next` shows a CI repair model (the effective Build route), hand every repair to a fresh agent on that route, even when it is the coordinator's own model: the point is the agent's small, fresh context, because each repair request in the coordinator's long context re-reads all of it and triggers compactions. Give the agent the worktree, the failures, the spec or plan by path or URL (it reads it itself) and the workflow's build skill. It fixes the cause in a new commit on the same branch and reports back. As with Build tickets, you then run `jidoka run gate <run-id> verified` (the full verification, not just the failing check) or confirm it ran on exactly that commit, push, note it with a milestone update, and run `jidoka pr wait` again; repeat until CI is green. When no CI repair model is shown, do the repair yourself the same way. CI fixes are not Reworks. `jidoka pr open`, `jidoka pr wait` and `jidoka pr sync` always stay with you.
 
 - After `head-changed`, run it again.
 - For `cancelled` or `timeout`, look at the checks it lists; if the cause is not something you can fix, treat it as a failure you cannot fix.

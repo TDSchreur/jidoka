@@ -1,1 +1,1 @@
-Finish: route PR text using Finish's model and CI diagnosis and repairs using the displayed CI repair model (effective Build). If either task is not routed, keep that task on the coordinator. The coordinator opens the PR and watches and syncs CI.
+Finish: route PR text using Finish's model. When a CI repair model is displayed (effective Build), every CI repair goes to a fresh agent on it, even when it is the coordinator's own model; with none displayed, the coordinator repairs. The coordinator always opens the PR, watches and syncs CI.
