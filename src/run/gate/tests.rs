@@ -29,7 +29,7 @@ fn record_on(run: &mut Run, gate: Record, git: &dyn Git) -> Result<(), String> {
 
 /// Leaves the Stage of a run value once its exit gates pass, as the store does with the exit.
 fn advance_on(run: &mut Run, git: &dyn Git, tool: &dyn PrHost) -> Result<(), String> {
-    let exit = accepted_exit(run, git, tool)?;
+    let exit = accepted_exit(run, git, tool, &Cell::new(None))?;
     run.leave(exit, 1)
 }
 
@@ -40,7 +40,7 @@ fn advance_stored(
     tool: &dyn PrHost,
 ) -> Result<(), String> {
     store.advance("1", AdvanceMetadata::default(), |run| {
-        accepted_exit(run, git, tool)
+        accepted_exit(run, git, tool, &Cell::new(None))
     })
 }
 
@@ -631,6 +631,28 @@ fn finish_checks_pr_state_ci_and_head() {
     advance_on(&mut run, &git, &host()).unwrap();
     assert_eq!(run.status, RunStatus::Done);
 }
+#[test]
+fn a_gate_that_sees_failed_ci_first_records_it_even_though_it_refuses() {
+    let git = FakeGit(RefCell::new("abc1234".into()));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("runs.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&vec![run(Stage::Finish)]).unwrap(),
+    )
+    .unwrap();
+    let store = crate::run::RunStore::open(&path).unwrap();
+    let error = AdvanceRequest::default()
+        .advance(&store, "1", &git, &host().with_ci(Outcome::Failed))
+        .unwrap_err();
+    assert!(error.contains("Failed"), "{error}");
+    let saved = store.get("1").unwrap().unwrap();
+    assert_eq!(saved.stage, Stage::Finish);
+    assert_eq!(saved.ci_outcomes.len(), 1);
+    assert_eq!(saved.ci_outcomes[0].head, "abc1234");
+    assert_eq!(saved.ci_outcomes[0].outcome, Outcome::Failed);
+}
+
 #[test]
 fn review_modes_verify_the_final_commit_after_review_and_rework() {
     let git = FakeGit(RefCell::new("abc1234".into()));

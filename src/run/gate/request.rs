@@ -12,7 +12,7 @@ use crate::{
     stages::Gate,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{cell::Cell, collections::BTreeMap};
 
 /// A gate result as an agent reports it with `jidoka run gate`.
 #[derive(Deserialize, Serialize)]
@@ -104,11 +104,20 @@ impl AdvanceRequest {
             sessions: self.sessions,
             agent_homes: self.agent_homes,
         };
-        store.advance(id, metadata, |run| match overridden {
+        let seen = Cell::new(None);
+        let advanced = store.advance(id, metadata, |run| match overridden {
             Some(reason) if force => Ok(Exit::Override { reason }),
             Some(reason) if skip_ci => super::exit_with(run, git, super::CiCheck::Skip(&reason)),
-            _ => super::accepted_exit(run, git, host),
-        })
+            _ => super::accepted_exit(run, git, host, &seen),
+        });
+        // A refused advance leaves the run unchanged, so the verdict the gate saw is recorded here.
+        if advanced.is_err()
+            && let Some((head, outcome)) = seen.take()
+        {
+            // The refusal is the result; a failed record must not replace it.
+            let _ = store.record_ci_outcome(id, &head, outcome);
+        }
+        advanced
     }
 
     /// The reason for a forced advance or a skipped CI check, or `None` for a normal advance.

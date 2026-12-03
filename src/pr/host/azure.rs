@@ -145,8 +145,9 @@ impl Adapter for Azure {
     }
 }
 
-/// Looks up how the pipelines of failed builds fare on the pull request's target branch, with at most
-/// `MAX_BASE_LOOKUPS` pipelines asked for and each build link asked for once.
+/// Looks up how failed builds' pipelines fare on the target branch.
+///
+/// At most `MAX_BASE_LOOKUPS` pipelines are asked for, and each build link once.
 struct BaseLookup<'a> {
     url: &'a str,
     /// The target branch, read on the first lookup; `Some(None)` when it could not be read.
@@ -249,8 +250,9 @@ impl<'a> Build<'a> {
         read_log_excerpt(&path)
     }
 
-    /// The result of the latest finished run of this build's pipeline on `target` (a ref such as
-    /// `refs/heads/main`). A lookup that fails, or a run that neither succeeded nor failed, is `Unknown`.
+    /// The result of the pipeline's latest finished run on `target`, a ref such as `refs/heads/main`.
+    ///
+    /// A lookup that fails, or a run that neither succeeded nor failed, is `Unknown`.
     fn base_result(&self, tools: &dyn Tools, target: &str) -> BaseResult {
         let Some(definition) = self
             .invoke_json(tools, "builds")

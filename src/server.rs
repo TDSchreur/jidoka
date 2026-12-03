@@ -988,7 +988,10 @@ fn record_ci_outcome(
     match store.record_ci_outcome(id, &request.head, request.outcome) {
         Ok(true) => Ok(()),
         Ok(false) => Err(HttpStatus::NotFound),
-        Err(_) => Err(HttpStatus::InternalServerError),
+        Err(error) => {
+            eprintln!("Could not record the CI outcome of run {id}: {error}");
+            Err(HttpStatus::InternalServerError)
+        }
     }
 }
 

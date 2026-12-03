@@ -35,6 +35,7 @@ use crate::{
     stages::Gate,
 };
 use local::LocalAssessment;
+use std::cell::Cell;
 
 /// The remedy `advance` names for this gate, which fails either on open Findings or on no recorded pass.
 const RECORD_OR_RESOLVE_FINDINGS: &str = "record `jidoka run gate <id> no-actionable-findings pass` once no Finding is open; resolve open Findings with `jidoka run update <id> --finding-status <finding-id>=<fixed|dismissed|deferred>[:<reason>]` or start it with `jidoka run rework`";
@@ -45,16 +46,35 @@ const RECORD_OR_RESOLVE_FINDINGS: &str = "record `jidoka run gate <id> no-action
 ///
 /// # Errors
 ///
-/// Returns a message naming each failing gate and its remedy, or why CI has not passed.
-fn accepted_exit(run: &Run, git: &dyn Git, host: &dyn PrHost) -> Result<Exit, String> {
-    exit_with(run, git, CiCheck::Live(host))
+/// Returns a message naming each failing gate and its remedy, or why CI has not passed. `ci_seen` receives
+/// what the live check saw.
+fn accepted_exit(
+    run: &Run,
+    git: &dyn Git,
+    host: &dyn PrHost,
+    ci_seen: &Cell<Option<CiSeen>>,
+) -> Result<Exit, String> {
+    exit_with(
+        run,
+        git,
+        CiCheck::Live {
+            host,
+            seen: ci_seen,
+        },
+    )
 }
+
+/// The head and CI outcome the live check saw, left for the caller to record even when the gate refuses.
+type CiSeen = (String, crate::pr::wait::Outcome);
 
 /// How an exit from Finish settles the CI gate.
 #[derive(Clone, Copy)]
 enum CiCheck<'a> {
     /// Check the pull request's CI live.
-    Live(&'a dyn PrHost),
+    Live {
+        host: &'a dyn PrHost,
+        seen: &'a Cell<Option<CiSeen>>,
+    },
     /// Skip only the CI gate, for the given reason; every other gate still applies.
     Skip(&'a str),
 }
@@ -97,8 +117,8 @@ fn exit_with(run: &Run, git: &dyn Git, ci_check: CiCheck) -> Result<Exit, String
             reason: reason.to_owned(),
         });
     }
-    let ci = if let (true, CiCheck::Live(host)) = (has_ci_gate, ci_check) {
-        let ci = ci::ci_passed(run, git, host).map_err(|reason| {
+    let ci = if let (true, CiCheck::Live { host, seen }) = (has_ci_gate, ci_check) {
+        let ci = ci::ci_passed(run, git, host, seen).map_err(|reason| {
             format!(
                 "Cannot advance:\n{}",
                 gate_failure(run, Gate::CiPassed, &reason)
