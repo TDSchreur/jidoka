@@ -11,7 +11,7 @@ pub(crate) trait Clock {
     fn sleep(&self, duration: Duration);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Outcome {
     Passed,
@@ -288,11 +288,41 @@ pub(crate) fn render(waited: &Waited) -> String {
     out
 }
 
+/// Whether `outcome` is a verdict of CI itself, as opposed to a wait that ended without one.
+pub(crate) fn is_ci_verdict(outcome: Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Passed | Outcome::Failed | Outcome::Cancelled | Outcome::NoCi
+    )
+}
+
+/// Adds the CI outcome seen on `head` to `run`, at most once in a row for the same head and outcome, so
+/// polling does not count one failure twice. Returns whether the run changed. `pr wait` and the CI gate both
+/// record through here.
+pub(crate) fn observe_ci(run: &mut crate::run::Run, head: &str, outcome: Outcome, at: u64) -> bool {
+    let repeat = run
+        .ci_outcomes
+        .last()
+        .is_some_and(|last| last.head == head && last.outcome == outcome);
+    if !is_ci_verdict(outcome) || repeat || run.ci_outcomes.len() >= crate::run::MAX_CI_OUTCOMES {
+        return false;
+    }
+    run.ci_outcomes.push(crate::run::CiObservation {
+        at,
+        stage: run.stage,
+        head: head.to_owned(),
+        outcome,
+    });
+    true
+}
+
 /// Where `pr wait` records what it sees: the Jidoka server, or a fake in tests.
 ///
-/// It records the run's activity, and the state of a pull request that is no longer open.
+/// It records the run's activity, the CI outcome, and the state of a pull request that is no longer open.
 pub(crate) trait WaitRecorder: crate::pr::state::PrStateRecorder {
     fn activity(&self, id: &str, text: &str) -> Result<(), String>;
+    /// Records the CI outcome seen on `head`.
+    fn ci_outcome(&self, id: &str, head: &str, outcome: Outcome) -> Result<(), String>;
 }
 
 /// Watches the CI of the pull request of `run` on `host`.
@@ -330,6 +360,11 @@ pub(crate) fn wait(
             (progress.borrow_mut())(text);
         })
         .map_err(|problem| problem.0)?;
+    if is_ci_verdict(waited.outcome)
+        && let Err(error) = recorder.ci_outcome(id, &waited.head, waited.outcome)
+    {
+        (progress.borrow_mut())(&format!("The CI outcome could not be recorded: {error}"));
+    }
     if waited.outcome == Outcome::NotOpen {
         // The wait only reports that the pull request is gone; the run follows what happened to it.
         let checked_at = crate::run::updated_now().map_err(|error| error.to_string())?;

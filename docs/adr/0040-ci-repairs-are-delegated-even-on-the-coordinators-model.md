@@ -1,0 +1,3 @@
+# CI repairs are delegated even on the coordinator's model
+
+When the run shows a CI repair route (the effective Build route), every failed CI outcome goes to a fresh agent on that route, even when the route is the coordinator's own model. The point is the fresh agent's small context: a repair on the coordinator re-reads the coordinator's long history on every request and triggers compactions, which made Finish about half the cost of the run in [#692](https://github.com/TDSchreur/jidoka/issues/692). The coordinator still opens the pull request, watches and syncs CI, runs the verified gate and pushes. Unrouted repairs stay on the coordinator. `inspect` marks Finish when CI failed and no subagent ran the repair route.
