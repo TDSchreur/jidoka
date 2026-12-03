@@ -196,8 +196,14 @@ fn repo_place(place: &str) -> Option<(&str, &str, &str)> {
     Some((host, owner, repo))
 }
 
-/// What the checks and statuses of the base branch's head commit say, by name. `None` when neither could
-/// be read.
+/// How many check runs and commit statuses of the base branch are read, one page of each.
+///
+/// A base branch with more checks than this is truncated, and the checks beyond it give `Unknown`.
+const BASE_PAGE_SIZE: usize = 100;
+
+/// What the base branch's head commit checks and statuses say, by name.
+///
+/// `None` when neither could be read. At most [`BASE_PAGE_SIZE`] of each are read.
 fn base_results(tools: &dyn Tools, url: &str) -> Option<Vec<(String, BaseResult)>> {
     let pull_request = pull_request(url)?;
     let rest = pull_request
@@ -214,7 +220,8 @@ fn base_results(tools: &dyn Tools, url: &str) -> Option<Vec<(String, BaseResult)
         .collect::<Vec<_>>()
         .join("/");
     let api = |what: &str| {
-        let path = format!("repos/{owner}/{repo}/commits/{commit}/{what}?per_page=100");
+        let path =
+            format!("repos/{owner}/{repo}/commits/{commit}/{what}?per_page={BASE_PAGE_SIZE}");
         let mut args = vec!["api"];
         if host != "github.com" {
             args.extend(["--hostname", host]);
@@ -258,8 +265,9 @@ fn base_results(tools: &dyn Tools, url: &str) -> Option<Vec<(String, BaseResult)
     Some(results)
 }
 
-/// The result of the check called `name` on the base branch; `Unknown` without a match or when the matches
-/// disagree.
+/// The result of the check called `name` on the base branch.
+///
+/// `Unknown` without a match or when the matches disagree.
 fn base_result_of(base: &Option<Vec<(String, BaseResult)>>, name: &str) -> BaseResult {
     let mut found = base
         .iter()

@@ -1605,6 +1605,7 @@ fn github_wait_says_whether_failed_checks_also_fail_on_the_base() {
         "{text}"
     );
     assert!(text.contains("lint passes on the base branch."), "{text}");
+    assert!(text.contains("other: base result unknown."), "{text}");
     let calls = tools.calls.borrow();
     assert!(
         calls.contains(&"gh api repos/o/r/commits/release/1.0/check-runs?per_page=100".to_string()),

@@ -92,13 +92,14 @@ fn routing_section(
         let ci = (stage == Stage::Finish)
             .then_some(effective_build.as_ref())
             .flatten();
-        let requested = choice.or(ci);
+        let requested = displayed_choice(routing, stage, rework);
         let prior = routing
             .prior_choices
             .get(&stage)
             .filter(|choices| !choices.is_empty());
         if requested.is_some() || prior.is_some() {
-            let (observed, _) = observed_text(requested, stage, usage, routing, rework, ci_failed);
+            let (observed, _) =
+                observed_text(requested.as_ref(), stage, usage, routing, rework, ci_failed);
             out.push_str(&format!("          observed: {observed}\n"));
         }
         if let Some(prior) = prior {
@@ -113,6 +114,19 @@ fn routing_section(
         }
     }
     out
+}
+
+/// The route shown for `stage`: Finish without a route of its own shows the Build route that repairs CI.
+fn displayed_choice(
+    routing: &ModelRouting,
+    stage: Stage,
+    rework: Option<u32>,
+) -> Option<ModelChoice> {
+    routing.effective(stage, rework).or_else(|| {
+        (stage == Stage::Finish)
+            .then(|| routing.effective(Stage::Build, rework))
+            .flatten()
+    })
 }
 
 /// One routed stage for the dashboard: what was requested next to what the usage shows.
@@ -142,7 +156,7 @@ pub(crate) fn route_entries(
     Stage::ALL
         .into_iter()
         .filter_map(|stage| {
-            let choice = routing.effective(stage, rework)?;
+            let choice = displayed_choice(routing, stage, rework)?;
             let (observed, mismatch) =
                 observed_text(Some(&choice), stage, usage, routing, rework, ci_failed);
             Some(RouteEntry {
@@ -294,7 +308,20 @@ fn observed_text(
     } else {
         ""
     };
-    let repairs = routing
+    let repairs = repairs_note(routing, stage, rework, ci_failed, &seen, partial);
+    (format!("{list}; {verdict}{by_design}{repairs}"), mismatch)
+}
+
+/// What failed CI says about the repairs at Finish: they were not seen on the CI repair route.
+fn repairs_note(
+    routing: &ModelRouting,
+    stage: Stage,
+    rework: Option<u32>,
+    ci_failed: usize,
+    seen: &[Seen],
+    partial: bool,
+) -> String {
+    routing
         .effective(Stage::Build, rework)
         .filter(|repair| {
             stage == Stage::Finish
@@ -307,12 +334,17 @@ fn observed_text(
                 })
         })
         .map_or_else(String::new, |repair| {
+            // Partial usage may lack the repairing subagent, so it cannot say who repaired.
+            let who = if partial {
+                " (usage is partial)"
+            } else {
+                ", so repairs stayed on the coordinator"
+            };
             format!(
-                "; CI failed {ci_failed}×; the CI repair route ({}) was not seen in a subagent, so repairs stayed on the coordinator",
+                "; CI failed {ci_failed}×; the CI repair route ({}) was not seen in a subagent{who}",
                 choice_text(&repair)
             )
-        });
-    (format!("{list}; {verdict}{by_design}{repairs}"), mismatch)
+        })
 }
 
 /// Aggregate usage cannot establish which assignment or effort each subagent used.
@@ -974,7 +1006,7 @@ mod tests {
         let routing = run.model_routing.as_ref().unwrap();
         let entries = route_entries(routing, run.usage.as_ref(), run.rework, 0);
         let stages: Vec<_> = entries.iter().map(|e| e.stage.name()).collect();
-        assert_eq!(stages, ["build", "check"]);
+        assert_eq!(stages, ["build", "check", "finish"]);
         assert!(!entries[0].mismatch && !entries[0].overridden);
         assert_eq!(entries[1].effort.as_deref(), Some("high"));
         assert!(entries[1].mismatch);
@@ -1263,8 +1295,29 @@ mod tests {
             text.contains("CI failed 2×; the CI repair route (sonnet) was not seen in a subagent"),
             "{text}"
         );
+        assert!(
+            text.contains("so repairs stayed on the coordinator"),
+            "{text}"
+        );
+        run.usage.as_mut().unwrap().status = UsageStatus::Partial;
+        let text = render(&run);
+        assert!(
+            text.contains("was not seen in a subagent (usage is partial)")
+                && !text.contains("repairs stayed"),
+            "{text}"
+        );
         run.usage.as_mut().unwrap().rows[0].model = "claude-sonnet-5-5".into();
         assert!(!render(&run).contains("CI failed"), "{text}");
+    }
+
+    #[test]
+    fn a_build_only_policy_gives_finish_the_build_route_in_the_entries() {
+        let run = with_usage("tracked", &[("finish", "claude-sonnet-5-5", true)]);
+        let routing = run.model_routing.as_ref().unwrap();
+        let entries = route_entries(routing, run.usage.as_ref(), run.rework, 0);
+        let finish = entries.iter().find(|e| e.stage == Stage::Finish).unwrap();
+        assert_eq!(finish.model, "sonnet");
+        assert!(!finish.overridden && !finish.mismatch);
     }
 
     #[test]

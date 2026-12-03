@@ -262,7 +262,10 @@ pub(crate) fn render(waited: &Waited) -> String {
                 "  {} passes on the base branch.\n",
                 shown(&failure.name)
             )),
-            BaseResult::Unknown => {}
+            BaseResult::Unknown => out.push_str(&format!(
+                "  {}: base result unknown.\n",
+                shown(&failure.name)
+            )),
         }
         if let Some(text) = &failure.excerpt {
             out.push_str(&format!("  End of the log of {}:\n", shown(&failure.name)));
@@ -296,9 +299,10 @@ pub(crate) fn is_ci_verdict(outcome: Outcome) -> bool {
     )
 }
 
-/// Adds the CI outcome seen on `head` to `run`, at most once in a row for the same head and outcome, so
-/// polling does not count one failure twice. Returns whether the run changed. `pr wait` and the CI gate both
-/// record through here.
+/// Adds the CI outcome seen on `head` to `run`; returns whether the run changed.
+///
+/// The same head and outcome count once in a row, so polling does not count one failure twice. `pr wait`
+/// and the CI gate both record through here.
 pub(crate) fn observe_ci(run: &mut crate::run::Run, head: &str, outcome: Outcome, at: u64) -> bool {
     let repeat = run
         .ci_outcomes
