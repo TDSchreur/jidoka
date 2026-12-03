@@ -2,7 +2,7 @@
 //! `Hosts`, with a scripted `gh` and `az`. Only these tests script the hosts' tools.
 
 use super::*;
-use crate::pr::wait::{BaseState, Outcome};
+use crate::pr::wait::{BaseResult, BaseState, Outcome};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -319,6 +319,7 @@ impl AzureWatch {
                 "repository": {"id": self.target_repository, "name": "Repo", "project": {"id": AZURE_TARGET_PROJECT, "name": "Proj"}},
                 "forkSource": self.fork_source,
                 "sourceRefName": self.source_ref,
+                "targetRefName": "refs/heads/develop",
                 "lastMergeSourceCommit": {"commitId": self.calculated_source},
                 "lastMergeCommit": {"commitId": "merge123"}
             })
@@ -1518,7 +1519,30 @@ fn azure_watch_reports_a_bounded_failed_task_log_and_keeps_checks_without_logs()
         crate::pr::wait::render(&waited).contains("compiler exited with code 1"),
         "text output did not show the failed task log"
     );
+    // Builds 42 and 44 have a pipeline run on the base; 43 cannot be read, 45 is past the lookup cap,
+    // and a posted status has no pipeline.
+    assert_eq!(
+        failures
+            .iter()
+            .map(|failure| failure.base_result)
+            .collect::<Vec<_>>(),
+        [
+            BaseResult::Failing,
+            BaseResult::Failing,
+            BaseResult::Unknown,
+            BaseResult::Passing,
+            BaseResult::Unknown,
+            BaseResult::Unknown
+        ]
+    );
     let calls = tools.calls.borrow();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("az pipelines runs list"))
+            .count(),
+        2
+    );
     assert_eq!(
         calls
             .iter()
@@ -1526,6 +1550,107 @@ fn azure_watch_reports_a_bounded_failed_task_log_and_keeps_checks_without_logs()
             .count(),
         3,
         "the wait attempted unexpected build log lookups: {calls:?}"
+    );
+}
+
+/// A failed GitHub watch whose base branch has `build` failing, `lint` passing and nothing for `other`;
+/// `base_ok` false makes every base lookup fail.
+fn github_failures(base_ok: bool) -> (Script, crate::pr::wait::Waited) {
+    let case = github();
+    let tools = Script {
+        answer: Box::new(move |call, _| {
+            let output = |stdout: Value| ToolOutput {
+                code: Some(if base_ok { 0 } else { 1 }),
+                stdout: stdout.to_string(),
+                stderr: "boom".into(),
+            };
+            Ok(if call.starts_with("gh api") {
+                if call.contains("/check-runs?") {
+                    output(json!({"check_runs": [
+                        {"name": "build", "conclusion": "failure"},
+                        {"name": "lint", "conclusion": "success"}
+                    ]}))
+                } else {
+                    output(json!({"statuses": [{"context": "deploy", "state": "success"}]}))
+                }
+            } else if call.ends_with("--json baseRefName") {
+                output(json!({"baseRefName": "release/1.0"}))
+            } else if call.starts_with("gh run view") {
+                success(String::new())
+            } else {
+                success((case.watch)(
+                    PrState::Open,
+                    &[
+                        ("build", "fail"),
+                        ("lint", "fail"),
+                        ("deploy", "fail"),
+                        ("other", "fail"),
+                    ],
+                    false,
+                    call,
+                ))
+            })
+        }),
+        calls: RefCell::new(Vec::new()),
+    };
+    let waited = Hosts::new(&tools)
+        .watch(
+            case.url,
+            &Options::default(),
+            &ImmediateClock,
+            &mut |_| {},
+            &mut |_| {},
+        )
+        .unwrap();
+    (tools, waited)
+}
+
+#[test]
+fn github_wait_says_whether_failed_checks_also_fail_on_the_base() {
+    let (tools, waited) = github_failures(true);
+    assert_eq!(waited.outcome, Outcome::Failed);
+    assert_eq!(
+        waited
+            .failures
+            .iter()
+            .map(|failure| failure.base_result)
+            .collect::<Vec<_>>(),
+        [
+            BaseResult::Failing,
+            BaseResult::Passing,
+            BaseResult::Passing,
+            BaseResult::Unknown
+        ]
+    );
+    let text = crate::pr::wait::render(&waited);
+    assert!(
+        text.contains("build also fails on the base branch."),
+        "{text}"
+    );
+    assert!(text.contains("lint passes on the base branch."), "{text}");
+    let calls = tools.calls.borrow();
+    assert!(
+        calls.contains(&"gh api repos/o/r/commits/release/1.0/check-runs?per_page=100".to_string()),
+        "{calls:?}"
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("gh api"))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_failed_base_lookup_leaves_the_outcome_and_gives_unknown() {
+    let (_, waited) = github_failures(false);
+    assert_eq!((waited.outcome, waited.exit_code), (Outcome::Failed, 2));
+    assert!(
+        waited
+            .failures
+            .iter()
+            .all(|failure| failure.base_result == BaseResult::Unknown)
     );
 }
 
@@ -1553,6 +1678,14 @@ fn failed_azure_watch_tools() -> Script {
         answer: Box::new(move |call, args| {
             let output = if call.contains("--area build ") {
                 failed_azure_log_output(call, args)
+            } else if call.starts_with("az pipelines runs list") {
+                let result = if call.contains("--pipeline-ids 7 ") {
+                    "failed"
+                } else {
+                    "succeeded"
+                };
+                assert!(call.contains("--branch refs/heads/develop "), "{call}");
+                success(json!([{"result": result}]).to_string())
             } else if call.starts_with("az pipelines runs show") {
                 let result = if call.contains("--id 46 ") {
                     "canceled"
@@ -1598,6 +1731,10 @@ fn failed_azure_log_output(call: &str, args: &[&str]) -> ToolOutput {
             stdout: String::new(),
             stderr: "Access denied".into(),
         };
+    }
+    if call.contains("--resource builds ") {
+        let definition = if call.contains("buildId=42 ") { 7 } else { 8 };
+        return success(json!({"definition": {"id": definition}}).to_string());
     }
     let long_line = call.contains("buildId=42 ");
     assert!(

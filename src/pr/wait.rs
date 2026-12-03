@@ -54,11 +54,22 @@ pub(crate) struct CheckResult {
     pub(crate) link: String,
 }
 
+/// Whether the same check also fails on the pull request's base branch; `Unknown` when the host cannot
+/// tell, never a guess.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum BaseResult {
+    Failing,
+    Passing,
+    Unknown,
+}
+
 /// A failed check, with the end of its log when it could be fetched.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Failure {
     pub(crate) name: String,
     pub(crate) link: String,
+    pub(crate) base_result: BaseResult,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) excerpt: Option<String>,
 }
@@ -242,6 +253,17 @@ pub(crate) fn render(waited: &Waited) -> String {
         ));
     }
     for failure in &waited.failures {
+        match failure.base_result {
+            BaseResult::Failing => out.push_str(&format!(
+                "  {} also fails on the base branch.\n",
+                shown(&failure.name)
+            )),
+            BaseResult::Passing => out.push_str(&format!(
+                "  {} passes on the base branch.\n",
+                shown(&failure.name)
+            )),
+            BaseResult::Unknown => {}
+        }
         if let Some(text) = &failure.excerpt {
             out.push_str(&format!("  End of the log of {}:\n", shown(&failure.name)));
             for line in text.lines() {

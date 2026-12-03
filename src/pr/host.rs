@@ -13,7 +13,7 @@ pub(crate) use github::GitHubRepo;
 use crate::{
     git::last_line,
     pr::state::PrState,
-    pr::wait::{CheckResult, Clock, Failure, Options, Waited},
+    pr::wait::{BaseResult, CheckResult, Clock, Failure, Options, Waited},
     run::inspect::shown,
 };
 use std::{io, path::Path, process::Command};
@@ -226,15 +226,17 @@ trait Adapter {
         pr: &NewPr,
     ) -> Result<String, ToolProblem>;
 
-    /// The failed checks of a failed watch. A host that can fetch their logs adds the end of each log;
-    /// by default there is none.
-    fn failures(&self, _tools: &dyn Tools, checks: &[CheckResult]) -> Vec<Failure> {
+    /// The failed checks of a failed watch of the pull request at `url`. A host that can fetch their logs
+    /// adds the end of each log, and one that can look at the base branch says whether the check fails
+    /// there too; by default there is neither.
+    fn failures(&self, _tools: &dyn Tools, _url: &str, checks: &[CheckResult]) -> Vec<Failure> {
         checks
             .iter()
             .filter(|check| check.bucket == "fail")
             .map(|check| Failure {
                 name: check.name.clone(),
                 link: check.link.clone(),
+                base_result: BaseResult::Unknown,
                 excerpt: None,
             })
             .collect()
@@ -243,6 +245,8 @@ trait Adapter {
 
 /// Limit log lookups to three CI runs so a failing matrix does not delay the outcome.
 const MAX_LOGS: usize = 3;
+/// Limit base-branch lookups of Azure pipelines to three, for the same reason.
+const MAX_BASE_LOOKUPS: usize = 3;
 /// Keep the end of the failed log, where the cause is likely to be.
 const LOG_LINES: usize = 40;
 /// Cap the excerpt at 4 KiB so an unusually long line cannot flood the wait output.

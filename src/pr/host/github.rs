@@ -2,12 +2,12 @@
 
 use super::{
     Adapter, Head, MAX_LOGS, NewPr, OpenPr, Origin, ToolError, ToolOutput, ToolProblem, Tools,
-    excerpt, unsupported, watch::Snapshot,
+    encode_segment, excerpt, unsupported, watch::Snapshot,
 };
 use crate::{
     git::first_line,
     pr::state::PrState,
-    pr::wait::{BaseState, CheckResult, Failure},
+    pr::wait::{BaseResult, BaseState, CheckResult, Failure},
     run::inspect::shown,
 };
 use std::path::Path;
@@ -58,9 +58,11 @@ impl Adapter for GitHub {
 
     /// The failed checks, each Actions run's log fetched once (the first failed check of a run carries it),
     /// for at most `MAX_LOGS` runs. A log that cannot be fetched leaves the name and link only.
-    fn failures(&self, tools: &dyn Tools, checks: &[CheckResult]) -> Vec<Failure> {
+    /// The base branch is looked at once, and only when a check failed.
+    fn failures(&self, tools: &dyn Tools, url: &str, checks: &[CheckResult]) -> Vec<Failure> {
         let mut fetched: Vec<&str> = Vec::new();
         let mut out = Vec::new();
+        let base = base_results(tools, url);
         for check in checks.iter().filter(|check| check.bucket == "fail") {
             let mut text = None;
             if let Some((id, repository)) = run_of_link(&check.link)
@@ -80,6 +82,7 @@ impl Adapter for GitHub {
             out.push(Failure {
                 name: check.name.clone(),
                 link: check.link.clone(),
+                base_result: base_result_of(&base, &check.name),
                 excerpt: text,
             });
         }
@@ -155,6 +158,18 @@ fn run_of_link(link: &str) -> Option<(&str, String)> {
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
+    let (host, owner, repo) = repo_place(place)?;
+    let repository = if host == "github.com" {
+        format!("{owner}/{repo}")
+    } else {
+        format!("{host}/{owner}/{repo}")
+    };
+    Some((id, repository))
+}
+
+/// The host, owner and repository of `host/owner/repo`, when each part is safe to hand to `gh` as part of
+/// an argument.
+fn repo_place(place: &str) -> Option<(&str, &str, &str)> {
     let name_ok = |part: &str| {
         !part.is_empty()
             && part
@@ -178,12 +193,83 @@ fn run_of_link(link: &str) -> Option<(&str, String)> {
     {
         return None;
     }
-    let repository = if host == "github.com" {
-        format!("{owner}/{repo}")
-    } else {
-        format!("{host}/{owner}/{repo}")
+    Some((host, owner, repo))
+}
+
+/// What the checks and statuses of the base branch's head commit say, by name. `None` when neither could
+/// be read.
+fn base_results(tools: &dyn Tools, url: &str) -> Option<Vec<(String, BaseResult)>> {
+    let pull_request = pull_request(url)?;
+    let rest = pull_request
+        .strip_prefix("https://")
+        .or_else(|| pull_request.strip_prefix("http://"))?;
+    let (host, owner, repo) = repo_place(rest.split_once("/pull/")?.0)?;
+    let base = view(tools, url, "baseRefName").ok()?;
+    let base = base["baseRefName"]
+        .as_str()
+        .filter(|name| !name.is_empty())?;
+    let commit = base
+        .split('/')
+        .map(encode_segment)
+        .collect::<Vec<_>>()
+        .join("/");
+    let api = |what: &str| {
+        let path = format!("repos/{owner}/{repo}/commits/{commit}/{what}?per_page=100");
+        let mut args = vec!["api"];
+        if host != "github.com" {
+            args.extend(["--hostname", host]);
+        }
+        args.push(&path);
+        let output = run_gh(tools, None, &args).ok()?;
+        (output.code == Some(0))
+            .then(|| serde_json::from_str::<serde_json::Value>(&output.stdout).ok())
+            .flatten()
     };
-    Some((id, repository))
+    let runs = api("check-runs");
+    let statuses = api("status");
+    if runs.is_none() && statuses.is_none() {
+        return None;
+    }
+    let mut results = Vec::new();
+    for item in runs
+        .iter()
+        .filter_map(|runs| runs["check_runs"].as_array())
+        .flatten()
+    {
+        let result = match item["conclusion"].as_str() {
+            Some("failure" | "timed_out" | "startup_failure") => BaseResult::Failing,
+            Some("success" | "neutral") => BaseResult::Passing,
+            _ => BaseResult::Unknown,
+        };
+        results.push((item["name"].as_str().unwrap_or("").to_string(), result));
+    }
+    for item in statuses
+        .iter()
+        .filter_map(|status| status["statuses"].as_array())
+        .flatten()
+    {
+        let result = match item["state"].as_str() {
+            Some("failure" | "error") => BaseResult::Failing,
+            Some("success") => BaseResult::Passing,
+            _ => BaseResult::Unknown,
+        };
+        results.push((item["context"].as_str().unwrap_or("").to_string(), result));
+    }
+    Some(results)
+}
+
+/// The result of the check called `name` on the base branch; `Unknown` without a match or when the matches
+/// disagree.
+fn base_result_of(base: &Option<Vec<(String, BaseResult)>>, name: &str) -> BaseResult {
+    let mut found = base
+        .iter()
+        .flatten()
+        .filter(|(base_name, _)| base_name == name)
+        .map(|(_, result)| *result);
+    match found.next() {
+        Some(first) if found.all(|result| result == first) => first,
+        _ => BaseResult::Unknown,
+    }
 }
 
 fn state_of(data: &serde_json::Value) -> Result<PrState, ToolProblem> {

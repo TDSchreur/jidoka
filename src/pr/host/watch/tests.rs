@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     pr::host::{Head, ToolError, ToolOutput},
-    pr::wait::{Failure, render},
+    pr::wait::{BaseResult, Failure, render},
 };
 use std::{cell::RefCell, collections::VecDeque};
 
@@ -206,6 +206,7 @@ fn a_failed_check_gives_failed_with_the_failures_listed() {
     let failure = Failure {
         name: "build".into(),
         link: "https://example.com/build".into(),
+        base_result: BaseResult::Unknown,
         excerpt: None,
     };
     assert_eq!(waited.failures, [failure]);
