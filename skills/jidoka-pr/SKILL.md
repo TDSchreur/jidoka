@@ -9,9 +9,11 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
-Draft the PR body from the template below. Return only the final description.
+Before drafting, look for the repository's own pull request template on the base branch. Run `git fetch origin <base>`, then read it from the remote, not the working tree, since the local branch may be behind: `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/`, `docs/pull_request_template.md` or `pull_request_template.md` (Azure Repos: `.azuredevops/pull_request_template.md`). Use `git show origin/<base>:<path>` or `git ls-tree` to read it.
 
-Use this template for writing the PR body:
+When the repository has a template, fill it in: keep its headings, order and checklist, and replace placeholders with real content. Add the visual, evidence, merge danger and review content below only where the template has no place for it, as extra sections at the end. Otherwise draft the PR body from the built-in template below. Return only the final description.
+
+Built-in template for the PR body:
 
 ```markdown
 ## Summary
