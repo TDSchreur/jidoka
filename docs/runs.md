@@ -76,7 +76,7 @@ jidoka run advance <id> --summary finish="<what was completed>"
 | `run gate <id> <gate> <pass\|fail> [--evidence "<text>"]` | Records a gate result for the current stage and Rework; a later result replaces an earlier one. |
 | `run advance <id>` | Checks the gates and moves on, or marks Finish done. Prints `Advanced run <id>` and the next stage's instructions (`--json`: the `run next --json` object). |
 | `run block`, `run resume`, `run rework` | See below. |
-| `run inspect <id> [--json]` | Prints context, Findings, model routing and events. |
+| `run inspect <id> [--json]` | Prints context, Findings, model routing and events. `--json` also carries `ci_outcomes` (the CI verdicts `pr wait` and the CI gate saw: time, stage, head, outcome; [ADR-0038](adr/0038-the-run-record-keeps-a-capped-list-of-ci-outcomes.md)) and `routing_verdicts`. |
 | `run stats`, `run requests` | See [Token usage and request analysis](usage-tracking.md). |
 | `run check`, `run sync`, `run cleanup` | See below. |
 
