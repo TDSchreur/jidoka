@@ -61,6 +61,16 @@ impl Tokens {
     }
 }
 
+/// The coordinator's fresh tokens: the fresh tokens of `tokens` that `subagents` did not use. `None` when
+/// the total was not reported, so unknown is not mistaken for zero.
+pub(crate) fn coordinator_fresh(tokens: &Tokens, subagents: &Tokens) -> Option<u64> {
+    Some(
+        tokens
+            .fresh()?
+            .saturating_sub(subagents.fresh().unwrap_or(0)),
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum UsageStatus {

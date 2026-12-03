@@ -76,7 +76,7 @@ jidoka run advance <id> --summary finish="<what was completed>"
 | `run gate <id> <gate> <pass\|fail> [--evidence "<text>"]` | Records a gate result for the current stage and Rework; a later result replaces an earlier one. |
 | `run advance <id>` | Checks the gates and moves on, or marks Finish done. Prints `Advanced run <id>` and the next stage's instructions (`--json`: the `run next --json` object). |
 | `run block`, `run resume`, `run rework` | See below. |
-| `run inspect <id> [--json]` | Prints context, Findings, model routing and events. |
+| `run inspect <id> [--json]` | Prints context, Findings, model routing and events. `--json` also carries `ci_outcomes` (the CI verdicts `pr wait` and the CI gate saw: time, stage, head, outcome; [ADR-0038](adr/0038-the-run-record-keeps-a-capped-list-of-ci-outcomes.md)) and `routing_verdicts`. |
 | `run stats`, `run requests` | See [Token usage and request analysis](usage-tracking.md). |
 | `run check`, `run sync`, `run cleanup` | See below. |
 
@@ -95,6 +95,7 @@ jidoka run advance <id> --summary finish="<what was completed>"
 - `--force --reason "<text>"` skips unmet gates and records "Forced advance from <stage>: <text>" as a run report. 
 - `--skip-ci --reason "<text>"` skips only the live CI check in Finish. It records `ci-skipped` with commit and reason, marks the CI gate bypassed and adds "Skipped CI check on <commit>: <text>" as a run report ([ADR-0026](adr/0026-skip-ci-skips-only-the-ci-gate.md)); not combinable with `--force`.
 - Finish completion needs a Finish summary and an open pull request whose head matches the worktree and whose CI passed or has no checks (GitHub or Azure DevOps; with no checks it waits through a 90-second discovery period).
+- `POST /api/runs/<id>/ci-outcome` takes `{head, outcome}`; the run adds stage and time ([ADR-0038](adr/0038-the-run-record-keeps-a-capped-list-of-ci-outcomes.md)).
 - `POST /api/runs/<id>/advance` accepts `summaries`, `activity`, `sessions`, `agent_homes`, and `force` or `skip_ci` (not together) with a `reason`.
 - Stage exits (Rework, outcome, gate evidence, forced reasons) show on the dashboard and in `run next`.
 

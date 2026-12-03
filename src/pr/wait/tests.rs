@@ -14,6 +14,7 @@ const PR: &str = "https://github.com/o/r/pull/7";
 struct Recorder {
     activities: RefCell<Vec<String>>,
     states: RefCell<Vec<PrStatus>>,
+    outcomes: RefCell<Vec<(String, Outcome)>>,
     refuse: Option<String>,
 }
 
@@ -28,6 +29,11 @@ impl WaitRecorder for Recorder {
     fn activity(&self, _id: &str, text: &str) -> Result<(), String> {
         self.activities.borrow_mut().push(text.to_owned());
         self.refuse.clone().map_or(Ok(()), Err)
+    }
+
+    fn ci_outcome(&self, _id: &str, head: &str, outcome: Outcome) -> Result<(), String> {
+        self.outcomes.borrow_mut().push((head.to_owned(), outcome));
+        Ok(())
     }
 }
 
@@ -83,6 +89,10 @@ fn a_running_run_follows_the_wait_in_its_activity() {
     let (waited, progress) = wait_for(&run, &host(PrState::Open), &recorder);
     assert_eq!(waited.unwrap().outcome, Outcome::Passed);
     assert_eq!(recorder.activities.into_inner(), ["CI passed"]);
+    assert_eq!(
+        recorder.outcomes.into_inner(),
+        [("abc1234".to_owned(), Outcome::Passed)]
+    );
     assert!(recorder.states.into_inner().is_empty());
     assert!(progress.is_empty(), "{progress:?}");
 }
@@ -137,4 +147,28 @@ fn a_run_without_a_pull_request_is_refused() {
     let (_dir, run) = run(None, RunStatus::Running);
     let (waited, _) = wait_for(&run, &host(PrState::Open), &Recorder::default());
     assert!(waited.unwrap_err().contains("no pull request recorded"));
+}
+
+#[test]
+fn a_wait_that_ends_without_a_ci_verdict_records_no_outcome() {
+    let (_dir, run) = run(Some(PR), RunStatus::Running);
+    let recorder = Recorder::default();
+    wait_for(&run, &host(PrState::Closed), &recorder).0.unwrap();
+    assert!(recorder.outcomes.into_inner().is_empty());
+}
+
+#[test]
+fn a_run_remembers_each_ci_outcome_once_per_head_up_to_the_cap() {
+    let (_dir, mut run) = run(Some(PR), RunStatus::Running);
+    assert!(observe_ci(&mut run, "abc", Outcome::Failed, 1));
+    assert!(!observe_ci(&mut run, "abc", Outcome::Failed, 2));
+    assert!(!observe_ci(&mut run, "abc", Outcome::Timeout, 3));
+    assert!(observe_ci(&mut run, "def", Outcome::Failed, 4));
+    assert!(observe_ci(&mut run, "def", Outcome::Passed, 5));
+    assert_eq!(run.ci_outcomes.len(), 3);
+    assert_eq!(run.ci_outcomes[0].stage, run.stage);
+    for n in 0..crate::run::MAX_CI_OUTCOMES {
+        observe_ci(&mut run, &format!("{n:x}"), Outcome::Failed, 6);
+    }
+    assert_eq!(run.ci_outcomes.len(), crate::run::MAX_CI_OUTCOMES);
 }

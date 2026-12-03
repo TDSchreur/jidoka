@@ -330,6 +330,16 @@ impl Run {
             .iter_mut()
             .find(|gate| gate.name == Gate::CiPassed)
             .ok_or("Finish has no CI gate")?;
+        let seen = match ci.outcome {
+            CiOutcome::Passed => crate::pr::wait::Outcome::Passed,
+            CiOutcome::NoCi => crate::pr::wait::Outcome::NoCi,
+        };
+        crate::pr::wait::observe_ci(
+            self,
+            &ci.head,
+            seen,
+            super::updated_now().map_err(|e| e.to_string())?,
+        );
         let short: String = ci.head.chars().take(7).collect();
         let result = GateResult {
             gate: Gate::CiPassed,

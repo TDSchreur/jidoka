@@ -25,7 +25,7 @@ Signals point at where to dig; none is a finding on its own. For each, the quest
 - `Tokens` is `partial` or `not tracked` although the run's session log exists. Read the reasons; list them.
 - Rows with `no ticket`, `not assigned` or a stage with no data in a run that had tickets and stages.
 - A model with `unknown` cost although `jidoka run stats` documents a price for it, or a cost that is clearly wrong against the token counts.
-- Model routing: `inspect` shows what was requested and what was observed for each stage. A mismatch (the stage ran on another model or effort than requested) that is not explained by the line next to it is a routing bug or a skipped instruction.
+- Model routing: `inspect` shows what was requested and what was observed for each stage, split into `coordinator:` and `subagents:` with fresh tokens per model (`inspect --json` has the verdicts in `routing_verdicts`). Only subagents are routed, so coordinator usage on another model is not a mismatch, and at Finish coordinator usage is expected by design (opening the pull request, watching CI, summaries); do not report it as a routing finding. Large coordinator usage at Finish with a routed CI repair model is a cost signal only when the CI failed repeatedly and no subagent ran the CI repair route: the repairs were not delegated. A mismatch (the stage ran on another model or effort than requested) that is not explained by the line next to it is a routing bug or a skipped instruction.
 
 **Skills and stage instructions**
 
@@ -46,6 +46,7 @@ Establish a baseline first: the user's pooled runs from `requests --all` (median
 - **Chained reporting** counts that are high show the agent spending a request per report instead of batching.
 - **Oversized tool output**: the `Largest` column or one request with tens of kilobytes of output. Which command produced it? If a Jidoka command's own output is the cause (for example a listing that grows with the run), that is a finding; if it was the agent reading a big file, it is not.
 - **Repeated work across stages**: the same files or the same instruction document read again in each stage, a stage redoing the previous one, or a new session re-reading everything because the previous one was lost. Cache reads are shown beside fresh tokens; a large and growing `cache_read` with little output is context carried around.
+- **Coordinator**: `jidoka run stats` has a Coordinator column (Fresh minus Subagents). Compare it with the Subagents column per stage; a large coordinator share in Build or in repeated CI repairs means work was not delegated.
 - **Subagents**: a large subagent share in a stage that only needed a small check. Compare fresh tokens with and without subagents, and look at what the subagents did.
 - **Model and effort**: a stage run on a more expensive model or higher effort than the routing policy asks for, or the whole run staying on the most expensive one.
 - **Idle and pause cost**: a long gap followed by a session that restarted from scratch, or compaction repeated several times in one stage.

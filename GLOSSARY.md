@@ -36,7 +36,7 @@
 
 **Coordinator**: The agent session that carries a run through its Stages. It talks with the user, records the run, hands routed work to other agents and checks what they return. Do not call it the coordinating session or the main agent.
 
-**Small change**: A small, clear request planned in the conversation, without a spec or tickets. Its Define stays with the Coordinator instead of being routed, as it does in `jidoka-fast`.
+**Small change**: A small, clear request planned in the conversation, without a spec or tickets. Its Define has no spec or tickets to route, as in `jidoka-fast`; only fact-finding lookups are routed.
 
 **Model routing policy**: The user-owned file that describes model routing: for each agent (Claude Code, Codex, Copilot CLI), a model and optional effort per Stage. A Stage left out keeps the session's model. A run starts in one agent and records only that agent's part. Jidoka reads the file once, when a run starts.
 
@@ -72,7 +72,7 @@
 
 **Request category**: The kind of work a model request did, taken from the commands in its tool calls: workspace, commit, PR creation and push, PR synchronization, CI watch, verification, continuation check, reading/editing/analysis, or text only when it called no tool. Each request has exactly one category. Standalone reporting is a request whose only command updates the run; a run update chained onto another command counts in that command's category and is also counted as chained reporting, which is a count and not a category.
 
-**CI outcome**: The single result of watching a pull request's checks for its current head commit: `passed`, `failed`, `cancelled`, `timeout`, `head-changed`, `no-ci` or `not-open`. Whether the branch is behind its base is reported next to the outcome and is not part of it.
+**CI outcome**: The single result of watching a pull request's checks for its current head commit: `passed`, `failed`, `cancelled`, `timeout`, `head-changed`, `no-ci` or `not-open`. Whether the branch is behind its base is reported next to the outcome and is not part of it. The run keeps each verdict (`passed`, `failed`, `cancelled`, `no-ci`) with its head commit, from `pr wait` and the CI gate, so `inspect` can tell whether CI failed and where the repairs ran.
 
 **Workspace**: A run's own git worktree and feature branch, created from the pull request base branch, which the run records as its worktree, branch and base commit. `jidoka run begin` creates it.
 

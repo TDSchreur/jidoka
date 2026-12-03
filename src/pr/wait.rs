@@ -11,7 +11,7 @@ pub(crate) trait Clock {
     fn sleep(&self, duration: Duration);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Outcome {
     Passed,
@@ -54,11 +54,22 @@ pub(crate) struct CheckResult {
     pub(crate) link: String,
 }
 
+/// Whether the same check also fails on the pull request's base branch; `Unknown` when the host cannot
+/// tell, never a guess.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum BaseResult {
+    Failing,
+    Passing,
+    Unknown,
+}
+
 /// A failed check, with the end of its log when it could be fetched.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Failure {
     pub(crate) name: String,
     pub(crate) link: String,
+    pub(crate) base_result: BaseResult,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) excerpt: Option<String>,
 }
@@ -242,6 +253,20 @@ pub(crate) fn render(waited: &Waited) -> String {
         ));
     }
     for failure in &waited.failures {
+        match failure.base_result {
+            BaseResult::Failing => out.push_str(&format!(
+                "  {} also fails on the base branch.\n",
+                shown(&failure.name)
+            )),
+            BaseResult::Passing => out.push_str(&format!(
+                "  {} passes on the base branch.\n",
+                shown(&failure.name)
+            )),
+            BaseResult::Unknown => out.push_str(&format!(
+                "  {}: base result unknown.\n",
+                shown(&failure.name)
+            )),
+        }
         if let Some(text) = &failure.excerpt {
             out.push_str(&format!("  End of the log of {}:\n", shown(&failure.name)));
             for line in text.lines() {
@@ -266,11 +291,42 @@ pub(crate) fn render(waited: &Waited) -> String {
     out
 }
 
+/// Whether `outcome` is a verdict of CI itself, as opposed to a wait that ended without one.
+pub(crate) fn is_ci_verdict(outcome: Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Passed | Outcome::Failed | Outcome::Cancelled | Outcome::NoCi
+    )
+}
+
+/// Adds the CI outcome seen on `head` to `run`; returns whether the run changed.
+///
+/// The same head and outcome count once in a row, so polling does not count one failure twice. `pr wait`
+/// and the CI gate both record through here.
+pub(crate) fn observe_ci(run: &mut crate::run::Run, head: &str, outcome: Outcome, at: u64) -> bool {
+    let repeat = run
+        .ci_outcomes
+        .last()
+        .is_some_and(|last| last.head == head && last.outcome == outcome);
+    if !is_ci_verdict(outcome) || repeat || run.ci_outcomes.len() >= crate::run::MAX_CI_OUTCOMES {
+        return false;
+    }
+    run.ci_outcomes.push(crate::run::CiObservation {
+        at,
+        stage: run.stage,
+        head: head.to_owned(),
+        outcome,
+    });
+    true
+}
+
 /// Where `pr wait` records what it sees: the Jidoka server, or a fake in tests.
 ///
-/// It records the run's activity, and the state of a pull request that is no longer open.
+/// It records the run's activity, the CI outcome, and the state of a pull request that is no longer open.
 pub(crate) trait WaitRecorder: crate::pr::state::PrStateRecorder {
     fn activity(&self, id: &str, text: &str) -> Result<(), String>;
+    /// Records the CI outcome seen on `head`.
+    fn ci_outcome(&self, id: &str, head: &str, outcome: Outcome) -> Result<(), String>;
 }
 
 /// Watches the CI of the pull request of `run` on `host`.
@@ -308,6 +364,11 @@ pub(crate) fn wait(
             (progress.borrow_mut())(text);
         })
         .map_err(|problem| problem.0)?;
+    if is_ci_verdict(waited.outcome)
+        && let Err(error) = recorder.ci_outcome(id, &waited.head, waited.outcome)
+    {
+        (progress.borrow_mut())(&format!("The CI outcome could not be recorded: {error}"));
+    }
     if waited.outcome == Outcome::NotOpen {
         // The wait only reports that the pull request is gone; the run follows what happened to it.
         let checked_at = crate::run::updated_now().map_err(|error| error.to_string())?;

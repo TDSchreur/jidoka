@@ -18,13 +18,14 @@ struct Shared {
 ///
 /// The collector-owned fields, which gates never read and background collectors write meanwhile, are listed
 /// only here and blanked, so they cannot make a slow gate check fail spuriously: the Pull request status,
-/// Token usage, run reports and the timestamps. A slow change applies its outcome to the stored run, so the
-/// values collected meanwhile are kept.
+/// Token usage, run reports, CI outcomes and the timestamps. A slow change applies its outcome to the
+/// stored run, so the values collected meanwhile are kept.
 fn gate_view(run: &Run) -> Result<Vec<u8>, String> {
     let mut view = run.clone();
     view.pr_status = None;
     view.usage = None;
     view.run_reports.clear();
+    view.ci_outcomes.clear();
     view.updated_at = None;
     view.agent_updated_at = None;
     serde_json::to_vec(&view).map_err(|e| e.to_string())
@@ -189,6 +190,7 @@ impl RunStore {
             summaries: BTreeMap::new(),
             timeline: Vec::new(),
             events: Vec::new(),
+            ci_outcomes: Vec::new(),
             finished_at: None,
             completion: None,
             sessions: new.session.into_iter().collect(),
@@ -696,6 +698,24 @@ impl RunStore {
             Ok(Edit::Save)
         })
         .map(|_| ())
+    }
+
+    /// Records a CI outcome the run saw on `head`. Returns false when the run does not exist.
+    pub(crate) fn record_ci_outcome(
+        &self,
+        id: &str,
+        head: &str,
+        outcome: crate::pr::wait::Outcome,
+    ) -> io::Result<bool> {
+        let at = updated_now()?;
+        let found = self.collect(id, |run| {
+            Ok(if crate::pr::wait::observe_ci(run, head, outcome, at) {
+                Edit::Save
+            } else {
+                Edit::Skip
+            })
+        })?;
+        Ok(found.is_some())
     }
 
     /// Records a host result and its run transition together, only for the current pull request.

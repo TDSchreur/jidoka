@@ -405,6 +405,22 @@ impl crate::pr::wait::WaitRecorder for ServerApi {
     fn activity(&self, id: &str, text: &str) -> Result<(), String> {
         report(id, &["--activity", text])
     }
+
+    fn ci_outcome(
+        &self,
+        id: &str,
+        head: &str,
+        outcome: crate::pr::wait::Outcome,
+    ) -> Result<(), String> {
+        check_run_id(id).map_err(str::to_owned)?;
+        let body = serde_json::to_vec(&crate::server::CiOutcomeRequest {
+            head: head.to_owned(),
+            outcome,
+        })
+        .map_err(|error| error.to_string())?;
+        post(&format!("/api/runs/{id}/ci-outcome"), &body).map_err(|error| error.to_string())?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -150,7 +150,7 @@ pub(super) fn watch(
         let base = base_state(pr, clock, deadline, progress, seen.base)?;
         let mut waited = ended(outcome, seen, base);
         if outcome == Outcome::Failed {
-            waited.failures = pr.adapter.failures(pr.tools, &waited.checks);
+            waited.failures = pr.adapter.failures(pr.tools, pr.url, &waited.checks);
         }
         break waited;
     };
