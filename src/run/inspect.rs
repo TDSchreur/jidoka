@@ -4,7 +4,10 @@ use crate::routing::{ModelChoice, ModelRouting, model_matches};
 use crate::run::{Completion, Mode, Run, RunEventKind, RunStatus, Stage, TicketStatus};
 use crate::{
     timestamps,
-    usage::token_usage::{Usage, UsageStatus},
+    usage::{
+        stats::number,
+        token_usage::{Tokens, Usage, UsageStatus, coordinator_fresh},
+    },
 };
 use std::collections::BTreeSet;
 
@@ -153,6 +156,32 @@ struct Seen<'a> {
     model: &'a str,
     efforts: BTreeSet<&'a str>,
     subagents: bool,
+    /// All fresh tokens of the model in the stage, and the part subagents used.
+    total: Tokens,
+    subagent_tokens: Tokens,
+}
+
+impl Seen<'_> {
+    /// Whether the coordinator used the model: it did unless subagents account for every fresh token.
+    fn coordinator(&self) -> bool {
+        coordinator_fresh(&self.total, &self.subagent_tokens) != Some(0)
+    }
+}
+
+/// `(effort high, 505,029 fresh)` for one role of one model; an unreported count stays `n/a`.
+fn role_text(s: &Seen, fresh: Option<u64>) -> String {
+    let mut notes = Vec::new();
+    if !s.efforts.is_empty() {
+        notes.push(format!(
+            "effort {}",
+            join_efforts(s.efforts.iter().copied())
+        ));
+    }
+    notes.push(match fresh {
+        Some(_) => format!("{} fresh", number(fresh)),
+        None => "fresh n/a".into(),
+    });
+    format!("{} ({})", shown(s.model), notes.join(", "))
 }
 
 /// The models the run's usage shows for `stage`, next to whether the request is met. The request is an
@@ -184,11 +213,15 @@ fn observed_text(
             Some(known) => {
                 known.subagents |= subagents;
                 known.efforts.extend(efforts);
+                known.total.add(&row.tokens);
+                known.subagent_tokens.add(&row.subagents);
             }
             None => seen.push(Seen {
                 model: &row.model,
                 efforts: efforts.collect(),
                 subagents,
+                total: row.tokens,
+                subagent_tokens: row.subagents,
             }),
         }
     }
@@ -202,26 +235,24 @@ fn observed_text(
         };
         return (format!("none recorded for this stage{why}"), false);
     }
-    let list: Vec<String> = seen
+    let coordinator: Vec<String> = seen
         .iter()
-        .map(|s| {
-            let mut notes = Vec::new();
-            if !s.efforts.is_empty() {
-                notes.push(format!(
-                    "effort {}",
-                    join_efforts(s.efforts.iter().copied())
-                ));
-            }
-            if s.subagents {
-                notes.push("+subagents".to_string());
-            }
-            if notes.is_empty() {
-                shown(s.model)
-            } else {
-                format!("{} ({})", shown(s.model), notes.join(", "))
-            }
-        })
+        .filter(|s| s.coordinator())
+        .map(|s| role_text(s, coordinator_fresh(&s.total, &s.subagent_tokens)))
         .collect();
+    let subagents: Vec<String> = seen
+        .iter()
+        .filter(|s| s.subagents)
+        .map(|s| role_text(s, s.subagent_tokens.fresh()))
+        .collect();
+    let mut roles = Vec::new();
+    if !coordinator.is_empty() {
+        roles.push(format!("coordinator: {}", coordinator.join(", ")));
+    }
+    if !subagents.is_empty() {
+        roles.push(format!("subagents: {}", subagents.join(", ")));
+    }
+    let list = roles.join("; ");
     let (verdict, mismatch) = if let Some(requested) = requested {
         if (stage == Stage::Finish && routing.choice_for(Stage::Build).is_some())
             || routing
@@ -240,7 +271,12 @@ fn observed_text(
             false,
         )
     };
-    (format!("{}; {verdict}", list.join(", ")), mismatch)
+    let by_design = if stage == Stage::Finish && !coordinator.is_empty() {
+        "; coordinator usage at Finish is expected (opening the pull request, watching and syncing CI, summaries)"
+    } else {
+        ""
+    };
+    (format!("{list}; {verdict}{by_design}"), mismatch)
 }
 
 /// Aggregate usage cannot establish which assignment or effort each subagent used.
@@ -657,6 +693,10 @@ impl crate::cli::Command for InspectCommand {
             if let Some(group) = &group {
                 shown["group"] = group.as_str().into();
             }
+            if let Some(routing) = &run.model_routing {
+                shown["routing_verdicts"] =
+                    serde_json::to_value(route_entries(routing, run.usage.as_ref(), run.rework))?;
+            }
             return Ok(crate::cli::Output::json(&shown)?);
         }
         let mut text = render(&run);
@@ -814,7 +854,7 @@ mod tests {
         };
         let text = make("tracked", &[("finish", "claude-sonnet-5-5", true)]);
         assert!(
-            text.contains("claude-sonnet-5-5 (+subagents); allowed models observed"),
+            text.contains("subagents: claude-sonnet-5-5 (6 fresh); allowed models observed"),
             "{text}"
         );
         let text = make("tracked", &[("finish", "claude-opus-5-5", true)]);
@@ -851,12 +891,12 @@ mod tests {
         // The coordinator's own effort is shown but does not count: only the matching model is compared.
         assert_eq!(
             observed(&text, "check"),
-            "observed: claude-sonnet-5-5 (effort medium), claude-opus-5-5 (effort high, +subagents); matches the request"
+            "observed: coordinator: claude-sonnet-5-5 (effort medium, 15 fresh), claude-opus-5-5 (effort high, 9 fresh); subagents: claude-opus-5-5 (effort high, 6 fresh); matches the request"
         );
         // No effort was requested for build, so the observed one is only shown.
         assert_eq!(
             observed(&text, "build"),
-            "observed: claude-sonnet-5-5 (effort medium); matches the request (kept on the coordinator)"
+            "observed: coordinator: claude-sonnet-5-5 (effort medium, 15 fresh); matches the request (kept on the coordinator)"
         );
     }
 
@@ -866,13 +906,13 @@ mod tests {
         set_efforts(&mut run, Stage::Check, "claude-opus-5-5", &["medium"]);
         assert_eq!(
             observed(&render(&run), "check"),
-            "observed: claude-opus-5-5 (effort medium, +subagents); MISMATCH: effort high was requested, observed medium"
+            "observed: coordinator: claude-opus-5-5 (effort medium, 9 fresh); subagents: claude-opus-5-5 (effort medium, 6 fresh); MISMATCH: effort high was requested, observed medium"
         );
         let mut partial = with_usage("partial", &[("check", "claude-opus-5-5", true)]);
         set_efforts(&mut partial, Stage::Check, "claude-opus-5-5", &["medium"]);
         assert_eq!(
             observed(&render(&partial), "check"),
-            "observed: claude-opus-5-5 (effort medium, +subagents); effort high not observed, only medium (usage is partial, so it may be missing)"
+            "observed: coordinator: claude-opus-5-5 (effort medium, 9 fresh); subagents: claude-opus-5-5 (effort medium, 6 fresh); effort high not observed, only medium (usage is partial, so it may be missing)"
         );
     }
 
@@ -997,12 +1037,12 @@ mod tests {
         ));
         assert_eq!(
             observed(&text, "build"),
-            "observed: claude-sonnet-5-5; matches the request (kept on the coordinator)"
+            "observed: coordinator: claude-sonnet-5-5 (15 fresh); matches the request (kept on the coordinator)"
         );
         // The coordinator ran on Sonnet, the review agents on Opus: the request is met.
         assert_eq!(
             observed(&text, "check"),
-            "observed: claude-sonnet-5-5, claude-opus-5-5 (+subagents); matches the request (effort not recorded)"
+            "observed: coordinator: claude-sonnet-5-5 (15 fresh), claude-opus-5-5 (9 fresh); subagents: claude-opus-5-5 (6 fresh); matches the request (effort not recorded)"
         );
         assert!(!text.contains("MISMATCH"), "{text}");
         assert!(!text.contains("Effort observed"), "{text}");
@@ -1020,7 +1060,7 @@ mod tests {
         ));
         assert_eq!(
             observed(&text, "check"),
-            "observed: claude-opus-5-5, claude-sonnet-5-5 (+subagents); MISMATCH: opus was requested and never observed"
+            "observed: coordinator: claude-opus-5-5 (15 fresh), claude-sonnet-5-5 (9 fresh); subagents: claude-sonnet-5-5 (6 fresh); MISMATCH: opus was requested and never observed"
         );
     }
 
@@ -1035,7 +1075,7 @@ mod tests {
         ));
         assert_eq!(
             observed(&text, "check"),
-            "observed: claude-sonnet-5-5; kept on the coordinator"
+            "observed: coordinator: claude-sonnet-5-5 (15 fresh); kept on the coordinator"
         );
         assert!(!text.contains("MISMATCH"), "{text}");
         let mut high = with_usage("tracked", &[("check", "claude-opus-5-5", false)]);
@@ -1124,7 +1164,7 @@ mod tests {
         assert!(text.contains("  build   not routed"), "{text}");
         assert!(text.contains("prior assignments: sonnet"), "{text}");
         let usage = observed(&text, "build");
-        assert!(usage.contains("unrelated (+subagents)"), "{text}");
+        assert!(usage.contains("unrelated"), "{text}");
         assert!(
             usage.contains("no current route; aggregate usage cannot establish prior compliance"),
             "{text}"
@@ -1132,6 +1172,34 @@ mod tests {
         assert!(!usage.contains("MISMATCH"), "{text}");
         assert!(!usage.contains("matches the request"), "{text}");
         assert!(!usage.contains("allowed models observed"), "{text}");
+    }
+
+    #[test]
+    fn finish_names_the_coordinator_as_expected_and_keeps_unreported_counts_n_a() {
+        let mut run = with_usage("tracked", &[("finish", "claude-opus-5-5", true)]);
+        run.model_routing.as_mut().unwrap().stages.insert(
+            Stage::Finish,
+            ModelChoice {
+                model: "claude-opus-5-5".into(),
+                ..Default::default()
+            },
+        );
+        let text = render(&run);
+        assert!(
+            text.contains("coordinator: claude-opus-5-5 (9 fresh)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("coordinator usage at Finish is expected"),
+            "{text}"
+        );
+
+        let row = &mut run.usage.as_mut().unwrap().rows[0];
+        row.tokens = Default::default();
+        row.subagents = Default::default();
+        let text = render(&run);
+        assert!(text.contains("claude-opus-5-5 (fresh n/a)"), "{text}");
+        assert!(!text.contains("(0 fresh)"), "{text}");
     }
 
     #[test]

@@ -6,12 +6,12 @@ use crate::{
     timestamps,
     usage::{
         cost::{self, PRICES},
-        token_usage::{Tokens, Usage, UsageRow, UsageStatus},
+        token_usage::{Tokens, Usage, UsageRow, UsageStatus, coordinator_fresh},
     },
 };
 use std::collections::BTreeMap;
 
-const EXPLANATION: &str = "Fresh tokens are input excluding cache reads, plus cache writes and output. Cache reads are shown beside them, not inside. Reasoning is part of output and is not added again. n/a means the log did not report it; it is never zero.\nEst. cost is a token-based estimate at API list prices (USD per million tokens), not what a subscription is charged; a model without a price, or OpenAI usage with cache writes, is unknown, never zero, and a total that includes one is marked partial.";
+const EXPLANATION: &str = "Fresh tokens are input excluding cache reads, plus cache writes and output. Cache reads are shown beside them, not inside. Reasoning is part of output and is not added again. Subagents is the part of Fresh that subagents used, and Coordinator is the rest. n/a means the log did not report it; it is never zero.\nEst. cost is a token-based estimate at API list prices (USD per million tokens), not what a subscription is charged; a model without a price, or OpenAI usage with cache writes, is unknown, never zero, and a total that includes one is marked partial.";
 
 /// `12,345`, or `n/a` for a count that was not reported.
 pub(crate) fn number(value: Option<u64>) -> String {
@@ -82,11 +82,12 @@ fn token_cells(tokens: &Tokens, subagents: &Tokens, cost: String) -> Vec<String>
         } else {
             number(subagents.fresh())
         },
+        number(coordinator_fresh(tokens, subagents)),
         cost,
     ]
 }
 
-const HEADER: [&str; 11] = [
+const HEADER: [&str; 12] = [
     "Stage",
     "Model",
     "Ticket",
@@ -97,6 +98,7 @@ const HEADER: [&str; 11] = [
     "Output",
     "Reasoning",
     "Subagents",
+    "Coordinator",
     "Est. cost",
 ];
 
@@ -370,6 +372,14 @@ mod tests {
             .unwrap();
         assert!(header.find("Fresh") < header.find("Cache read"), "{header}");
         assert!(header.find("Cache read") < header.find("Input"), "{header}");
+        assert!(
+            header.find("Subagents") < header.find("Coordinator"),
+            "{header}"
+        );
+        assert!(
+            header.find("Coordinator") < header.find("Est. cost"),
+            "{header}"
+        );
     }
 
     #[test]
