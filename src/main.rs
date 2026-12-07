@@ -88,6 +88,9 @@ fn run_cli() -> Result<u8, Box<dyn std::error::Error>> {
         ["run", "inspect", rest @ ..] if !rest.is_empty() => {
             return execute::<run::inspect::InspectCommand>(rest);
         }
+        ["run", "find", rest @ ..] if !rest.is_empty() => {
+            return execute::<run::find::FindCommand>(rest);
+        }
         ["run", "stats", rest @ ..]
             if matches!(rest, ["--all"]) || (rest.len() == 1 && names(rest)) =>
         {

@@ -58,7 +58,7 @@ pub(crate) fn record(run: &Run, record: Record, git: &dyn Git) -> Result<GateRes
     }
     if matches!(
         record.gate,
-        Gate::TicketsDone | Gate::FinishSummary | Gate::CiPassed
+        Gate::TicketsDone | Gate::FinishSummary | Gate::NoOpenFindings | Gate::CiPassed
     ) {
         return Err("This gate is checked automatically".into());
     }
@@ -416,7 +416,9 @@ fn gate_records<'a>(run: &'a Run, gate: Gate, selection: &ReviewSelection) -> Ve
                 .collect(),
         },
         Gate::Verified | Gate::NoActionableFindings => latest(run, gate).into_iter().collect(),
-        Gate::TicketsDone | Gate::FinishSummary | Gate::CiPassed => Vec::new(),
+        Gate::TicketsDone | Gate::FinishSummary | Gate::NoOpenFindings | Gate::CiPassed => {
+            Vec::new()
+        }
     }
 }
 
@@ -465,6 +467,7 @@ fn evaluate_gate(
         },
         Gate::NoActionableFindings => no_open_findings(run)
             .and_then(|()| passing_record(latest(run, gate)).map(|result| vec![result])),
+        Gate::NoOpenFindings => no_open_findings(run).map(|()| Vec::new()),
         Gate::FinishSummary => run.check_finish_summary().map(|()| {
             evaluation.detail = run.summaries.get(&Stage::Finish).cloned();
             Vec::new()

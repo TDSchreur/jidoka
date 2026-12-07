@@ -21,7 +21,7 @@ pub(crate) struct Mark {
     /// Milliseconds since the Unix epoch.
     pub(crate) at: u64,
     pub(crate) stage: Stage,
-    /// The rework count while Build is working on a rework.
+    /// The rework count while Build works on a Rework, or Define after a Rework to Define.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) rework: Option<u32>,
     /// The reference of the ticket in progress, in Build.

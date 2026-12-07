@@ -149,6 +149,7 @@ fn run_of(project: &Project) -> PrRun {
         status: "running".into(),
         base_commit: None,
         pr_state: None,
+        pr: None,
     }
 }
 

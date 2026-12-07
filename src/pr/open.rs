@@ -1,9 +1,14 @@
-//! `jidoka pr open`: pushes a run's branch and opens its pull request, or finds the one that is open.
+//! `jidoka pr open`: pushes a run's branch and opens its pull request, or finds the one that is open and
+//! replaces its description.
 
 use crate::{
     git::{Git, first_line, valid_branch_name},
-    pr::host::{NewPr, PrHost, ToolProblem, check_origin, detect_host, push_problem},
+    pr::host::{
+        NewPr, OpenPr, Origin, PrHost, ToolProblem, check_origin, detect_host, push_problem,
+    },
+    pr::state::PrState,
     pr::workspace::{PrReport, PrRun, RunReporter, Workspace, push_branch},
+    run::find::pull_request_key,
     run::inspect::shown,
 };
 use serde::Serialize;
@@ -80,7 +85,7 @@ pub(crate) fn parse_options(options: &[&str]) -> Result<Options, String> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Opened {
     pub(crate) pull_request: String,
-    /// Whether this call opened it; `false` when it was open already.
+    /// Whether this call opened it; `false` when it was open already and its description was replaced.
     pub(crate) created: bool,
     pub(crate) branch: String,
     pub(crate) base: String,
@@ -90,7 +95,9 @@ pub(crate) struct Opened {
     pub(crate) recorded: bool,
 }
 
-/// Pushes the run's branch and opens its pull request, or finds the open one, and records its URL on the run.
+/// Pushes the run's branch and opens its pull request, or finds the open one and replaces its description
+/// (the title stays), and records its URL on the run. A run that records a pull request only updates that one,
+/// and stops before pushing when it is no longer open or does not come from origin's repository.
 /// Nothing is pushed unless the checks pass and the host can see the repository. It never forces a push.
 pub(crate) fn open(
     run: &PrRun,
@@ -133,14 +140,21 @@ pub(crate) fn open(
 
     // Look for the pull request before pushing: it also shows whether the host's tool is signed in.
     let existing = host.find_open(dir, &origin, &branch)?;
+    let existing = match run.pr.as_deref() {
+        Some(recorded) => Some(recorded_open(
+            run, host, &origin, recorded, &branch, existing,
+        )?),
+        None => existing,
+    };
     let new = NewPr {
         branch: &branch,
         base: &base,
         title: &options.title,
         body_file: &options.body_file,
     };
-    if existing.is_none() {
-        host.check_new(&origin, &new)?;
+    match existing {
+        Some(_) => host.check_body(&origin, &options.body_file)?,
+        None => host.check_new(&origin, &new)?,
     }
     push_branch(git, dir, &branch).map_err(|error| push_problem(&origin, &branch, &error))?;
 
@@ -155,8 +169,65 @@ pub(crate) fn open(
             },
         },
     };
+    // An open pull request gets this description, so a pass after a Rework updates the one reviewers know.
+    host.update_body(&origin, &found.url, &options.body_file)
+        .map_err(|problem| {
+            ToolProblem(format!(
+                "The branch is pushed to the pull request at {}, but its description could not be replaced: {} Run the command again.",
+                shown(&found.url),
+                problem.0
+            ))
+        })?;
     let base = found.base.unwrap_or(base);
     finish(run, reporter, branch, base, commit, found.url, false)
+}
+
+/// The pull request the run records, with its base, when it is still open from `branch` in origin's repository,
+/// where the branch is pushed. `listed` is the open pull request the host listed for the branch; another one is
+/// never used, so a run never updates someone else's pull request.
+///
+/// # Errors
+///
+/// Returns a problem, before anything is pushed, when the recorded pull request is no longer open, comes from
+/// another repository (a fork) or another branch, or cannot be read.
+fn recorded_open(
+    run: &PrRun,
+    host: &dyn PrHost,
+    origin: &Origin,
+    recorded: &str,
+    branch: &str,
+    listed: Option<OpenPr>,
+) -> Result<OpenPr, ToolProblem> {
+    let wanted = pull_request_key(recorded);
+    if let Some(found) = listed.filter(|found| pull_request_key(&found.url) == wanted) {
+        return Ok(found);
+    }
+    // The host listed another pull request or none: ask about the recorded one itself.
+    let found = host.recorded(origin, recorded)?;
+    let open = matches!(found.state, PrState::Open | PrState::Draft);
+    if open && found.from_origin && found.branch == branch {
+        return Ok(OpenPr {
+            url: recorded.to_string(),
+            base: Some(found.base),
+        });
+    }
+    let why = if !open {
+        format!("is {}", found.state.label())
+    } else if !found.from_origin {
+        "comes from another repository than origin, where the branch is pushed".to_string()
+    } else {
+        format!(
+            "comes from {} instead of {}",
+            shown(&found.branch),
+            shown(branch)
+        )
+    };
+    Err(ToolProblem(format!(
+        "Run {} records the pull request at {}, but it {why}, so nothing was pushed. Reopen it, or record the pull request to update with `jidoka run update {} --pr <url>` (`--clear-pr` lets `pr open` open a new one).",
+        shown(&run.id),
+        shown(recorded),
+        shown(&run.id)
+    )))
 }
 
 /// Records the pull request on a running run and returns the result.
@@ -201,7 +272,7 @@ pub(crate) fn render(opened: &Opened, run: &PrRun) -> String {
         if opened.created {
             "Pull request opened"
         } else {
-            "Pull request already open"
+            "Pull request already open, description updated"
         },
         shown(&opened.pull_request),
         shown(&opened.branch),
@@ -221,7 +292,8 @@ pub(crate) fn render(opened: &Opened, run: &PrRun) -> String {
 
 /// `jidoka pr open <run-id> --title <title> --body-file <path>`: opens the run's pull request.
 ///
-/// It pushes the run's branch, opens the pull request or finds the one that is open, and records it on the run.
+/// It pushes the run's branch, opens the pull request or replaces the description of the one that is open, and
+/// records it on the run.
 pub(crate) struct OpenCommand;
 
 impl crate::cli::Command for OpenCommand {

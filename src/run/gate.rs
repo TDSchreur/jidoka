@@ -170,6 +170,9 @@ impl Gate {
             }
             Self::NoActionableFindings => RECORD_OR_RESOLVE_FINDINGS,
             Self::FinishSummary => "record `jidoka run update <id> --summary finish=<text>`",
+            Self::NoOpenFindings => {
+                "start a Rework for them with `jidoka run rework <id> [--to <build|define>] --finding <finding-id>=<wording|behavior> ...`, or close each with `jidoka run update <id> --finding-status <finding-id>=<dismissed|deferred>:<reason>`"
+            }
             Self::CiPassed => "open the pull request and pass CI; run `jidoka pr wait <id>`",
         }
     }

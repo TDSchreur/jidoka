@@ -102,6 +102,28 @@ fn full_build_requires_tickets_and_finish_ends_in_done() {
 }
 
 #[test]
+fn finish_offers_a_rework_only_with_an_open_finding_outside_fast() {
+    let kinds = |mode, findings: Vec<crate::run::Finding>| {
+        let mut finishing = run(mode, Stage::Finish, None);
+        finishing.findings = findings;
+        let next = build(&finishing).unwrap();
+        next.moves
+            .iter()
+            .map(|m| (m.kind, m.to))
+            .collect::<Vec<_>>()
+    };
+    let open = || vec![crate::run::tests::finding("F1")];
+    for mode in [Mode::Balanced, Mode::Full] {
+        assert_eq!(
+            kinds(mode, open()),
+            [("done", None), ("rework", Some(Stage::Build))]
+        );
+        assert_eq!(kinds(mode, Vec::new()), [("done", None)]);
+    }
+    assert_eq!(kinds(Mode::Fast, open()), [("done", None)]);
+}
+
+#[test]
 fn model_comes_from_the_override_then_the_policy_and_is_none_without_routing() {
     let build_next = build(&run(Mode::Balanced, Stage::Build, Some(routing()))).unwrap();
     assert_eq!(build_next.model.unwrap().model, "sonnet");
@@ -281,6 +303,81 @@ fn finish_includes_the_pull_request_procedure_and_a_done_run_has_no_instructions
     let next = build(&done).unwrap();
     assert!(next.instructions.is_empty());
     assert!(!render(&next).contains("Instructions"));
+}
+
+#[test]
+fn rework_notes_appear_only_in_the_pass_a_rework_led_into() {
+    const DEFINE: &str = "This Define pass follows a Rework";
+    const AFTER_DEFINE: &str = "This Build follows a Rework that went back to Define";
+    const REOPEN: &str = "Reopen only the listed tickets";
+    let reworked = |to| {
+        let mut run = run(Mode::Full, Stage::Check, None);
+        run.findings = vec![crate::run::tests::finding("F1")];
+        let findings = vec![crate::run::ClassifiedFinding {
+            id: "F1".into(),
+            classification: crate::run::FindingClassification::Behavior,
+        }];
+        let exit = crate::run::Exit::Rework {
+            findings,
+            decision: Some("Go".into()),
+            to,
+            head: "def".into(),
+        };
+        run.leave(exit, 1).unwrap();
+        run
+    };
+    let notes = |run: &Run| {
+        let text = build(run).unwrap().instructions;
+        [DEFINE, AFTER_DEFINE, REOPEN].map(|note| text.contains(note))
+    };
+    assert_eq!(notes(&run(Mode::Full, Stage::Define, None)), [false; 3]);
+    assert_eq!(notes(&run(Mode::Full, Stage::Build, None)), [false; 3]);
+    let mut define = reworked(Stage::Define);
+    assert_eq!(notes(&define), [true, false, false]);
+    assert!(
+        render(&build(&define).unwrap())
+            .contains("  check: Started Rework 1 from check to define (F1=behavior)\n")
+    );
+    let forced = crate::run::Exit::Override {
+        reason: "Spec edited".into(),
+    };
+    define.leave(forced, 2).unwrap();
+    assert_eq!(notes(&define), [false, true, false]);
+    assert_eq!(notes(&reworked(Stage::Build)), [false, false, true]);
+}
+
+#[test]
+fn the_finish_after_rework_note_appears_only_after_a_rework_from_finish() {
+    const NOTE: &str = "This Finish pass follows a Rework";
+    let rework = || crate::run::Exit::Rework {
+        findings: vec![crate::run::ClassifiedFinding {
+            id: "F1".into(),
+            classification: crate::run::FindingClassification::Wording,
+        }],
+        decision: None,
+        to: Stage::Build,
+        head: "def".into(),
+    };
+    let forced = || crate::run::Exit::Override {
+        reason: "Checked".into(),
+    };
+    // From `stage`, a Rework back to Build, then Build and Check to Finish.
+    let back_in_finish = |stage| {
+        let mut run = run(Mode::Full, stage, None);
+        run.findings = vec![crate::run::tests::finding("F1")];
+        run.leave(rework(), 1).unwrap();
+        run.leave(forced(), 2).unwrap();
+        run.leave(forced(), 3).unwrap();
+        assert_eq!(run.stage, Stage::Finish);
+        run
+    };
+    let has_note = |run: &Run| build(run).unwrap().instructions.contains(NOTE);
+    assert!(!has_note(&run(Mode::Full, Stage::Finish, None)));
+    assert!(
+        !has_note(&back_in_finish(Stage::Check)),
+        "the first Finish pass"
+    );
+    assert!(has_note(&back_in_finish(Stage::Finish)));
 }
 
 #[test]

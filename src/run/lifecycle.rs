@@ -1,8 +1,8 @@
 //! Intentional status changes: blocking and resuming a run, and the lifecycle requests.
 
 use super::{
-    MAX_EVENTS, MAX_NOTE_BYTES, PauseKind, Run, RunEvent, RunEventKind, RunStatus, UpdateRun,
-    check_text,
+    MAX_EVENTS, MAX_NOTE_BYTES, PauseKind, Run, RunEvent, RunEventKind, RunStatus, Stage,
+    UpdateRun, check_text,
 };
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +56,9 @@ pub(crate) enum LifecycleRequest {
         findings: Vec<ClassifiedFinding>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         decision: Option<String>,
+        /// Build, or Define to change the spec first.
+        #[serde(default = "rework_destination")]
+        to: Stage,
     },
     WorkspaceBlocked {
         reason: String,
@@ -71,6 +74,10 @@ pub(crate) enum LifecycleRequest {
     WorkspaceReady {
         update: Box<UpdateRun>,
     },
+}
+
+fn rework_destination() -> Stage {
+    Stage::Build
 }
 
 impl Run {
@@ -187,10 +194,11 @@ pub(crate) fn parse_lifecycle(action: &str, options: &[&str]) -> Result<Lifecycl
 
 fn parse_rework(options: &[&str]) -> Result<LifecycleRequest, String> {
     let usage = || {
-        "Use jidoka run rework <id> --finding <id>=<wording|behavior> ... [--decision <text>]; include each open Finding once".to_string()
+        "Use jidoka run rework <id> [--to <build|define>] --finding <id>=<wording|behavior> ... [--decision <text>]; include each open Finding once".to_string()
     };
     let mut findings = Vec::new();
     let mut decision = None;
+    let mut to = None;
     let (pairs, extra) = options.as_chunks::<2>();
     if !extra.is_empty() {
         return Err(usage());
@@ -216,11 +224,46 @@ fn parse_rework(options: &[&str]) -> Result<LifecycleRequest, String> {
                 check_text("Rework decision", value, MAX_NOTE_BYTES)?;
                 decision = Some((*value).into());
             }
+            ["--to", value] if to.is_none() => {
+                to = Some(match *value {
+                    "build" => Stage::Build,
+                    "define" => Stage::Define,
+                    _ => return Err(usage()),
+                });
+            }
             _ => return Err(usage()),
         }
     }
     if findings.is_empty() {
         return Err(usage());
     }
-    Ok(LifecycleRequest::Rework { findings, decision })
+    Ok(LifecycleRequest::Rework {
+        findings,
+        decision,
+        to: to.unwrap_or(Stage::Build),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_lifecycle;
+
+    #[test]
+    fn rework_takes_one_build_or_define_destination() {
+        for options in [
+            [
+                "--to",
+                "define",
+                "--to",
+                "define",
+                "--finding",
+                "F1=behavior",
+            ]
+            .as_slice(),
+            &["--to", "check", "--finding", "F1=behavior"],
+        ] {
+            let error = parse_lifecycle("rework", options).unwrap_err();
+            assert!(error.contains("[--to <build|define>]"), "{error}");
+        }
+    }
 }

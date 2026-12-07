@@ -291,16 +291,19 @@ return {chip, deferred: text(shippedRow), lists, hole: hole.borderTopColor, over
         r = drive(body, runs=[FOUND, FOUND_SHIPPED])
         self.assertEqual(r["chip"], "Rework 1/3 · 1 open")
         self.assertIn("1 deferred", r["deferred"])
-        self.assertEqual([l["label"] for l in r["lists"]], ["Findings that sent Check back", "Findings for Rework 1", "Findings recorded in this Check", "Findings resolved in this Check"])
+        self.assertEqual([l["label"] for l in r["lists"]], ["Findings that sent Check back", "Other findings recorded in this Check", "Findings for Rework 1", "Findings recorded in this Check", "Findings resolved in this Check"])
         self.assertEqual(r["lists"][0]["prev"], "Sent back with 2 findings · reviewed abcdef1")
-        self.assertIn("F1 code-review src/a.rs:1", r["lists"][0]["items"][0])
-        self.assertIn("Fixed in 1234567", r["lists"][1]["items"][0])
-        self.assertIn("Open", r["lists"][1]["items"][1])
-        self.assertEqual(r["lists"][2]["prev"], "2 findings")
-        self.assertIn("Dismissed: Not reachable", r["lists"][2]["items"][0])
-        self.assertIn("Deferred: Later ticket", r["lists"][2]["items"][1])
-        self.assertIn("F5", r["lists"][3]["items"][0])
-        self.assertIn("Dismissed: Fine as is", r["lists"][3]["items"][0])
+        self.assertIn("F1 from code-review src/a.rs:1", r["lists"][0]["items"][0])
+        self.assertEqual(len(r["lists"][0]["items"]), 2)
+        self.assertIn("F5", r["lists"][1]["items"][0])
+        self.assertIn("Dismissed: Fine as is", r["lists"][1]["items"][0])
+        self.assertIn("Fixed in 1234567", r["lists"][2]["items"][0])
+        self.assertIn("Open", r["lists"][2]["items"][1])
+        self.assertEqual(r["lists"][3]["prev"], "2 findings")
+        self.assertIn("Dismissed: Not reachable", r["lists"][3]["items"][0])
+        self.assertIn("Deferred: Later ticket", r["lists"][3]["items"][1])
+        self.assertIn("F5", r["lists"][4]["items"][0])
+        self.assertIn("Dismissed: Fine as is", r["lists"][4]["items"][0])
         self.assertTrue(r["overflow"])
         self.assertIn("1234567", r["codes"])
 
@@ -680,6 +683,8 @@ return {
             {"stage": "build", "rework": 2, "exit": {"outcome": "override", "reason": "Review service down"},
              "gates": [{"name": "verified", "status": "bypassed", "description": "verification passed"}]},
             {"stage": "check", "exit": {"outcome": "rework", "number": 2, "finding": "F1"}, "gates": []},
+            {"stage": "finish", "exit": {"outcome": "rework", "number": 3, "findings": [{"id": "F2", "classification": "behavior"}]},
+             "to": "define", "gates": []},
             {"stage": "check", "rework": 2, "gates": [
                 {"name": "verified", "status": "failed", "description": "verification passed",
                  "results": [{"evidence": "Tests failed"}]},
@@ -713,7 +718,8 @@ return {gates: text(gates), exits,
         self.assertIn({"outcome": "Accepted", "statuses": ["passed"]}, result["exits"])
         self.assertIn("Evidence: commit abc1234 · Checks passed", result["gates"])
         self.assertIn({"outcome": "Override (Review service down)", "statuses": ["bypassed"]}, result["exits"])
-        self.assertIn("Started Rework 2 (F1)", result["gates"])
+        self.assertIn("Started Rework 2 from Check to Build (F1)", result["gates"])
+        self.assertIn("Started Rework 3 from Finish to Define (F2=behavior)", result["gates"])
         self.assertIn("code-review: fast has no check stage", result["skipped"])
         self.assertIn("Checks skipped when recorded · Rework 2", result["recorded"])
         self.assertIn("security: no matching path", result["recorded"])

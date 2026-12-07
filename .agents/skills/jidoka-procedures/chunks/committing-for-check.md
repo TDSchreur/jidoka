@@ -5,9 +5,11 @@ Before Check, after the appropriate iteration checks, commit everything that bel
 
 ## Reworks
 
-Wait for every check started in Check to report. Record its findings and resolve those you will dismiss or defer. To return to Build, use `jidoka run rework <id> --finding <finding-id>=<wording|behavior> ...` with one `--finding` for each open Finding. Jidoka checks that the list covers the current open Findings, records the classifications and prints the Build instructions. If the list is rejected, inspect the Run again and classify its current open Findings before retrying.
+Wait for every check started in Check to report. Record its findings and resolve those you will dismiss or defer. To return to Build, use `jidoka run rework <id> --finding <finding-id>=<wording|behavior> ...` with one `--finding` for each open Finding. Jidoka checks that the list covers the current open Findings, records the classifications and prints the instructions of the stage the Rework goes to. If the list is rejected, inspect the Run again and classify its current open Findings before retrying. Reworks started from Check and from Finish share one count.
 
 Classify the proposed fix for each Finding. Use `wording` for fixes limited to comments, docs, docstrings, log messages or typos in internal names. Use `behavior` for fixes that change what users or callers see or rely on, including user-facing messages, public names and interfaces, outputs or logic.
+
+When a Finding shows that the spec itself must change (a requirement or acceptance criterion is missing, wrong or no longer wanted, not just how the code meets it), block the run and ask the user, as for the decisions below; with their agreement, resume and add `--to define` to return to Define instead of Build. It needs at least one `behavior` Finding and `--decision "<user's decision>"`, whatever the Rework number. The spec and tickets stay; the Define pass says how to edit them, then Build and Check run again.
 
 Findings alone never block a run; it is blocked only while it waits for the user's decision.
 

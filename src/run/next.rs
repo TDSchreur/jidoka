@@ -8,8 +8,8 @@ use crate::{
     run::gate::{self, AssessmentPurpose, ReviewSelection},
     run::inspect::{choice_text, shown},
     run::{
-        Evaluation, ExitOutcome, GateResult, GateStatus, Mode, ReworkFindings, Run, RunStatus,
-        Stage, StageExit, Ticket, TicketStatus,
+        Evaluation, ExitOutcome, GateResult, GateStatus, Mode, Run, RunStatus, Stage, StageExit,
+        Ticket, TicketStatus,
     },
     stages::{self, Destination, Gate},
 };
@@ -160,6 +160,7 @@ fn describe(gate: Gate) -> &'static str {
             "the checks left no actionable findings; otherwise start a Rework"
         }
         Gate::FinishSummary => "a Finish summary is recorded",
+        Gate::NoOpenFindings => "no Finding is open",
         Gate::CiPassed => "CI passed on the pull request's head commit, or the project has no CI",
     }
 }
@@ -183,6 +184,9 @@ pub(crate) struct StageGates<'a> {
     rework: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     exit: Option<&'a ExitOutcome>,
+    /// Where the saved exit went; absent for the current pass and for exits saved without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to: Option<Stage>,
     gates: Vec<GateDisplay>,
 }
 
@@ -212,6 +216,7 @@ pub(crate) fn stage_gates(run: &Run, mut current: Vec<Evaluation>) -> Vec<StageG
         stage: exit.stage,
         rework: exit.rework,
         exit: Some(&exit.outcome),
+        to: exit.to,
         gates: gate_display(exit.gates.clone()),
     });
     let remaining = stages::stages(mode).iter().filter_map(|&stage| {
@@ -233,6 +238,7 @@ pub(crate) fn stage_gates(run: &Run, mut current: Vec<Evaluation>) -> Vec<StageG
             stage,
             rework: active.then_some(run.rework).flatten(),
             exit: None,
+            to: None,
             gates: gate_display(gates),
         })
     });
@@ -241,20 +247,62 @@ pub(crate) fn stage_gates(run: &Run, mut current: Vec<Evaluation>) -> Vec<StageG
 
 include!(concat!(env!("OUT_DIR"), "/stage_chunks.rs"));
 
-/// `agent` is the run's coding agent when known; `routing` is the agent only when this stage is routed.
-fn instructions(mode: Mode, stage: Stage, agent: Option<Agent>, routing: Option<Agent>) -> String {
+/// The bundled stage text at `path` under `stages/`, if there is one.
+fn stage_chunk(path: &str) -> Option<&'static str> {
+    STAGE_CHUNKS
+        .iter()
+        .find(|(name, _)| *name == path)
+        .map(|(_, bytes)| std::str::from_utf8(bytes).expect("stage chunk is UTF-8"))
+}
+
+/// The stage text for a pass that a Rework led into, by its path under `stages/`.
+///
+/// A Define pass entered through a Rework and the Build pass after it get their own notes; in
+/// `jidoka-full`, a Build pass entered straight from a Rework gets the guidance on reopening tickets. A
+/// Finish pass after a Rework from Finish gets the note on updating the open pull request.
+fn rework_note(run: &Run, mode: Mode) -> Option<&'static str> {
+    let reworked = |exit: &StageExit| matches!(exit.outcome, ExitOutcome::Rework { .. });
+    let mut exits = run.stage_exits.iter().rev();
+    let last = exits.next()?;
+    match run.stage {
+        Stage::Define if reworked(last) => Some("rework/define.md"),
+        Stage::Build if last.stage == Stage::Define && exits.next().is_some_and(reworked) => {
+            Some("rework/build-after-define.md")
+        }
+        Stage::Build if reworked(last) && mode == Mode::Full => Some("full/build-rework.md"),
+        Stage::Finish
+            if run
+                .stage_exits
+                .iter()
+                .any(|exit| exit.stage == Stage::Finish && reworked(exit)) =>
+        {
+            Some("rework/finish.md")
+        }
+        Stage::Define | Stage::Build | Stage::Check | Stage::Finish => None,
+    }
+}
+
+/// `agent` is the run's coding agent when known; `routing` is the agent only when this stage is routed;
+/// `rework_note` is the path of the note for a pass a Rework led into.
+fn instructions(
+    mode: Mode,
+    stage: Stage,
+    agent: Option<Agent>,
+    routing: Option<Agent>,
+    rework_note: Option<&str>,
+) -> String {
     let mode_dir = match mode {
         Mode::Fast => "fast",
         Mode::Balanced => "balanced",
         Mode::Full => "full",
     };
-    let path = format!("{mode_dir}/{}.md", stage.name());
-    let stage_text = STAGE_CHUNKS
-        .iter()
-        .find(|(name, _)| *name == path)
-        .map(|(_, bytes)| std::str::from_utf8(bytes).expect("stage chunk is UTF-8"))
-        .unwrap_or("No instructions for this stage in this mode.");
-    let mut output = stage_text.to_owned();
+    let mut output = stage_chunk(&format!("{mode_dir}/{}.md", stage.name()))
+        .unwrap_or("No instructions for this stage in this mode.")
+        .to_owned();
+    if let Some(note) = rework_note {
+        output.push_str("\n\n");
+        output.push_str(stage_chunk(note).expect("rework note is bundled"));
+    }
     let shared: &[&str] = match stage {
         Stage::Define => &["define-rules", "tracker-setup"],
         Stage::Build => &["verification", "skill-change"],
@@ -326,8 +374,9 @@ pub(crate) fn reviews_for(
     }
 }
 
+/// The Rework move `run next` lists; it goes to Build, and `--to define` is named in its hint.
 fn rework_move(run: &Run, mode: Mode) -> Option<Move> {
-    let rework = stages::rework(mode, run.stage, run.status).ok()?;
+    let rework = stages::rework(mode, run.stage, run.status, Stage::Build).ok()?;
     run.open_findings().next()?;
     let Destination::Stage(stage) = rework.to else {
         return None;
@@ -453,6 +502,7 @@ fn stage_instructions(run: &Run, mode: Mode, selection: Option<&reviews::Selecti
                     || (run.stage == Stage::Finish && routing.choice_for(Stage::Build).is_some())
             })
             .map(|routing| routing.agent),
+        rework_note(run, mode),
     );
     if let Some(selection) = selection {
         for applicable in &selection.applicable {
@@ -575,7 +625,7 @@ pub(crate) fn render(next: &Next) -> String {
         out.push_str(&format!("\nMove to {target} ({})\n", mv.kind));
         if let Some(number) = mv.rework {
             out.push_str(&format!(
-                "  Rework {number}: jidoka run rework {} --finding <id>=<wording|behavior> ... [--decision <text>] (one for each open Finding)\n",
+                "  Rework {number}: jidoka run rework {} [--to <build|define>] --finding <id>=<wording|behavior> ... [--decision <text>] (one for each open Finding; --to define needs a behavior Finding and --decision)\n",
                 next.run
             ));
         } else {
@@ -656,17 +706,13 @@ fn render_exits(out: &mut String, exits: &[StageExit]) {
             ExitOutcome::Accepted => "Accepted".to_string(),
             ExitOutcome::Override { reason } => format!("Override ({})", shown(reason)),
             ExitOutcome::Merged { url } => format!("PR merge observed ({})", shown(url)),
-            ExitOutcome::Rework { number, included } => {
-                let ids = match included {
-                    ReworkFindings::Classified { findings } => findings
-                        .iter()
-                        .map(|f| format!("{}={}", f.id, f.classification.label()))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    ReworkFindings::Historical { finding, .. } => finding.clone(),
-                };
-                format!("Started Rework {number} ({})", shown(&ids))
-            }
+            ExitOutcome::Rework { number, included } => format!(
+                "Started Rework {number} from {} to {} ({})",
+                exit.stage.name(),
+                // Stage exits saved before they stored a destination came from Reworks to Build.
+                exit.to.unwrap_or(Stage::Build).name(),
+                shown(&included.summary())
+            ),
         };
         out.push_str(&format!("  {}{pass}: {outcome}\n", exit.stage.name()));
         for gate in &exit.gates {

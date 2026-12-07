@@ -48,6 +48,17 @@ FIXTURES = {
             {"id": "bad", "state": "open"},
         ],
     },
+    "finish_to_define": {
+        **BASE, "stage": "define", "rework": 1,
+        "timeline": [mark(1000, "build", ticket=T1), mark(2000, "check"), mark(3000, "finish"), mark(4000, "define", rework=1)],
+        "findings": [
+            finding("F1", "open", 3500, rework=1, check="user", reviewed_commit="abcdef123456"),
+            finding("F2", "dismissed", 3600, resolved_at=3700),
+            finding("F3", "open", 2500, rework=1),
+        ],
+        # The saved list wins over the Rework number on the Findings: F3 carries it but was not included.
+        "rework_history": [{"number": 1, "at": 3900, "from": "finish", "to": "define", "findings": [{"id": "F1", "classification": "spec"}], "classification": "spec"}],
+    },
     "events": {
         **BASE, "status": "blocked",
         "timeline": [mark(1000, "build", ticket=T1), mark(5000, "check")],
@@ -87,6 +98,7 @@ for (const [name, run] of Object.entries(fixtures)) {{
       reports: texts(stop.reports), events: stop.events.map((e) => e.kind),
       tickets: stop.tickets.map((t) => [t.ticket.reference, texts(t.reports)]),
       heading: stop.findings.heading, lists: stop.findings.lists.map((l) => [l.label, l.findings.map((f) => f.id), l.outcome]),
+      sources: stop.findings.lists.flatMap((l) => l.findings.map((f) => f.check)),
     }})),
     other: {{...history.other, reports: texts(history.other.reports), events: history.other.events.map((e) => e.kind), tickets: history.other.tickets.map((t) => [t.ticket.reference, texts(t.reports)])}},
   }};
@@ -145,11 +157,20 @@ class RunHistoryTest(unittest.TestCase):
         sent_back = stops[1]
         self.assertTrue(sent_back["sentBack"])
         self.assertEqual(sent_back["heading"], "Sent back with 1 finding · reviewed abcdef1")
-        self.assertEqual(sent_back["lists"], [["Findings that sent Check back", ["F1", "F2"], False]])
+        self.assertEqual(sent_back["lists"], [["Findings that sent Check back", ["F1"], False], ["Other findings recorded in this Check", ["F2"], True]])
         self.assertEqual(stops[2]["lists"], [["Findings for Rework 1", ["F1"], True]])
         last = stops[3]
         self.assertEqual(last["heading"], "0 findings")
         self.assertEqual(last["lists"], [["Findings resolved in this Check", ["F2"], True]])
+
+    def test_a_rework_from_finish_marks_finish_sent_back_and_numbers_the_define_pass(self):
+        stops = self.result["finish_to_define"]["stops"]
+        self.assertEqual([(s["stage"], s["rework"]) for s in stops], [("build", None), ("check", None), ("finish", None), ("define", 1)])
+        self.assertEqual([s["sentBack"] for s in stops], [False, False, True, False])
+        finish = stops[2]
+        self.assertEqual(finish["heading"], "Sent back with 1 finding · reviewed abcdef1")
+        self.assertEqual(finish["lists"], [["Findings that sent Finish back", ["F1"], False], ["Other findings recorded in this Finish", ["F2"], True]])
+        self.assertEqual(finish["sources"], ["user", "review"])
 
     def test_events_pauses_and_idle_gaps_go_on_the_pass_that_holds_them(self):
         stops = self.result["events"]["stops"]

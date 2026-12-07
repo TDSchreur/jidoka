@@ -24,6 +24,9 @@ function push(map, key, item) {
 
 const reworkOf = (value) => (Number.isInteger(value) && value > 0 ? value : null);
 
+/** The stages a Rework can start from. */
+const SENDS_BACK = ['check', 'finish'];
+
 /** Tickets with how many are done; null when there are none. */
 const progressOf = (tickets) =>
   tickets.length ? { done: tickets.filter((t) => t.status === 'done').length, total: tickets.length } : null;
@@ -119,7 +122,9 @@ function timelinePasses(run, now) {
     } else {
       pass.tickets = allTickets.filter((ticket) => pass.refs.includes(ticket.reference) || (pass === pendingBuild && notStarted.includes(ticket)));
     }
-    pass.sentBack = pass.stage === 'check' && next?.stage === 'build' && next.rework !== null;
+    // A Rework leaves Check or Finish for a Build or Define pass that carries its number.
+    pass.sentBack = SENDS_BACK.includes(pass.stage) && (next?.stage === 'build' || next?.stage === 'define') && next.rework !== null;
+    pass.sentWith = pass.sentBack ? next.rework : null;
     pass.lastOfStage = !passes.slice(index + 1).some((later) => later.stage === pass.stage);
     pass.state = next ? 'done' : run.completion?.kind === 'discarded' ? 'discarded' : run.status === 'done' ? 'done' : run.status === 'blocked' ? 'blocked' : 'current';
   });
@@ -193,25 +198,40 @@ export const shortSha = (sha) => (typeof sha === 'string' ? sha.slice(0, 7) : ''
 const noun = (n) => `${n} ${n === 1 ? 'finding' : 'findings'}`;
 
 /**
- * The Findings a pass shows, as a heading line and lists. A Check pass shows the Findings recorded in its window
- * (raised, so without outcome, when it sent the run back) and the ones dismissed or deferred in it. A Rework Build
- * pass shows the Findings it was sent to fix. `heading` is null when there is nothing to say.
+ * The Findings Rework `number` included: the IDs its rework_history entry saved, else (older records) the Findings
+ * that carry its number plus the triggering Finding.
+ */
+function reworkFindings(run, findings, number) {
+  const entry = listOf(run.rework_history).find((record) => record?.number === number);
+  const saved = listOf(entry?.findings).map((f) => (typeof f === 'string' ? f : f?.id)).filter((id) => typeof id === 'string');
+  if (saved.length) return findings.filter((f) => saved.includes(f.id));
+  return findings.filter((f) => f.rework === number || (typeof entry?.finding === 'string' && f.id === entry.finding));
+}
+
+/**
+ * The Findings a pass shows, as a heading line and lists. A Check or Finish pass that sent the run back shows the
+ * Findings its Rework included (raised, so without outcome); the other Findings recorded in its window, and the ones
+ * dismissed or deferred in it, are listed apart with their outcomes. A Rework Build pass shows the Findings it was
+ * sent to fix. `heading` is null when there is nothing to say.
  */
 function passFindings(run, pass) {
   const findings = findingsOf(run);
-  if (pass.stage === 'check') {
+  if (SENDS_BACK.includes(pass.stage)) {
+    const name = STATION_NAME[pass.stage];
     const within = (t) => t >= pass.start && t < pass.end;
     const mine = findings.filter((f) => within(f.at));
     const resolved = findings.filter((f) => !within(f.at) && within(f.resolved_at) && (f.state === 'dismissed' || f.state === 'deferred'));
     if (!mine.length && !resolved.length && !pass.sentBack) return { heading: null, lists: [] };
-    const sent = mine.filter((f) => Number.isInteger(f.rework));
+    const sent = pass.sentBack ? reworkFindings(run, findings, pass.sentWith) : [];
+    const others = mine.filter((f) => !sent.includes(f));
     const commits = [...new Set(sent.map((f) => f.reviewed_commit).filter(Boolean))];
     const heading = pass.sentBack
       ? `Sent back${sent.length ? ` with ${noun(sent.length)}` : ''}${commits.length === 1 ? ` · reviewed ${shortSha(commits[0])}` : ''}`
       : noun(mine.length);
     const lists = [];
-    if (mine.length) lists.push({ findings: mine, label: pass.sentBack ? 'Findings that sent Check back' : 'Findings recorded in this Check', outcome: !pass.sentBack });
-    if (resolved.length) lists.push({ findings: resolved, label: 'Findings resolved in this Check', outcome: true });
+    if (sent.length) lists.push({ findings: sent, label: `Findings that sent ${name} back`, outcome: false });
+    if (others.length) lists.push({ findings: others, label: pass.sentBack ? `Other findings recorded in this ${name}` : `Findings recorded in this ${name}`, outcome: true });
+    if (resolved.length) lists.push({ findings: resolved, label: `Findings resolved in this ${name}`, outcome: true });
     return { heading, lists };
   }
   if (pass.stage === 'build' && pass.rework !== null) {
