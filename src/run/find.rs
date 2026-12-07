@@ -93,7 +93,7 @@ fn owner(runs: Vec<Run>, url: &str) -> Option<Owner> {
 /// Scheme, user name, query, fragment, empty segments (a trailing slash), percent escapes and letter case
 /// are ignored, since GitHub and Azure Repos ignore case in these names. A page of the pull request, such as
 /// `/files`, is cut back to it, and a legacy `<org>.visualstudio.com` URL reads as `dev.azure.com/<org>`.
-fn pull_request_key(url: &str) -> Vec<String> {
+pub(crate) fn pull_request_key(url: &str) -> Vec<String> {
     let page = url.trim().split(['?', '#']).next().unwrap_or_default();
     let lower = page.to_ascii_lowercase();
     let rest = ["https://", "http://"]

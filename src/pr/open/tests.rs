@@ -133,6 +133,7 @@ fn run_of(project: &Project) -> PrRun {
         status: "running".into(),
         base_commit: None,
         pr_state: None,
+        pr: None,
     }
 }
 
@@ -222,6 +223,115 @@ fn a_retry_finds_the_open_pull_request_replaces_its_description_and_does_not_mak
     // New commits still reach the pull request, and the run records it again.
     assert!(project.remote_branch("feature").is_some());
     assert_eq!(*api.updates.borrow(), [opened_report()]);
+}
+
+#[test]
+fn a_run_that_records_its_pull_request_updates_only_that_one() {
+    // The listed pull request is the recorded one, spelled differently, on GitHub and Azure Repos.
+    let azure = "https://dev.azure.com/org/Proj/_git/repo/pullrequest/17";
+    for (remote, recorded, listed) in [
+        (
+            "https://github.com/o/r.git",
+            "https://github.com/O/r/pull/7/",
+            URL,
+        ),
+        (
+            "https://dev.azure.com/org/Proj/_git/repo",
+            "https://org.visualstudio.com/Proj/_git/repo/pullrequest/17",
+            azure,
+        ),
+    ] {
+        let project = Project::new();
+        let mut run = run_of(&project);
+        run.pr = Some(recorded.into());
+        let host = FakeHost::with_open(OpenPr {
+            url: listed.into(),
+            base: Some("develop".into()),
+        });
+        let git = FakeGit {
+            remote_url: Some(remote.into()),
+        };
+        let opened = open(&run, &options(&project), &host, &git, &FakeApi::default()).unwrap();
+        assert_eq!(opened.pull_request, listed);
+        assert_eq!(
+            host.calls(),
+            [
+                "find_open feature",
+                "check_body",
+                &format!("update_body {listed}")
+            ]
+        );
+    }
+
+    // The host lists another open pull request for the branch: the recorded one is updated, never the other.
+    let project = Project::new();
+    let mut run = run_of(&project);
+    run.pr = Some(URL.into());
+    let host = FakeHost::states(&[PrState::Open]).listing(OpenPr {
+        url: "https://github.com/o/r/pull/8".into(),
+        base: Some("release".into()),
+    });
+    let opened = open(
+        &run,
+        &options(&project),
+        &host,
+        &FakeGit::default(),
+        &FakeApi::default(),
+    )
+    .unwrap();
+    assert_eq!((opened.pull_request.as_str(), opened.created), (URL, false));
+    assert_eq!(opened.base, "develop", "the base of the Workspace");
+    assert_eq!(
+        host.calls(),
+        [
+            "find_open feature",
+            &format!("head {URL}"),
+            "check_body",
+            &format!("update_body {URL}")
+        ]
+    );
+}
+
+#[test]
+fn a_recorded_pull_request_that_is_no_longer_open_stops_before_the_push() {
+    for (state, listed) in [
+        (PrState::Closed, None),
+        (
+            PrState::Merged,
+            Some(OpenPr {
+                url: "https://github.com/o/r/pull/8".into(),
+                base: None,
+            }),
+        ),
+    ] {
+        let project = Project::new();
+        let mut run = run_of(&project);
+        run.pr = Some(URL.into());
+        let mut host = FakeHost::states(&[state]);
+        if let Some(listed) = listed {
+            host = host.listing(listed);
+        }
+        let problem = open(
+            &run,
+            &options(&project),
+            &host,
+            &FakeGit::default(),
+            &FakeApi::default(),
+        )
+        .unwrap_err();
+        assert!(
+            problem
+                .0
+                .contains(&format!("records the pull request at {URL}"))
+                && problem.0.contains(&format!("is {}", state.label()))
+                && problem.0.contains("nothing was pushed")
+                && problem.0.contains("--clear-pr"),
+            "{}",
+            problem.0
+        );
+        assert_eq!(project.remote_branch("feature"), None);
+        assert_eq!(host_calls(&host, "create") + host_calls(&host, "update"), 0);
+    }
 }
 
 #[test]

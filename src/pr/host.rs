@@ -636,9 +636,13 @@ impl FakeHost {
 
     /// `open` is open already.
     pub(crate) fn with_open(open: OpenPr) -> Self {
-        let host = Self::new(Vec::new());
-        *host.open.lock().expect("the answers are not poisoned") = vec![Some(open)];
-        host
+        Self::new(Vec::new()).listing(open)
+    }
+
+    /// `find_open` lists `open` for the branch.
+    pub(crate) fn listing(self, open: OpenPr) -> Self {
+        *self.open.lock().expect("the answers are not poisoned") = vec![Some(open)];
+        self
     }
 
     /// No pull request is open, and creating one fails with `problem`.
