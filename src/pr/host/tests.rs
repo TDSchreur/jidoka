@@ -177,7 +177,7 @@ fn github() -> Case {
             )
         },
         create_call: "gh (in wt) pr create --base develop --head feature/x --title Add the thing --body-file ",
-        update_call: "gh api --method PATCH repos/o/r/pulls/7 --field body=@",
+        update_call: "gh api --method PATCH --hostname github.com repos/o/r/pulls/7 --field body=@",
         watch: |state, checks, conflicts, call| {
             if call.starts_with("gh pr checks") {
                 let items: Vec<_> = checks

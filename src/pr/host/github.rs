@@ -403,7 +403,8 @@ fn create(tools: &dyn Tools, dir: &Path, pr: &NewPr) -> Result<String, ToolProbl
 }
 
 /// Replaces the description of the pull request at `url` through GitHub's REST API, as
-/// `gh api --method PATCH repos/<owner>/<repo>/pulls/<number> --field body=@<file>`; the title stays.
+/// `gh api --method PATCH --hostname <host> repos/<owner>/<repo>/pulls/<number> --field body=@<file>`; the
+/// title stays.
 ///
 /// `gh pr edit` is not used: older `gh` releases fail on it whenever GitHub refuses the Projects (classic)
 /// fields it asks for (cli/cli#11983). `gh` reads the file itself, so a multi-line body is never an argument.
@@ -419,11 +420,17 @@ fn update_body(tools: &dyn Tools, url: &str, body_file: &Path) -> Result<(), Too
         .ok_or_else(unsupported)?;
     let path = format!("repos/{owner}/{repo}/pulls/{number}");
     let body = format!("body=@{}", body_file.display());
-    let mut args = vec!["api", "--method", "PATCH"];
-    if host != "github.com" {
-        args.extend(["--hostname", host]);
-    }
-    args.extend([path.as_str(), "--field", body.as_str()]);
+    // The host is always named, github.com too, so a `GH_HOST` for another host cannot redirect the edit.
+    let args = [
+        "api",
+        "--method",
+        "PATCH",
+        "--hostname",
+        host,
+        path.as_str(),
+        "--field",
+        body.as_str(),
+    ];
     let output = run_gh(tools, None, &args)?;
     if output.code != Some(0) {
         return Err(problem("api", &output));
