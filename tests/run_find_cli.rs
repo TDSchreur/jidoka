@@ -22,8 +22,10 @@ const RUNS: &str = r#"[
 {"id":"5","title":"Done on Azure","gates":[],"project":"p","stage":"finish","status":"done","pr":"https://dev.azure.com/org/p/_git/repo/pullrequest/9"}
 ]"#;
 
-/// How long the fake dashboard waits for the CLI to connect, and then for each read or write.
+/// How long the fake dashboard waits for the CLI to connect, then for its whole request, and then for each write.
 const WAIT: Duration = Duration::from_secs(30);
+/// How often the fake dashboard checks whether it should stop while it waits.
+const POLL: Duration = Duration::from_millis(10);
 
 /// A fake dashboard that serves `RUNS` to one request. Dropping it stops the server and waits for it.
 struct FakeDashboard {
@@ -66,8 +68,8 @@ impl Drop for FakeDashboard {
     }
 }
 
-/// Answers one `GET /api/runs` with `RUNS`. Gives up when `stop` is set before the CLI connects, or
-/// when connecting, reading or writing takes longer than `WAIT`.
+/// Answers one `GET /api/runs` with `RUNS`. Gives up when `stop` is set before the CLI has sent its request,
+/// or when connecting, reading the whole request or writing takes longer than `WAIT`.
 fn serve(listener: &TcpListener, stop: &AtomicBool) -> Result<(), String> {
     let deadline = Instant::now() + WAIT;
     let mut stream = loop {
@@ -80,23 +82,36 @@ fn serve(listener: &TcpListener, stop: &AtomicBool) -> Result<(), String> {
                 if Instant::now() >= deadline {
                     return Err(format!("the CLI did not connect within {WAIT:?}"));
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                std::thread::sleep(POLL);
             }
             Err(error) => return Err(format!("accepting the CLI's connection failed: {error}")),
         }
     };
     let failed = |error: std::io::Error| format!("talking to the CLI failed: {error}");
     stream.set_nonblocking(false).map_err(failed)?;
-    stream.set_read_timeout(Some(WAIT)).map_err(failed)?;
     stream.set_write_timeout(Some(WAIT)).map_err(failed)?;
+    let deadline = Instant::now() + WAIT;
     let mut request = Vec::new();
     let mut chunk = [0u8; 1024];
     while !request.windows(4).any(|w| w == b"\r\n\r\n") {
-        let read = stream.read(&mut chunk).map_err(failed)?;
-        if read == 0 {
-            return Err("the CLI closed the connection before sending a request".into());
+        if stop.load(Ordering::SeqCst) {
+            return Err("the CLI finished without sending its whole request".into());
         }
-        request.extend_from_slice(&chunk[..read]);
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(format!("the CLI did not send its request within {WAIT:?}"));
+        }
+        // Each read waits at most the time left, and briefly, so `stop` is seen soon.
+        stream
+            .set_read_timeout(Some(remaining.min(POLL)))
+            .map_err(failed)?;
+        match stream.read(&mut chunk) {
+            Ok(0) => return Err("the CLI closed the connection before sending a request".into()),
+            Ok(read) => request.extend_from_slice(&chunk[..read]),
+            // Unix reports a read timeout as `WouldBlock`, Windows as `TimedOut`.
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(error) => return Err(failed(error)),
+        }
     }
     if !request.starts_with(b"GET /api/runs ") {
         return Err(format!(
