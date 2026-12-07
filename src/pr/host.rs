@@ -122,6 +122,15 @@ pub(crate) trait PrHost {
     /// reports no branch or no valid commit.
     fn head(&self, url: &str) -> Result<Head, ToolProblem>;
 
+    /// The pull request at `url` as `pr open` checks a recorded one: its state, its branches, and whether
+    /// it comes from origin's repository, where `pr open` pushes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a problem when `url` is not a supported pull request URL, the host cannot be read, or it
+    /// reports no source or target branch.
+    fn recorded(&self, origin: &Origin, url: &str) -> Result<RecordedPr, ToolProblem>;
+
     /// The open pull request from `branch` in origin's repository, if there is one.
     ///
     /// A pull request from a fork that happens to use the same branch name is skipped. `dir` is the
@@ -194,6 +203,18 @@ pub(crate) struct OpenPr {
     pub(crate) base: Option<String>,
 }
 
+/// A pull request a run records, as `pr open` checks it before pushing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RecordedPr {
+    pub(crate) state: PrState,
+    /// The branch it comes from.
+    pub(crate) branch: String,
+    /// The branch it targets.
+    pub(crate) base: String,
+    /// Whether that branch lives in origin's repository; `false` for a pull request from a fork.
+    pub(crate) from_origin: bool,
+}
+
 /// A pull request to open: from `branch` into `base`, with the description in `body_file`.
 pub(crate) struct NewPr<'a> {
     pub(crate) branch: &'a str,
@@ -215,6 +236,14 @@ pub(crate) struct Head {
 trait Adapter {
     fn state(&self, tools: &dyn Tools, url: &str) -> Result<PrState, ToolProblem>;
     fn head(&self, tools: &dyn Tools, url: &str) -> Result<Head, ToolProblem>;
+
+    /// The pull request at `url`, with whether it comes from the repository of `origin`.
+    fn recorded(
+        &self,
+        tools: &dyn Tools,
+        origin: &Origin,
+        url: &str,
+    ) -> Result<RecordedPr, ToolProblem>;
 
     /// One consistent look at the pull request for a watch of its checks.
     fn snapshot(&self, tools: &dyn Tools, url: &str) -> Result<watch::Snapshot, ToolProblem>;
@@ -361,6 +390,16 @@ impl<T: Tools> PrHost for Hosts<T> {
             commit: commit.to_ascii_lowercase(),
             ..head
         })
+    }
+
+    fn recorded(&self, origin: &Origin, url: &str) -> Result<RecordedPr, ToolProblem> {
+        let recorded = Self::adapter(url)?.recorded(&self.tools, origin, url)?;
+        if recorded.branch.is_empty() || recorded.base.is_empty() {
+            return Err(ToolProblem(
+                "The host did not report the branches of the pull request.".into(),
+            ));
+        }
+        Ok(recorded)
     }
 
     fn find_open(
@@ -596,6 +635,8 @@ pub(crate) struct FakeHost {
     created: Result<String, String>,
     /// The CI outcome `watch` gives an open pull request.
     ci: crate::pr::wait::Outcome,
+    /// The base of a pull request `recorded` reads, and whether it comes from origin's repository.
+    recorded_as: (String, bool),
     calls: std::sync::Mutex<Vec<String>>,
 }
 
@@ -609,6 +650,7 @@ impl FakeHost {
             open: std::sync::Mutex::new(vec![None]),
             created: Err("The fake host opens no pull request.".into()),
             ci: crate::pr::wait::Outcome::Passed,
+            recorded_as: ("develop".into(), true),
             calls: std::sync::Mutex::new(Vec::new()),
         }
     }
@@ -656,13 +698,21 @@ impl FakeHost {
         )
     }
 
+    /// `recorded` reads a pull request into `base`, from origin's repository or, with `from_origin` false, a fork.
+    pub(crate) fn recording(self, base: &str, from_origin: bool) -> Self {
+        Self {
+            recorded_as: (base.into(), from_origin),
+            ..self
+        }
+    }
+
     /// `watch` gives an open pull request the CI outcome `ci` instead of `passed`.
     pub(crate) fn with_ci(self, ci: crate::pr::wait::Outcome) -> Self {
         Self { ci, ..self }
     }
 
-    /// The calls so far, as `state <url>`, `head <url>`, `watch <url>`, `find_open <branch>`, `check_new <branch>`,
-    /// `create <branch> into <base>: <title>`, `check_body` or `update_body <url>`.
+    /// The calls so far, as `state <url>`, `head <url>`, `recorded <url>`, `watch <url>`, `find_open <branch>`,
+    /// `check_new <branch>`, `create <branch> into <base>: <title>`, `check_body` or `update_body <url>`.
     pub(crate) fn calls(&self) -> Vec<String> {
         self.calls
             .lock()
@@ -705,6 +755,18 @@ impl PrHost for FakeHost {
 
     fn head(&self, url: &str) -> Result<Head, ToolProblem> {
         self.answer("head", url)
+    }
+
+    /// The next answer's state and branch, with the base and origin set by `recording`.
+    fn recorded(&self, _origin: &Origin, url: &str) -> Result<RecordedPr, ToolProblem> {
+        let head = self.answer("recorded", url)?;
+        let (base, from_origin) = self.recorded_as.clone();
+        Ok(RecordedPr {
+            state: head.state,
+            branch: head.branch,
+            base,
+            from_origin,
+        })
     }
 
     fn find_open(

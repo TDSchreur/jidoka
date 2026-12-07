@@ -547,6 +547,57 @@ fn both_hosts_find_the_open_pull_request_of_a_branch_but_not_one_from_a_fork() {
 }
 
 #[test]
+fn both_hosts_read_a_recorded_pull_request_with_its_base_and_whether_it_comes_from_origin() {
+    // An open pull request from `feature/x` into `develop`, in origin's repository or in a fork.
+    let github_print: fn(bool) -> String = |fork| {
+        let owner = if fork { "someone" } else { "O" };
+        json!({
+            "state": "OPEN",
+            "isDraft": false,
+            "headRefName": "feature/x",
+            "baseRefName": "develop",
+            "headRepository": {"name": "R"},
+            "headRepositoryOwner": {"login": owner}
+        })
+        .to_string()
+    };
+    let azure_print: fn(bool) -> String = |fork| {
+        let fork_source = if fork {
+            json!({
+                "name": "refs/heads/feature/x",
+                "repository": {"name": "Repo", "project": {"name": "Forks"}}
+            })
+        } else {
+            json!(null)
+        };
+        json!({
+            "pullRequestId": 535,
+            "status": "active",
+            "isDraft": false,
+            "repository": {"name": "Repo", "project": {"name": "Proj"}},
+            "forkSource": fork_source,
+            "sourceRefName": "refs/heads/feature/x",
+            "targetRefName": "refs/heads/develop"
+        })
+        .to_string()
+    };
+    for (case, print) in [(github(), github_print), (azure(), azure_print)] {
+        for fork in [false, true] {
+            let tools = Script::printing(print(fork));
+            let recorded = Hosts::new(&tools).recorded(&origin(&case), case.url);
+            let expected = RecordedPr {
+                state: PrState::Open,
+                branch: "feature/x".into(),
+                base: "develop".into(),
+                from_origin: !fork,
+            };
+            assert_eq!(recorded, Ok(expected), "{} from a fork: {fork}", case.url);
+            assert_eq!(tools.calls.borrow().len(), 1, "{}", case.url);
+        }
+    }
+}
+
+#[test]
 fn both_hosts_create_a_pull_request_and_return_its_url() {
     let dir = tempfile::tempdir().unwrap();
     let body = dir.path().join("body.md");

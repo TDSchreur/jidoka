@@ -3,7 +3,9 @@
 
 use crate::{
     git::{Git, first_line, valid_branch_name},
-    pr::host::{NewPr, OpenPr, PrHost, ToolProblem, check_origin, detect_host, push_problem},
+    pr::host::{
+        NewPr, OpenPr, Origin, PrHost, ToolProblem, check_origin, detect_host, push_problem,
+    },
     pr::state::PrState,
     pr::workspace::{PrReport, PrRun, RunReporter, Workspace, push_branch},
     run::find::pull_request_key,
@@ -95,7 +97,7 @@ pub(crate) struct Opened {
 
 /// Pushes the run's branch and opens its pull request, or finds the open one and replaces its description
 /// (the title stays), and records its URL on the run. A run that records a pull request only updates that one,
-/// and stops before pushing when it is no longer open.
+/// and stops before pushing when it is no longer open or does not come from origin's repository.
 /// Nothing is pushed unless the checks pass and the host can see the repository. It never forces a push.
 pub(crate) fn open(
     run: &PrRun,
@@ -139,7 +141,9 @@ pub(crate) fn open(
     // Look for the pull request before pushing: it also shows whether the host's tool is signed in.
     let existing = host.find_open(dir, &origin, &branch)?;
     let existing = match run.pr.as_deref() {
-        Some(recorded) => Some(recorded_open(run, host, recorded, &branch, existing)?),
+        Some(recorded) => Some(recorded_open(
+            run, host, &origin, recorded, &branch, existing,
+        )?),
         None => existing,
     };
     let new = NewPr {
@@ -178,16 +182,18 @@ pub(crate) fn open(
     finish(run, reporter, branch, base, commit, found.url, false)
 }
 
-/// The pull request the run records, when it is still open from `branch`. `listed` is the open pull request the
-/// host listed for the branch; another one is never used, so a run never updates someone else's pull request.
+/// The pull request the run records, with its base, when it is still open from `branch` in origin's repository,
+/// where the branch is pushed. `listed` is the open pull request the host listed for the branch; another one is
+/// never used, so a run never updates someone else's pull request.
 ///
 /// # Errors
 ///
 /// Returns a problem, before anything is pushed, when the recorded pull request is no longer open, comes from
-/// another branch, or cannot be read.
+/// another repository (a fork) or another branch, or cannot be read.
 fn recorded_open(
     run: &PrRun,
     host: &dyn PrHost,
+    origin: &Origin,
     recorded: &str,
     branch: &str,
     listed: Option<OpenPr>,
@@ -197,22 +203,24 @@ fn recorded_open(
         return Ok(found);
     }
     // The host listed another pull request or none: ask about the recorded one itself.
-    let head = host.head(recorded)?;
-    let open = matches!(head.state, PrState::Open | PrState::Draft);
-    if open && head.branch == branch {
+    let found = host.recorded(origin, recorded)?;
+    let open = matches!(found.state, PrState::Open | PrState::Draft);
+    if open && found.from_origin && found.branch == branch {
         return Ok(OpenPr {
             url: recorded.to_string(),
-            base: None,
+            base: Some(found.base),
         });
     }
-    let why = if open {
+    let why = if !open {
+        format!("is {}", found.state.label())
+    } else if !found.from_origin {
+        "comes from another repository than origin, where the branch is pushed".to_string()
+    } else {
         format!(
             "comes from {} instead of {}",
-            shown(&head.branch),
+            shown(&found.branch),
             shown(branch)
         )
-    } else {
-        format!("is {}", head.state.label())
     };
     Err(ToolProblem(format!(
         "Run {} records the pull request at {}, but it {why}, so nothing was pushed. Reopen it, or record the pull request to update with `jidoka run update {} --pr <url>` (`--clear-pr` lets `pr open` open a new one).",

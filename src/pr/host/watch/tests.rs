@@ -33,6 +33,15 @@ impl Adapter for Snapshots {
         panic!("the watch reads snapshots only")
     }
 
+    fn recorded(
+        &self,
+        _: &dyn Tools,
+        _: &crate::pr::host::Origin,
+        _: &str,
+    ) -> Result<crate::pr::host::RecordedPr, ToolProblem> {
+        panic!("the watch reads snapshots only")
+    }
+
     fn find_open(
         &self,
         _: &dyn Tools,

@@ -267,10 +267,12 @@ fn a_run_that_records_its_pull_request_updates_only_that_one() {
     let project = Project::new();
     let mut run = run_of(&project);
     run.pr = Some(URL.into());
-    let host = FakeHost::states(&[PrState::Open]).listing(OpenPr {
-        url: "https://github.com/o/r/pull/8".into(),
-        base: Some("release".into()),
-    });
+    let host = FakeHost::states(&[PrState::Open])
+        .listing(OpenPr {
+            url: "https://github.com/o/r/pull/8".into(),
+            base: Some("develop".into()),
+        })
+        .recording("release", true);
     let opened = open(
         &run,
         &options(&project),
@@ -280,12 +282,15 @@ fn a_run_that_records_its_pull_request_updates_only_that_one() {
     )
     .unwrap();
     assert_eq!((opened.pull_request.as_str(), opened.created), (URL, false));
-    assert_eq!(opened.base, "develop", "the base of the Workspace");
+    assert_eq!(
+        opened.base, "release",
+        "the base of the recorded pull request"
+    );
     assert_eq!(
         host.calls(),
         [
             "find_open feature",
-            &format!("head {URL}"),
+            &format!("recorded {URL}"),
             "check_body",
             &format!("update_body {URL}")
         ]
@@ -332,6 +337,33 @@ fn a_recorded_pull_request_that_is_no_longer_open_stops_before_the_push() {
         assert_eq!(project.remote_branch("feature"), None);
         assert_eq!(host_calls(&host, "create") + host_calls(&host, "update"), 0);
     }
+}
+
+#[test]
+fn a_recorded_pull_request_from_a_fork_stops_before_the_push() {
+    // Open, from a branch of the same name, but in another repository than origin, where the push goes.
+    let project = Project::new();
+    let mut run = run_of(&project);
+    run.pr = Some(URL.into());
+    let host = FakeHost::states(&[PrState::Open]).recording("develop", false);
+    let problem = open(
+        &run,
+        &options(&project),
+        &host,
+        &FakeGit::default(),
+        &FakeApi::default(),
+    )
+    .unwrap_err();
+    assert!(
+        problem
+            .0
+            .contains("comes from another repository than origin")
+            && problem.0.contains("nothing was pushed"),
+        "{}",
+        problem.0
+    );
+    assert_eq!(project.remote_branch("feature"), None);
+    assert_eq!(host_calls(&host, "create") + host_calls(&host, "update"), 0);
 }
 
 #[test]

@@ -7,7 +7,8 @@
 
 use super::{
     Adapter, Head, Host, LOG_BYTES, LOG_LINES, MAX_BASE_LOOKUPS, MAX_LOGS, NewPr, OpenPr, Origin,
-    ToolError, ToolOutput, ToolProblem, Tools, encode_segment, excerpt, watch::Snapshot,
+    RecordedPr, ToolError, ToolOutput, ToolProblem, Tools, encode_segment, excerpt,
+    watch::Snapshot,
 };
 use crate::{
     pr::state::PrState,
@@ -39,6 +40,44 @@ impl Adapter for Azure {
             state: state_of(&data)?,
             commit: commit.to_string(),
             branch: branch.to_string(),
+        })
+    }
+
+    /// It comes from origin's repository when its source repository, the fork's for a pull request from a
+    /// fork, is origin's: the same organization, project and name.
+    fn recorded(
+        &self,
+        tools: &dyn Tools,
+        origin: &Origin,
+        url: &str,
+    ) -> Result<RecordedPr, ToolProblem> {
+        let pr = AzurePr::parse(url)?;
+        let data = pr.fetch(tools)?;
+        let fork = &data["forkSource"];
+        let (source, reference) = if fork.is_null() {
+            (&data["repository"], &data["sourceRefName"])
+        } else {
+            (&fork["repository"], &fork["name"])
+        };
+        let same = |value: &Value, name: &str| {
+            value
+                .as_str()
+                .is_some_and(|value| value.eq_ignore_ascii_case(name))
+        };
+        let from_origin = match &origin.host {
+            Host::Azure(repo) => {
+                pr.org.eq_ignore_ascii_case(&repo.org_url())
+                    && same(&source["project"]["name"], &repo.project)
+                    && same(&source["name"], &repo.repository)
+            }
+            _ => false,
+        };
+        let target = required(&data["targetRefName"], "target branch")?;
+        Ok(RecordedPr {
+            state: state_of(&data)?,
+            branch: branch_name(required(reference, "source branch")?)?.to_string(),
+            base: target.strip_prefix("refs/heads/").unwrap_or("").to_string(),
+            from_origin,
         })
     }
 
