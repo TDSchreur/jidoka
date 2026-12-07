@@ -13,7 +13,7 @@ Commands for [jidoka-pr-watch](../SKILL.md) on GitHub, using the `gh` CLI signed
 gh pr list --author @me --state open --limit 100 --json number,url,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,isCrossRepository,headRepositoryOwner,headRepository
 ```
 
-Drop entries with `isDraft: true`. `mergeable` is `CONFLICTING` for a merge conflict; `UNKNOWN` means GitHub is still computing it, so check again next pass instead of rebasing. For `isCrossRepository: true`, the branch lives in `<headRepositoryOwner.login>/<headRepository.name>`: fetch and push with that repository's URL instead of `origin`.
+Drop entries with `isDraft: true`. `url` is the pull request's web URL. `mergeable` is `CONFLICTING` for a merge conflict; `UNKNOWN` means GitHub is still computing it, so check again next pass instead of rebasing. For `isCrossRepository: true`, the branch lives in `<headRepositoryOwner.login>/<headRepository.name>`: fetch and push with that repository's URL instead of `origin`.
 
 ## Review threads
 

@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 const UNKNOWN: &str = "unknown (not recorded)";
 
-fn status_name(status: RunStatus) -> &'static str {
+pub(crate) fn status_name(status: RunStatus) -> &'static str {
     match status {
         RunStatus::Running => "running",
         RunStatus::Blocked => "blocked",
