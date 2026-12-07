@@ -7,6 +7,13 @@
 
 mod common;
 
+use std::io::{ErrorKind, Read, Write};
+use std::net::TcpListener;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
 const RUNS: &str = r#"[
 {"id":"1","title":"Old run","gates":[],"project":"p","stage":"finish","status":"done","pr":"https://github.com/owner/repo/pull/12"},
 {"id":"2","title":"Other pull request","gates":[],"project":"p","stage":"finish","status":"running","pr":"https://github.com/owner/repo/pull/1"},
@@ -15,38 +22,110 @@ const RUNS: &str = r#"[
 {"id":"5","title":"Done on Azure","gates":[],"project":"p","stage":"finish","status":"done","pr":"https://dev.azure.com/org/p/_git/repo/pullrequest/9"}
 ]"#;
 
+/// How long the fake dashboard waits for the CLI to connect, and then for each read or write.
+const WAIT: Duration = Duration::from_secs(30);
+
+/// A fake dashboard that serves `RUNS` to one request. Dropping it stops the server and waits for it.
+struct FakeDashboard {
+    address: String,
+    stop: Arc<AtomicBool>,
+    server: Option<JoinHandle<Result<(), String>>>,
+}
+
+impl FakeDashboard {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let server = std::thread::spawn(move || serve(&listener, &stopped));
+        Self {
+            address,
+            stop,
+            server: Some(server),
+        }
+    }
+
+    /// Stops the server and returns how serving the request went.
+    fn finish(mut self) -> Result<(), String> {
+        self.stop.store(true, Ordering::SeqCst);
+        let server = self.server.take().unwrap();
+        server
+            .join()
+            .unwrap_or_else(|_| Err("the fake dashboard panicked".into()))
+    }
+}
+
+impl Drop for FakeDashboard {
+    fn drop(&mut self) {
+        if let Some(server) = self.server.take() {
+            self.stop.store(true, Ordering::SeqCst);
+            let _ = server.join();
+        }
+    }
+}
+
+/// Answers one `GET /api/runs` with `RUNS`. Gives up when `stop` is set before the CLI connects, or
+/// when connecting, reading or writing takes longer than `WAIT`.
+fn serve(listener: &TcpListener, stop: &AtomicBool) -> Result<(), String> {
+    let deadline = Instant::now() + WAIT;
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                if stop.load(Ordering::SeqCst) {
+                    return Err("the CLI finished without connecting".into());
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!("the CLI did not connect within {WAIT:?}"));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(format!("accepting the CLI's connection failed: {error}")),
+        }
+    };
+    let failed = |error: std::io::Error| format!("talking to the CLI failed: {error}");
+    stream.set_nonblocking(false).map_err(failed)?;
+    stream.set_read_timeout(Some(WAIT)).map_err(failed)?;
+    stream.set_write_timeout(Some(WAIT)).map_err(failed)?;
+    let mut request = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+        let read = stream.read(&mut chunk).map_err(failed)?;
+        if read == 0 {
+            return Err("the CLI closed the connection before sending a request".into());
+        }
+        request.extend_from_slice(&chunk[..read]);
+    }
+    if !request.starts_with(b"GET /api/runs ") {
+        return Err(format!(
+            "unexpected request: {}",
+            String::from_utf8_lossy(&request)
+        ));
+    }
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{RUNS}",
+        RUNS.len()
+    )
+    .map_err(failed)
+}
+
 /// Runs `jidoka run find` with `args` against a fake dashboard that serves `RUNS` once.
 fn find(args: &[&str]) -> std::process::Output {
-    use std::io::{Read, Write};
     let data = tempfile::tempdir().unwrap();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut request = Vec::new();
-        let mut chunk = [0u8; 1024];
-        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
-            let read = stream.read(&mut chunk).unwrap();
-            assert!(read > 0, "the client closed before sending a request");
-            request.extend_from_slice(&chunk[..read]);
-        }
-        assert!(request.starts_with(b"GET /api/runs "), "unexpected request");
-        write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{RUNS}",
-            RUNS.len()
-        )
-        .unwrap();
-    });
+    let dashboard = FakeDashboard::start();
     let output = common::jidoka_in(data.path())
         .args(["run", "find"])
         .args(args)
-        .env("JIDOKA_TEST_ADDRESS", &address)
+        .env("JIDOKA_TEST_ADDRESS", &dashboard.address)
         .output()
         .unwrap();
-    // When the CLI fails before connecting, the server would wait in `accept` forever.
+    let served = dashboard.finish();
+    // A CLI that failed may not have connected at all; its output tells the test what went wrong.
     if output.status.success() {
-        server.join().unwrap();
+        assert_eq!(served, Ok(()), "{output:?}");
     }
     output
 }
