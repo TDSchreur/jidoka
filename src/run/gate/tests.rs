@@ -343,9 +343,10 @@ fn full_run_walks_stages_and_rework_with_ticket_verification() {
     let first_build = store.get("1").unwrap().unwrap().stage_exits[1].clone();
     update(&["--finding", "code-review", "-", "Bug"]);
     store
-        .transition(
+        .transition_with(
             "1",
             crate::run::parse_lifecycle("rework", &["--finding", "F1=behavior"]).unwrap(),
+            &git,
         )
         .unwrap();
     let reopened = "https://example.com/2";
@@ -376,6 +377,85 @@ fn full_run_walks_stages_and_rework_with_ticket_verification() {
         ExitOutcome::Rework { number: 1, .. }
     ));
     assert_ne!(finished.stage_exits[1].gates, finished.stage_exits[3].gates);
+}
+
+#[test]
+fn a_rework_from_finish_needs_fresh_check_gates_and_ci_on_the_new_head() {
+    use crate::run::{RunStore, parse_lifecycle, parse_update};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("runs.json");
+    let git = FakeGit(RefCell::new("abc1234".into()));
+    let mut initial = run(Stage::Check);
+    initial.mode = Some(Mode::Balanced);
+    std::fs::write(&path, serde_json::to_vec(&vec![initial]).unwrap()).unwrap();
+    let store = RunStore::open(&path).unwrap();
+    let update = |options: &[&str]| {
+        store
+            .update_with("1", parse_update(options).unwrap(), &git)
+            .unwrap()
+            .unwrap()
+    };
+    let pass_check = || {
+        for gate in [
+            Gate::ChecksRecorded,
+            Gate::NoActionableFindings,
+            Gate::Verified,
+        ] {
+            store
+                .record_gate("1", |run| record(run, result(gate, true), &git))
+                .unwrap();
+        }
+    };
+    pass_check();
+    advance_stored(&store, &git, &host()).unwrap();
+    update(&["--activity", "Waiting for CI"]);
+    update(&["--finding", "review", "-", "Rename the flag"]);
+
+    let reworked = store
+        .transition_with(
+            "1",
+            parse_lifecycle("rework", &["--finding", "F1=wording"]).unwrap(),
+            &git,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!((reworked.stage, reworked.rework), (Stage::Build, Some(1)));
+    let started = &reworked.rework_history[0];
+    assert_eq!(
+        (started.from, started.to, started.head.as_deref()),
+        (Stage::Finish, Stage::Build, Some("abc1234"))
+    );
+    assert_eq!(reworked.findings[0].rework, Some(1));
+    assert_eq!(reworked.activity, None);
+    assert_eq!(
+        reworked.pr.as_deref(),
+        Some("https://github.com/o/r/pull/7")
+    );
+
+    *git.0.borrow_mut() = "def5678".into();
+    update(&["--unticketed", "--finding-status", "F1=fixed"]);
+    advance_stored(&store, &git, &host()).unwrap();
+    let error = advance_stored(&store, &git, &host()).unwrap_err();
+    for stale in ["checks-recorded", "no-actionable-findings", "verified"] {
+        assert!(error.contains(stale), "{error}");
+    }
+    pass_check();
+    advance_stored(&store, &git, &host()).unwrap();
+    let old_head = host_at(pr::state::PrState::Open, "abc1234");
+    let error = advance_stored(&store, &git, &old_head).unwrap_err();
+    assert!(
+        error.contains("does not match the worktree HEAD"),
+        "{error}"
+    );
+    advance_stored(&store, &git, &host_at(pr::state::PrState::Open, "def5678")).unwrap();
+    let done = store.get("1").unwrap().unwrap();
+    assert_eq!(
+        done.completion,
+        Some(Completion::Ci {
+            head: "def5678".into(),
+            outcome: CiOutcome::Passed
+        })
+    );
 }
 
 #[test]

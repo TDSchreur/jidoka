@@ -102,6 +102,28 @@ fn full_build_requires_tickets_and_finish_ends_in_done() {
 }
 
 #[test]
+fn finish_offers_a_rework_only_with_an_open_finding_outside_fast() {
+    let kinds = |mode, findings: Vec<crate::run::Finding>| {
+        let mut finishing = run(mode, Stage::Finish, None);
+        finishing.findings = findings;
+        let next = build(&finishing).unwrap();
+        next.moves
+            .iter()
+            .map(|m| (m.kind, m.to))
+            .collect::<Vec<_>>()
+    };
+    let open = || vec![crate::run::tests::finding("F1")];
+    for mode in [Mode::Balanced, Mode::Full] {
+        assert_eq!(
+            kinds(mode, open()),
+            [("done", None), ("rework", Some(Stage::Build))]
+        );
+        assert_eq!(kinds(mode, Vec::new()), [("done", None)]);
+    }
+    assert_eq!(kinds(Mode::Fast, open()), [("done", None)]);
+}
+
+#[test]
 fn model_comes_from_the_override_then_the_policy_and_is_none_without_routing() {
     let build_next = build(&run(Mode::Balanced, Stage::Build, Some(routing()))).unwrap();
     assert_eq!(build_next.model.unwrap().model, "sonnet");

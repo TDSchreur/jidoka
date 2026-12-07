@@ -72,7 +72,7 @@ jidoka run advance <id> --summary finish="<what was completed>"
 
 | Command | Does |
 | --- | --- |
-| `run next <id> [--json]` | Prints the current stage, instructions, open gates, allowed moves (next stage, Rework), summaries, tickets and the stage's routed model and effort. In Check it also lists applicable and skipped checks (selection needs a readable diff from the base commit to HEAD) with their instructions, gates and routes. |
+| `run next <id> [--json]` | Prints the current stage, instructions, open gates, allowed moves (next stage, and a Rework from Check or Finish while a Finding is open), summaries, tickets and the stage's routed model and effort. In Check it also lists applicable and skipped checks (selection needs a readable diff from the base commit to HEAD) with their instructions, gates and routes. |
 | `run gate <id> <gate> <pass\|fail> [--evidence "<text>"]` | Records a gate result for the current stage and Rework; a later result replaces an earlier one. |
 | `run advance <id>` | Checks the gates and moves on, or marks Finish done. Prints `Advanced run <id>` and the next stage's instructions (`--json`: the `run next --json` object). |
 | `run block`, `run resume`, `run rework` | See below. |
@@ -102,7 +102,9 @@ jidoka run advance <id> --summary finish="<what was completed>"
 
 #### Block, resume and Rework
 
-`run rework` needs a running run in Check and exactly one `--finding <id>=<wording|behavior>` for every open Finding. The server assigns the next [Rework](../GLOSSARY.md) number. It is `behavior` when any Finding is. A `behavior` Rework 3 and every Rework 4 or later need the user's authorization with `--decision`; a wording-only Rework 3 does not ([ADR-0006](adr/0006-reworks-are-capped-and-the-user-decides-past-the-cap.md)). A request that misses, repeats or names a non-open Finding is rejected. On success it prints the Build instructions.
+`run rework` needs a running run in Check or, in Full and Balanced, in Finish, and exactly one `--finding <id>=<wording|behavior>` for every open Finding. Fast has no Rework and refuses it; a blocked run must be resumed first ([ADR-0042](adr/0042-a-rework-can-start-from-finish-and-return-to-define.md)). The server assigns the next [Rework](../GLOSSARY.md) number, shared by Reworks from Check and from Finish, and tags the open Findings with it. It is `behavior` when any Finding is. A `behavior` Rework 3 and every Rework 4 or later need the user's authorization with `--decision`; a wording-only Rework 3 does not ([ADR-0006](adr/0006-reworks-are-capped-and-the-user-decides-past-the-cap.md)). A request that misses, repeats or names a non-open Finding is rejected. On success it prints the Build instructions.
+
+Each entry in `rework_history` records `from` (`check` or `finish`), `to` (`build`) and `head`, the worktree's `HEAD` when the Rework started. Entries saved before these fields existed read as from `check` to `build`, with no `head`. Gate results are kept per Rework, so back in Build and Check, ticket verification, `checks-recorded`, `no-actionable-findings` and `verified` need fresh results. Leaving Finish for a Rework clears the CI activity and keeps the recorded pull request; the next Finish checks `ci-passed` on the new head.
 
 ### Continuing a run
 

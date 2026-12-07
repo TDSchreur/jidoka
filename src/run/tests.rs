@@ -175,14 +175,18 @@ fn findings_are_recorded_resolved_and_gate_the_rework() {
     let start = || rework("F1".into(), FindingClassification::Behavior, None);
     assert!(
         store
-            .transition(
+            .transition_with(
                 id,
-                rework("F9".into(), FindingClassification::Behavior, None)
+                rework("F9".into(), FindingClassification::Behavior, None),
+                &FixedGit,
             )
             .is_err()
     );
-    let moved = store.transition(id, start()).unwrap().unwrap();
-    assert!(store.transition(id, start()).is_err());
+    let moved = store
+        .transition_with(id, start(), &FixedGit)
+        .unwrap()
+        .unwrap();
+    assert!(store.transition_with(id, start(), &FixedGit).is_err());
     assert_eq!(moved.stage, Stage::Build);
     assert_eq!(moved.findings[0].id, "F1");
     assert_eq!(moved.findings[0].rework, Some(1));
@@ -210,9 +214,10 @@ fn findings_are_recorded_resolved_and_gate_the_rework() {
         if decision.is_some() {
             let saved = std::fs::read(dir.0.path().join("runs.json")).unwrap();
             let error = store
-                .transition(
+                .transition_with(
                     id,
                     rework(finding.into(), FindingClassification::Behavior, None),
+                    &FixedGit,
                 )
                 .unwrap_err();
             assert!(
@@ -227,9 +232,10 @@ fn findings_are_recorded_resolved_and_gate_the_rework() {
             );
         }
         let moved = store
-            .transition(
+            .transition_with(
                 id,
                 rework(finding.into(), FindingClassification::Behavior, decision),
+                &FixedGit,
             )
             .unwrap()
             .unwrap();
@@ -330,6 +336,101 @@ fn fast_refuses_findings_in_finish() {
 }
 
 #[test]
+fn reworks_from_check_and_finish_share_the_count_and_the_decision_rule() {
+    let dir = TestDir::new();
+    let path = dir.0.path().join("runs.json");
+    let store = RunStore::open(&path).unwrap();
+    let run = new_run(&store, "task");
+    let id = run.id.as_str();
+    let update = |options: &[&str]| {
+        store
+            .update_with(id, parse_update(options).unwrap(), &FixedGit)
+            .unwrap()
+            .unwrap()
+    };
+    let rework = |options: &[&str]| {
+        store.transition_with(id, parse_lifecycle("rework", options).unwrap(), &FixedGit)
+    };
+    update(&["--mode", "jidoka-full", "--worktree", "/work/wt"]);
+    advance_to(&store, id, Stage::Check);
+    update(&["--finding", "code-review", "-", "Typo"]);
+    rework(&["--finding", "F1=wording"]).unwrap();
+    update(&["--finding-status", "F1=fixed"]);
+    advance_to(&store, id, Stage::Finish);
+    update(&["--finding", "review", "-", "Rename the flag"]);
+    let second = rework(&["--finding", "F2=wording"]).unwrap().unwrap();
+    assert_eq!((second.stage, second.rework), (Stage::Build, Some(2)));
+    update(&["--finding-status", "F2=fixed"]);
+    advance_to(&store, id, Stage::Finish);
+    update(&["--finding", "user", "-", "Also log it"]);
+
+    let saved = std::fs::read(&path).unwrap();
+    let undecided = rework(&["--finding", "F3=behavior"]).unwrap_err();
+    assert!(
+        undecided
+            .to_string()
+            .contains("Rework 3 requires the user's decision"),
+        "{undecided}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+    store
+        .transition(
+            id,
+            parse_lifecycle("block", &["--reason", "CI timed out"]).unwrap(),
+        )
+        .unwrap();
+    let blocked_at = std::fs::read(&path).unwrap();
+    let decided = [
+        "--finding",
+        "F3=behavior",
+        "--decision",
+        "User asked for it",
+    ];
+    let blocked = rework(&decided).unwrap_err();
+    assert!(blocked.to_string().contains("resume it"), "{blocked}");
+    assert_eq!(std::fs::read(&path).unwrap(), blocked_at);
+    store
+        .transition(
+            id,
+            parse_lifecycle("resume", &["--source", "User"]).unwrap(),
+        )
+        .unwrap();
+
+    let third = rework(&decided).unwrap().unwrap();
+    assert_eq!((third.stage, third.rework), (Stage::Build, Some(3)));
+    let origins: Vec<_> = third.rework_history.iter().map(|r| r.from).collect();
+    assert_eq!(origins, [Stage::Check, Stage::Finish, Stage::Finish]);
+    assert_eq!(third.findings[2].rework, Some(3));
+}
+
+#[test]
+fn fast_refuses_a_rework_in_build_and_finish() {
+    let dir = TestDir::new();
+    let path = dir.0.path().join("runs.json");
+    let store = RunStore::open(&path).unwrap();
+    let run = new_run(&store, "task");
+    let id = run.id.as_str();
+    store
+        .update_with(
+            id,
+            parse_update(&["--mode", "jidoka-fast", "--worktree", "/work/wt"]).unwrap(),
+            &FixedGit,
+        )
+        .unwrap();
+    for stage in [Stage::Build, Stage::Finish] {
+        advance_to(&store, id, stage);
+        let saved = std::fs::read(&path).unwrap();
+        let request = parse_lifecycle("rework", &["--finding", "F1=behavior"]).unwrap();
+        let error = store.transition_with(id, request, &FixedGit).unwrap_err();
+        assert!(
+            error.to_string().contains("jidoka-fast has no Rework"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+    }
+}
+
+#[test]
 fn a_rework_is_classified_by_every_open_finding_in_either_order() {
     for order in [["F1=wording", "F2=behavior"], ["F1=behavior", "F2=wording"]] {
         let dir = TestDir::new();
@@ -347,13 +448,14 @@ fn a_rework_is_classified_by_every_open_finding_in_either_order() {
         // Make this the third Rework so behavior needs the user's decision.
         for count in 1..=2 {
             let moved = store
-                .transition(
+                .transition_with(
                     id,
                     parse_lifecycle(
                         "rework",
                         &["--finding", "F1=wording", "--finding", "F2=wording"],
                     )
                     .unwrap(),
+                    &FixedGit,
                 )
                 .unwrap()
                 .unwrap();
@@ -383,7 +485,9 @@ fn a_rework_is_classified_by_every_open_finding_in_either_order() {
             (vec![order[0], order[1], "F9=wording"], "not open"),
             (vec![order[0], order[1]], "requires the user's decision"),
         ] {
-            let error = store.transition(id, request(&extra)).unwrap_err();
+            let error = store
+                .transition_with(id, request(&extra), &FixedGit)
+                .unwrap_err();
             assert!(error.to_string().contains(wanted), "{error}");
             assert_eq!(
                 std::fs::read(dir.0.path().join("runs.json")).unwrap(),
@@ -394,7 +498,10 @@ fn a_rework_is_classified_by_every_open_finding_in_either_order() {
         if let LifecycleRequest::Rework { decision, .. } = &mut with_decision {
             *decision = Some("User approved the behavior fix".into());
         }
-        let moved = store.transition(id, with_decision).unwrap().unwrap();
+        let moved = store
+            .transition_with(id, with_decision, &FixedGit)
+            .unwrap()
+            .unwrap();
         assert_eq!((moved.stage, moved.rework), (Stage::Build, Some(3)));
         let recorded = moved.rework_history.last().unwrap();
         assert_eq!(recorded.classification, FindingClassification::Behavior);
@@ -420,7 +527,7 @@ fn a_wording_only_rework_needs_a_decision_from_the_fourth() {
         let request = parse_lifecycle("rework", &["--finding", &finding]).unwrap();
         if count == 4 {
             let saved = std::fs::read(dir.0.path().join("runs.json")).unwrap();
-            let error = store.transition(id, request).unwrap_err();
+            let error = store.transition_with(id, request, &FixedGit).unwrap_err();
             assert!(
                 error.to_string().contains("requires the user's decision"),
                 "{error}"
@@ -432,7 +539,10 @@ fn a_wording_only_rework_needs_a_decision_from_the_fourth() {
             break;
         }
         // Reworks 1 to 3 need no decision when every Finding is wording.
-        let moved = store.transition(id, request).unwrap().unwrap();
+        let moved = store
+            .transition_with(id, request, &FixedGit)
+            .unwrap()
+            .unwrap();
         assert_eq!((moved.stage, moved.rework), (Stage::Build, Some(count)));
         update(&["--finding-status", &format!("F{count}=fixed")]).unwrap();
         advance_to(&store, id, Stage::Check);

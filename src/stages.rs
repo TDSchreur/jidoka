@@ -84,18 +84,30 @@ pub(crate) fn next(mode: Mode, stage: Stage, status: RunStatus) -> Result<Transi
     })
 }
 
-/// The move from Check back to Build to fix actionable findings.
+/// The move from Check or Finish back to Build to act on open Findings.
 ///
 /// The cap on Reworks is a policy of the workflow and is not enforced here.
 ///
 /// # Errors
 ///
-/// Returns a message when the run is blocked or done, or when `stage` is not Check in a mode that has one.
+/// Returns a message when the mode is `jidoka-fast`, which has no Rework, when the run is blocked or
+/// done, or when `stage` is not Check or Finish.
 pub(crate) fn rework(mode: Mode, stage: Stage, status: RunStatus) -> Result<Transition, String> {
+    if mode == Mode::Fast {
+        return Err("jidoka-fast has no Rework".into());
+    }
+    if status == RunStatus::Blocked {
+        return Err(
+            "the run is blocked; resume it with `jidoka run resume` first, then start the Rework"
+                .into(),
+        );
+    }
     ensure_running(status)?;
-    position(mode, stage)?;
-    if stage != Stage::Check {
-        return Err(format!("Rework starts from check, not {}", stage.name()));
+    if !matches!(stage, Stage::Check | Stage::Finish) {
+        return Err(format!(
+            "Rework starts from check or finish, not {}",
+            stage.name()
+        ));
     }
     Ok(Transition {
         to: Destination::Stage(Stage::Build),
@@ -177,7 +189,10 @@ mod tests {
     fn fast_has_no_check_stage() {
         let error = next(Mode::Fast, Stage::Check, RUNNING).unwrap_err();
         assert!(error.contains("jidoka-fast has no check stage"), "{error}");
-        assert!(rework(Mode::Fast, Stage::Check, RUNNING).is_err());
+        for stage in [Stage::Build, Stage::Finish] {
+            let error = rework(Mode::Fast, stage, RUNNING).unwrap_err();
+            assert!(error.contains("jidoka-fast has no Rework"), "{error}");
+        }
     }
 
     #[test]
@@ -221,18 +236,23 @@ mod tests {
     }
 
     #[test]
-    fn rework_returns_from_check_to_build() {
+    fn rework_returns_from_check_or_finish_to_build() {
         for mode in [Mode::Balanced, Mode::Full] {
-            let back = rework(mode, Stage::Check, RUNNING).unwrap();
-            assert_eq!(back.to, Destination::Stage(Stage::Build));
+            for stage in [Stage::Check, Stage::Finish] {
+                let back = rework(mode, stage, RUNNING).unwrap();
+                assert_eq!(back.to, Destination::Stage(Stage::Build));
+            }
         }
     }
 
     #[test]
-    fn rework_is_illegal_outside_check() {
-        for stage in [Stage::Define, Stage::Build, Stage::Finish] {
+    fn rework_is_illegal_outside_check_and_finish() {
+        for stage in [Stage::Define, Stage::Build] {
             let error = rework(Mode::Full, stage, RUNNING).unwrap_err();
-            assert!(error.contains("Rework starts from check"), "{error}");
+            assert!(
+                error.contains("Rework starts from check or finish"),
+                "{error}"
+            );
         }
     }
 
