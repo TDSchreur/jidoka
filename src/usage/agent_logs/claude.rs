@@ -318,7 +318,8 @@ fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadL
                         let more = parse_claude(&sub_text, &stem, true, &window.ids);
                         parsed.skipped.add(&more.skipped);
                         // A subagent that ran a Jidoka command driving a run is that run's coordinator (a
-                        // plan step agent), not a subagent of it; reading its state does not count. It still does not claim the session.
+                        // plan step agent), not a subagent of it; reading the run does not count. It still
+                        // does not claim the session.
                         let own_run = !more.drives.is_empty();
                         for (key, mut response) in more.responses {
                             response.subagent &= !own_run;

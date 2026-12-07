@@ -707,8 +707,8 @@ fn parse_codex(text: &str, session: &str, subagent: bool, ids: &HashSet<&str>) -
             _ => {}
         }
     }
-    // A subagent rollout whose own responses ran a Jidoka command driving a run (changing its state, not just reading it) is that run's coordinator (a
-    // plan step agent), so its responses are not subagent usage. The copied parent history is not its own
+    // A subagent rollout whose own responses ran a Jidoka command driving a run (changing its state, not
+    // only reading it) is that run's coordinator (a plan step agent), so its responses are not subagent usage. The copied parent history is not its own
     // work: only the responses above count. It still does not claim the session.
     if subagent && drives_a_run(&log.responses, ids) {
         for (_, response) in &mut log.responses {

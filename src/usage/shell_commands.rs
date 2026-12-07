@@ -32,8 +32,9 @@ pub(crate) struct RunNames {
     /// The runs it claims: `run update`, `run sync`, `run inspect`, `run check`, `run stats`, `pr open`,
     /// `pr sync` or `pr wait` followed by the id.
     pub(crate) claimed: HashSet<String>,
-    /// The runs it drives, a subset of `claimed` plus `run advance`, `run block`, `run resume` and
-    /// `run rework`: only commands that change the run's state, never a read such as `run inspect`.
+    /// The runs it drives: `run update`, `run sync`, `run advance`, `run block`, `run resume`,
+    /// `run rework`, `pr open`, `pr sync` or `pr wait` followed by the id. Only commands that change the
+    /// run's state count, never a read such as `run inspect`.
     pub(crate) driven: HashSet<String>,
 }
 
@@ -82,12 +83,14 @@ pub(crate) fn named_runs(
                 Some(&("update" | "sync" | "advance" | "block" | "resume" | "rework"))
             ) | (Some(&"pr"), Some(&("open" | "sync" | "wait")))
         );
-        let claims = drives
-            || matches!(
-                subcommand,
-                (Some(&"run"), Some(&("inspect" | "check" | "stats")))
-            );
-        if let (Some("jidoka"), true, Some(id)) = (program, claims, words.get(3)) {
+        let claims = matches!(
+            subcommand,
+            (
+                Some(&"run"),
+                Some(&("update" | "sync" | "inspect" | "check" | "stats"))
+            ) | (Some(&"pr"), Some(&("open" | "sync" | "wait")))
+        );
+        if let (Some("jidoka"), true, Some(id)) = (program, claims || drives, words.get(3)) {
             let id = id.trim_end_matches([')', '}', ';']);
             let id = match id.strip_prefix('$') {
                 Some(name) => variables
@@ -96,7 +99,9 @@ pub(crate) fn named_runs(
                 None => id,
             };
             if ids.contains(id) {
-                found.claimed.insert(id.to_string());
+                if claims {
+                    found.claimed.insert(id.to_string());
+                }
                 if drives {
                     found.driven.insert(id.to_string());
                 }

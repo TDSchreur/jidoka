@@ -269,7 +269,7 @@ fn read_recorded(files: &[(&str, Vec<String>)], session: &str) -> (HashSet<Strin
 }
 
 #[test]
-fn a_claude_subagent_naming_the_run_is_not_subagent_usage_and_does_not_claim() {
+fn a_claude_subagent_driving_the_run_is_not_subagent_usage_but_one_reading_it_is() {
     let line = |at: u64, id: &str, command: Option<String>| {
         let content = match command {
             Some(command) => {
@@ -306,7 +306,7 @@ fn a_claude_subagent_naming_the_run_is_not_subagent_usage_and_does_not_claim() {
 }
 
 #[test]
-fn a_codex_subagent_rollout_naming_the_run_is_not_subagent_usage_and_does_not_claim() {
+fn a_codex_subagent_rollout_driving_the_run_is_not_subagent_usage_but_one_reading_it_is() {
     let rollout = |id: &str, at: u64, with_command: Option<String>| {
         let mut lines = vec![
             json!({"type": "session_meta", "timestamp": iso(0), "payload": {"id": id, "session_id": "cdx1",
@@ -371,7 +371,7 @@ fn a_forked_codex_subagent_with_a_run_command_in_copied_history_stays_subagent_u
 }
 
 #[test]
-fn a_copilot_sub_agent_naming_the_run_is_not_subagent_usage_and_does_not_claim() {
+fn a_copilot_sub_agent_driving_the_run_is_not_subagent_usage_but_one_reading_it_is() {
     let message = |call: &str, command: &str| {
         json!({"type": "assistant.message", "timestamp": iso(1), "data": {"apiCallId": call, "content": "",
             "toolRequests": [{"toolCallId": format!("t-{call}"), "name": "bash", "arguments": {"command": command}}]}})

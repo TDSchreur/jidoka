@@ -184,8 +184,9 @@ fn join_calls(
 
 /// Decides which calls claim and which records are subagent usage. A subagent's commands never claim; only
 /// a call whose usage record says `sub-agent` is left out, so a call without a record still claims. A
-/// sub-agent whose calls drive a run (change its state; a read such as `run inspect` does not) is that run's coordinator (a plan step agent): its records are not
-/// subagent usage, although its commands still do not claim the session.
+/// sub-agent whose calls drive a run (change its state; a read such as `run inspect` does not) is that
+/// run's coordinator (a plan step agent): its records are not subagent usage, although its commands still
+/// do not claim the session.
 fn settle_subagents(
     records: &mut [Record],
     calls: &HashMap<String, Calls>,
