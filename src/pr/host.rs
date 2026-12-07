@@ -160,18 +160,12 @@ pub(crate) trait PrHost {
     fn check_body(&self, origin: &Origin, body_file: &Path) -> Result<(), ToolProblem>;
 
     /// Replaces the description of the open pull request at `url` in origin's repository with the
-    /// contents of `body_file`, leaving its title alone. `dir` is the worktree.
+    /// contents of `body_file`, leaving its title alone.
     ///
     /// # Errors
     ///
     /// Returns a problem when origin's host is unknown or the host does not update the pull request.
-    fn update_body(
-        &self,
-        dir: &Path,
-        origin: &Origin,
-        url: &str,
-        body_file: &Path,
-    ) -> Result<(), ToolProblem>;
+    fn update_body(&self, origin: &Origin, url: &str, body_file: &Path) -> Result<(), ToolProblem>;
 
     /// Watches the checks of the pull request at `url` until they have ended.
     ///
@@ -253,11 +247,10 @@ trait Adapter {
         Ok(())
     }
 
-    /// Replaces the description of the open pull request at `url` with `body_file`; `dir` is the worktree.
+    /// Replaces the description of the open pull request at `url` with `body_file`.
     fn update_body(
         &self,
         tools: &dyn Tools,
-        dir: &Path,
         url: &str,
         body_file: &Path,
     ) -> Result<(), ToolProblem>;
@@ -391,14 +384,8 @@ impl<T: Tools> PrHost for Hosts<T> {
         Self::origin_adapter(origin)?.check_body(body_file)
     }
 
-    fn update_body(
-        &self,
-        dir: &Path,
-        origin: &Origin,
-        url: &str,
-        body_file: &Path,
-    ) -> Result<(), ToolProblem> {
-        Self::origin_adapter(origin)?.update_body(&self.tools, dir, url, body_file)
+    fn update_body(&self, origin: &Origin, url: &str, body_file: &Path) -> Result<(), ToolProblem> {
+        Self::origin_adapter(origin)?.update_body(&self.tools, url, body_file)
     }
 
     fn watch(
@@ -750,7 +737,6 @@ impl PrHost for FakeHost {
 
     fn update_body(
         &self,
-        _dir: &Path,
         _origin: &Origin,
         url: &str,
         _body_file: &Path,

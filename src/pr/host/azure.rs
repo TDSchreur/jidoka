@@ -152,7 +152,6 @@ impl Adapter for Azure {
     fn update_body(
         &self,
         tools: &dyn Tools,
-        _dir: &Path,
         url: &str,
         body_file: &Path,
     ) -> Result<(), ToolProblem> {

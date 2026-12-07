@@ -112,11 +112,10 @@ impl Adapter for GitHub {
     fn update_body(
         &self,
         tools: &dyn Tools,
-        dir: &Path,
         url: &str,
         body_file: &Path,
     ) -> Result<(), ToolProblem> {
-        update_body(tools, dir, url, body_file)
+        update_body(tools, url, body_file)
     }
 }
 
@@ -403,22 +402,31 @@ fn create(tools: &dyn Tools, dir: &Path, pr: &NewPr) -> Result<String, ToolProbl
     Ok(url.to_string())
 }
 
-/// Replaces the description of the pull request at `url` with `gh pr edit --body-file`; the title stays.
-fn update_body(
-    tools: &dyn Tools,
-    dir: &Path,
-    url: &str,
-    body_file: &Path,
-) -> Result<(), ToolProblem> {
+/// Replaces the description of the pull request at `url` through GitHub's REST API, as
+/// `gh api --method PATCH repos/<owner>/<repo>/pulls/<number> --field body=@<file>`; the title stays.
+///
+/// `gh pr edit` is not used: older `gh` releases fail on it whenever GitHub refuses the Projects (classic)
+/// fields it asks for (cli/cli#11983). `gh` reads the file itself, so a multi-line body is never an argument.
+fn update_body(tools: &dyn Tools, url: &str, body_file: &Path) -> Result<(), ToolProblem> {
     let pull_request = pull_request(url).ok_or_else(unsupported)?;
-    let body = body_file.display().to_string();
-    let output = run_gh(
-        tools,
-        Some(dir),
-        &["pr", "edit", &pull_request, "--body-file", &body],
-    )?;
+    let (host, owner, repo, number) = pull_request
+        .strip_prefix("https://")
+        .or_else(|| pull_request.strip_prefix("http://"))
+        .and_then(|rest| rest.rsplit_once("/pull/"))
+        .and_then(|(place, number)| {
+            repo_place(place).map(|(host, owner, repo)| (host, owner, repo, number))
+        })
+        .ok_or_else(unsupported)?;
+    let path = format!("repos/{owner}/{repo}/pulls/{number}");
+    let body = format!("body=@{}", body_file.display());
+    let mut args = vec!["api", "--method", "PATCH"];
+    if host != "github.com" {
+        args.extend(["--hostname", host]);
+    }
+    args.extend([path.as_str(), "--field", body.as_str()]);
+    let output = run_gh(tools, None, &args)?;
     if output.code != Some(0) {
-        return Err(problem("pr edit", &output));
+        return Err(problem("api", &output));
     }
     Ok(())
 }

@@ -53,13 +53,7 @@ impl Adapter for Snapshots {
         panic!("the watch reads snapshots only")
     }
 
-    fn update_body(
-        &self,
-        _: &dyn Tools,
-        _: &std::path::Path,
-        _: &str,
-        _: &std::path::Path,
-    ) -> Result<(), ToolProblem> {
+    fn update_body(&self, _: &dyn Tools, _: &str, _: &std::path::Path) -> Result<(), ToolProblem> {
         panic!("the watch reads snapshots only")
     }
 

@@ -166,7 +166,7 @@ pub(crate) fn open(
         },
     };
     // An open pull request gets this description, so a pass after a Rework updates the one reviewers know.
-    host.update_body(dir, &origin, &found.url, &options.body_file)
+    host.update_body(&origin, &found.url, &options.body_file)
         .map_err(|problem| {
             ToolProblem(format!(
                 "The branch is pushed to the pull request at {}, but its description could not be replaced: {} Run the command again.",

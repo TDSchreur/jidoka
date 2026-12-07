@@ -187,7 +187,6 @@ impl PrHost for ReplacingHost<'_> {
 
     fn update_body(
         &self,
-        _dir: &std::path::Path,
         _origin: &crate::pr::host::Origin,
         _url: &str,
         _body_file: &std::path::Path,

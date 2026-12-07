@@ -177,7 +177,7 @@ fn github() -> Case {
             )
         },
         create_call: "gh (in wt) pr create --base develop --head feature/x --title Add the thing --body-file ",
-        update_call: "gh (in wt) pr edit https://github.com/o/r/pull/7 --body-file ",
+        update_call: "gh api --method PATCH repos/o/r/pulls/7 --field body=@",
         watch: |state, checks, conflicts, call| {
             if call.starts_with("gh pr checks") {
                 let items: Vec<_> = checks
@@ -577,11 +577,11 @@ fn both_hosts_replace_the_description_of_an_open_pull_request_and_keep_its_title
     std::fs::write(&body, "Body text").unwrap();
     for case in [github(), azure()] {
         let origin = origin(&case);
-        // What `gh pr edit` prints is ignored; `az` prints the updated pull request.
+        // What `gh api` prints is ignored; `az` prints the updated pull request.
         let tools = Script::printing((case.print)(PrState::Open));
         let hosts = Hosts::new(&tools);
         assert_eq!(hosts.check_body(&origin, &body), Ok(()), "{}", case.remote);
-        let updated = hosts.update_body(Path::new("wt"), &origin, case.url, &body);
+        let updated = hosts.update_body(&origin, case.url, &body);
         assert_eq!(updated, Ok(()), "{}", case.remote);
         let calls = tools.calls.borrow();
         assert_eq!(calls.len(), 1, "{}", case.remote);
@@ -593,6 +593,21 @@ fn both_hosts_replace_the_description_of_an_open_pull_request_and_keep_its_title
         );
         assert!(!calls[0].contains("title"), "{}", calls[0]);
     }
+    // A GitHub Enterprise pull request is updated on its own host, also from a link to one of its pages.
+    let tools = Script::printing("{}".into());
+    let updated = Hosts::new(&tools).update_body(
+        &origin(&github()),
+        "https://ghe.example.com/o/r/pull/7/files",
+        &body,
+    );
+    assert_eq!(updated, Ok(()));
+    let call = tools.calls.borrow()[0].clone();
+    assert!(
+        call.starts_with(
+            "gh api --method PATCH --hostname ghe.example.com repos/o/r/pulls/7 --field body=@"
+        ),
+        "{call}"
+    );
     // Azure's limit on the description is checked before anything is pushed.
     std::fs::write(&body, "x".repeat(4001)).unwrap();
     let tools = Script::missing();
