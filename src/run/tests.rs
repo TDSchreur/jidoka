@@ -151,6 +151,14 @@ impl crate::git::Git for FixedGit {
     }
 }
 
+/// A worktree git cannot read, to show a refusal comes before any git call.
+struct BrokenGit;
+impl crate::git::Git for BrokenGit {
+    fn git(&self, _: &Path, _: &[&str]) -> Result<String, String> {
+        Err("git cannot read the worktree".into())
+    }
+}
+
 #[test]
 fn findings_are_recorded_resolved_and_gate_the_rework() {
     let dir = TestDir::new();
@@ -439,7 +447,8 @@ fn reworks_from_check_and_finish_share_the_count_and_the_decision_rule() {
         "--decision",
         "User asked for it",
     ];
-    let blocked = rework(&decided).unwrap_err();
+    let request = parse_lifecycle("rework", &decided).unwrap();
+    let blocked = store.transition_with(id, request, &BrokenGit).unwrap_err();
     assert!(blocked.to_string().contains("resume it"), "{blocked}");
     assert_eq!(std::fs::read(&path).unwrap(), blocked_at);
     store
@@ -552,7 +561,7 @@ fn fast_refuses_a_rework_in_build_and_finish() {
         advance_to(&store, id, stage);
         let saved = std::fs::read(&path).unwrap();
         let request = parse_lifecycle("rework", &["--finding", "F1=behavior"]).unwrap();
-        let error = store.transition_with(id, request, &FixedGit).unwrap_err();
+        let error = store.transition_with(id, request, &BrokenGit).unwrap_err();
         assert!(
             error.to_string().contains("jidoka-fast has no Rework"),
             "{error}"

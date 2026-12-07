@@ -445,17 +445,20 @@ impl RunStore {
                     findings,
                     decision,
                     to,
-                } => run.worktree_head(git).and_then(|head| {
-                    run.leave(
-                        Exit::Rework {
-                            findings,
-                            decision,
-                            to,
-                            head,
-                        },
-                        now,
-                    )
-                }),
+                } => run
+                    .check_rework(&findings, decision.as_deref(), to)
+                    .and_then(|_| run.worktree_head(git))
+                    .and_then(|head| {
+                        run.leave(
+                            Exit::Rework {
+                                findings,
+                                decision,
+                                to,
+                                head,
+                            },
+                            now,
+                        )
+                    }),
                 LifecycleRequest::WorkspaceBlocked { reason } => {
                     if run.block_source == Some(LifecycleSource::Workspace) {
                         run.refresh_block(&reason, LifecycleSource::Workspace, now)

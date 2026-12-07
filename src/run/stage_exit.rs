@@ -327,11 +327,7 @@ impl Run {
                 decision,
                 to,
                 head,
-            } => {
-                let mode = mode.map_err(|_| "Record the run's mode before starting a Rework")?;
-                stages::rework(mode, stage, self.status, to)?;
-                self.rework_from(findings, decision, to, head, at)?
-            }
+            } => self.rework_from(findings, decision, to, head, at)?,
         };
         self.stage_exits.push(StageExit {
             stage,
@@ -534,18 +530,21 @@ impl Run {
         })
     }
 
-    /// Validates the included Findings and decision before assigning the Rework, which starts from the
-    /// current Stage at `head` and goes to `to`.
-    fn start_rework(
-        &mut self,
-        findings: Vec<ClassifiedFinding>,
-        decision: Option<String>,
+    /// Refuses a Rework to `to` that the run cannot start now: the mode, Stage and status, the Rework
+    /// limit, the included Findings and the decision. Returns the Rework's number and classification.
+    /// Callers run it before reading the worktree, so a refused Rework never needs git.
+    pub(crate) fn check_rework(
+        &self,
+        findings: &[ClassifiedFinding],
+        decision: Option<&str>,
         to: Stage,
-        head: String,
-        at: u64,
-    ) -> Result<ReworkRecord, String> {
+    ) -> Result<(u32, FindingClassification), String> {
+        let mode = self
+            .mode
+            .ok_or("Record the run's mode before starting a Rework")?;
+        stages::rework(mode, self.stage, self.status, to)?;
         let number = next_rework(self.rework)?;
-        self.check_rework_findings(&findings)?;
+        self.check_rework_findings(findings)?;
         let classification = if findings
             .iter()
             .any(|finding| finding.classification == FindingClassification::Behavior)
@@ -554,7 +553,7 @@ impl Run {
         } else {
             FindingClassification::Wording
         };
-        if let Some(decision) = &decision {
+        if let Some(decision) = decision {
             check_text("Rework decision", decision, MAX_NOTE_BYTES)?;
         }
         if to == Stage::Define {
@@ -573,6 +572,20 @@ impl Run {
                 "Rework {number} requires the user's decision; record it with --decision"
             ));
         }
+        Ok((number, classification))
+    }
+
+    /// Checks the Rework with [`Self::check_rework`] and assigns it; it starts from the current Stage
+    /// at `head` and goes to `to`.
+    fn start_rework(
+        &mut self,
+        findings: Vec<ClassifiedFinding>,
+        decision: Option<String>,
+        to: Stage,
+        head: String,
+        at: u64,
+    ) -> Result<ReworkRecord, String> {
+        let (number, classification) = self.check_rework(&findings, decision.as_deref(), to)?;
         for open in self
             .findings
             .iter_mut()
