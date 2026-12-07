@@ -2,8 +2,8 @@
 
 use super::{
     CiOutcome, ClassifiedFinding, Completion, FindingClassification, FindingState, MAX_NOTE_BYTES,
-    MAX_REPORTS_PER_RUN, MAX_REWORK, MAX_TEXT_BYTES, Mode, ReportKind, Run, RunReport, RunStatus,
-    Stage, Ticket, check_text,
+    MAX_REPORTS_PER_RUN, MAX_REWORK, MAX_TEXT_BYTES, ReportKind, Run, RunReport, RunStatus, Stage,
+    Ticket, check_text,
 };
 use crate::{
     pr::state::PrStatus,
@@ -208,10 +208,12 @@ pub(crate) enum Exit {
     },
     /// The pull request merged, which finishes a run in Finish even while it is blocked.
     Merged { url: String },
-    /// Check or Finish has open Findings to act on: back to Build.
+    /// Check or Finish has open Findings to act on: back to Build, or to Define to change the spec.
     Rework {
         findings: Vec<ClassifiedFinding>,
         decision: Option<String>,
+        /// Build or Define.
+        to: Stage,
         /// The worktree HEAD when the Rework starts.
         head: String,
     },
@@ -304,10 +306,12 @@ impl Run {
             Exit::Rework {
                 findings,
                 decision,
+                to,
                 head,
             } => {
                 let mode = mode.map_err(|_| "Record the run's mode before starting a Rework")?;
-                self.rework_from(mode, findings, decision, head, at)?
+                stages::rework(mode, stage, self.status, to)?;
+                self.rework_from(findings, decision, to, head, at)?
             }
         };
         self.stage_exits.push(StageExit {
@@ -484,20 +488,16 @@ impl Run {
         ])
     }
 
-    /// Starts a Rework from the current Stage at `head` and records it in the Rework history.
+    /// Starts a Rework from the current Stage at `head` to `to` and records it in the Rework history.
     fn rework_from(
         &mut self,
-        mode: Mode,
         findings: Vec<ClassifiedFinding>,
         decision: Option<String>,
+        to: Stage,
         head: String,
         at: u64,
     ) -> Result<Leaving, String> {
-        let to = stages::rework(mode, self.stage, self.status)?.to;
-        let Destination::Stage(destination) = to else {
-            return Err("A Rework returns to an earlier Stage".into());
-        };
-        let record = self.start_rework(findings, decision, destination, head, at)?;
+        let record = self.start_rework(findings, decision, to, head, at)?;
         if record.from == Stage::Finish {
             // The CI wait belongs to the pull request's old head; the pull request itself stays.
             self.activity = None;
@@ -508,7 +508,7 @@ impl Run {
         };
         self.rework_history.push(record);
         Ok(Leaving {
-            to,
+            to: Destination::Stage(to),
             outcome,
             gates: Vec::new(),
             skipped_checks: Vec::new(),
@@ -537,6 +537,17 @@ impl Run {
         };
         if let Some(decision) = &decision {
             check_text("Rework decision", decision, MAX_NOTE_BYTES)?;
+        }
+        if to == Stage::Define {
+            if classification != FindingClassification::Behavior {
+                return Err("A Rework to define changes the spec, so at least one Finding must be classified behavior".into());
+            }
+            if decision.is_none() {
+                return Err(
+                    "A Rework to define requires the user's decision; record it with --decision"
+                        .into(),
+                );
+            }
         }
         if rework_requires_decision(number, classification) && decision.is_none() {
             return Err(format!(
@@ -878,6 +889,7 @@ mod tests {
                     ("F3", FindingClassification::Wording),
                 ]),
                 decision: None,
+                to: Stage::Build,
                 head: "abc1234".into(),
             },
             AT,
@@ -919,6 +931,7 @@ mod tests {
             Exit::Rework {
                 findings: classified(&[("F1", FindingClassification::Wording)]),
                 decision: None,
+                to: Stage::Build,
                 head: "abc1234".into(),
             },
             AT,
@@ -934,6 +947,7 @@ mod tests {
         let rework = |finding: &str, decision: Option<&str>| Exit::Rework {
             findings: classified(&[(finding, FindingClassification::Behavior)]),
             decision: decision.map(str::to_owned),
+            to: Stage::Build,
             head: "abc1234".into(),
         };
         let mut check = run_in(Stage::Check);

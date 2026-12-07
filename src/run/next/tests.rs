@@ -306,6 +306,43 @@ fn finish_includes_the_pull_request_procedure_and_a_done_run_has_no_instructions
 }
 
 #[test]
+fn rework_notes_appear_only_in_the_pass_a_rework_led_into() {
+    const DEFINE: &str = "This Define pass follows a Rework";
+    const AFTER_DEFINE: &str = "This Build follows a Rework that went back to Define";
+    const REOPEN: &str = "Reopen only the listed tickets";
+    let reworked = |to| {
+        let mut run = run(Mode::Full, Stage::Check, None);
+        run.findings = vec![crate::run::tests::finding("F1")];
+        let findings = vec![crate::run::ClassifiedFinding {
+            id: "F1".into(),
+            classification: crate::run::FindingClassification::Behavior,
+        }];
+        let exit = crate::run::Exit::Rework {
+            findings,
+            decision: Some("Go".into()),
+            to,
+            head: "def".into(),
+        };
+        run.leave(exit, 1).unwrap();
+        run
+    };
+    let notes = |run: &Run| {
+        let text = build(run).unwrap().instructions;
+        [DEFINE, AFTER_DEFINE, REOPEN].map(|note| text.contains(note))
+    };
+    assert_eq!(notes(&run(Mode::Full, Stage::Define, None)), [false; 3]);
+    assert_eq!(notes(&run(Mode::Full, Stage::Build, None)), [false; 3]);
+    let mut define = reworked(Stage::Define);
+    assert_eq!(notes(&define), [true, false, false]);
+    let forced = crate::run::Exit::Override {
+        reason: "Spec edited".into(),
+    };
+    define.leave(forced, 2).unwrap();
+    assert_eq!(notes(&define), [false, true, false]);
+    assert_eq!(notes(&reworked(Stage::Build)), [false, false, true]);
+}
+
+#[test]
 fn applicable_check_supplies_instructions_gate_and_routed_model() {
     let next = build(&run(Mode::Balanced, Stage::Check, Some(routing()))).unwrap();
     assert!(next.instructions.contains("## Code review"));

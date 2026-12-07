@@ -459,6 +459,68 @@ fn a_rework_from_finish_needs_fresh_check_gates_and_ci_on_the_new_head() {
 }
 
 #[test]
+fn define_after_a_rework_keeps_its_number_and_the_old_check_gates_stay_stale() {
+    use crate::run::{RunStore, parse_lifecycle, parse_update};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("runs.json");
+    let git = FakeGit(RefCell::new("abc1234".into()));
+    let mut initial = run(Stage::Check);
+    initial.mode = Some(Mode::Balanced);
+    std::fs::write(&path, serde_json::to_vec(&vec![initial]).unwrap()).unwrap();
+    let store = RunStore::open(&path).unwrap();
+    let update = |options: &[&str]| {
+        store
+            .update_with("1", parse_update(options).unwrap(), &git)
+            .unwrap()
+            .unwrap()
+    };
+    update(&["--ticket", "t1 First", "--ticket-status", "t1=done"]);
+    for gate in [
+        Gate::ChecksRecorded,
+        Gate::NoActionableFindings,
+        Gate::Verified,
+    ] {
+        store
+            .record_gate("1", |run| record(run, result(gate, true), &git))
+            .unwrap();
+    }
+    update(&["--finding", "user", "-", "Support the second case"]);
+    store
+        .transition_with(
+            "1",
+            parse_lifecycle(
+                "rework",
+                &[
+                    "--to",
+                    "define",
+                    "--finding",
+                    "F1=behavior",
+                    "--decision",
+                    "Go",
+                ],
+            )
+            .unwrap(),
+            &git,
+        )
+        .unwrap();
+
+    update(&["--ticket", "t1 First", "--ticket", "t2 Second"]);
+    advance_stored(&store, &git, &host()).unwrap();
+    let building = store.get("1").unwrap().unwrap();
+    assert_eq!((building.stage, building.rework), (Stage::Build, Some(1)));
+    assert_eq!(building.stage_exits.last().unwrap().rework, Some(1));
+    assert_eq!(building.tickets[0].status, TicketStatus::Done);
+    let error = advance_stored(&store, &git, &host()).unwrap_err();
+    assert!(error.contains("tickets-done"), "{error}");
+    update(&["--ticket-status", "t2=done", "--finding-status", "F1=fixed"]);
+    advance_stored(&store, &git, &host()).unwrap();
+    let error = advance_stored(&store, &git, &host()).unwrap_err();
+    for stale in ["checks-recorded", "no-actionable-findings", "verified"] {
+        assert!(error.contains(stale), "{error}");
+    }
+}
+
+#[test]
 fn full_build_completion_requires_the_latest_pass_with_a_commit_for_the_current_attempt() {
     use crate::run::{RunStore, parse_update};
     let directory = tempfile::tempdir().unwrap();

@@ -436,6 +436,7 @@ mod tests {
                     })
                     .into(),
                 decision: None,
+                to: Stage::Build,
                 head: "abc1234".into(),
             },
             10,

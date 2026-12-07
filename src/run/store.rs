@@ -441,18 +441,21 @@ impl RunStore {
                 LifecycleRequest::Resume { source } => {
                     run.resume(&source, LifecycleSource::Agent, now)
                 }
-                LifecycleRequest::Rework { findings, decision } => {
-                    run.worktree_head(git).and_then(|head| {
-                        run.leave(
-                            Exit::Rework {
-                                findings,
-                                decision,
-                                head,
-                            },
-                            now,
-                        )
-                    })
-                }
+                LifecycleRequest::Rework {
+                    findings,
+                    decision,
+                    to,
+                } => run.worktree_head(git).and_then(|head| {
+                    run.leave(
+                        Exit::Rework {
+                            findings,
+                            decision,
+                            to,
+                            head,
+                        },
+                        now,
+                    )
+                }),
                 LifecycleRequest::WorkspaceBlocked { reason } => {
                     if run.block_source == Some(LifecycleSource::Workspace) {
                         run.refresh_block(&reason, LifecycleSource::Workspace, now)

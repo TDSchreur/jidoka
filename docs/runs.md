@@ -67,6 +67,7 @@ jidoka run block <id> --reason "Waiting for credentials"
 jidoka run resume <id> --source "User supplied credentials"
 jidoka run update <id> --finding code-review src/main.rs:42 "Unchecked index panics on empty input"
 jidoka run rework <id> --finding F1=behavior --finding F2=wording
+jidoka run rework <id> --to define --finding F3=behavior --decision "User asked to support the second case"
 jidoka run advance <id> --summary finish="<what was completed>"
 ```
 
@@ -104,7 +105,9 @@ jidoka run advance <id> --summary finish="<what was completed>"
 
 `run rework` needs a running run in Check or, in Full and Balanced, in Finish, and exactly one `--finding <id>=<wording|behavior>` for every open Finding. Fast has no Rework and refuses it; a blocked run must be resumed first ([ADR-0042](adr/0042-a-rework-can-start-from-finish-and-return-to-define.md)). The server assigns the next [Rework](../GLOSSARY.md) number, shared by Reworks from Check and from Finish, and tags the open Findings with it. It is `behavior` when any Finding is. A `behavior` Rework 3 and every Rework 4 or later need the user's authorization with `--decision`; a wording-only Rework 3 does not ([ADR-0006](adr/0006-reworks-are-capped-and-the-user-decides-past-the-cap.md)). A request that misses, repeats or names a non-open Finding is rejected. On success it prints the Build instructions.
 
-Each entry in `rework_history` records `from` (`check` or `finish`), `to` (`build`) and `head`, the worktree's `HEAD` when the Rework started. Entries saved before these fields existed read as from `check` to `build`, with no `head`. Gate results are kept per Rework, so back in Build and Check, ticket verification, `checks-recorded`, `no-actionable-findings` and `verified` need fresh results. Leaving Finish for a Rework clears the CI activity and keeps the recorded pull request; the next Finish checks `ci-passed` on the new head.
+`--to <build|define>`, given at most once, says where the Rework goes; it defaults to `build`. `--to define` returns the run to Define with its spec and tickets kept, so the spec can change before Build and Check run again. It needs at least one `behavior` Finding and `--decision`, whatever the Rework number. In that Define pass, `run next` says to edit the existing spec, add the changes as new tickets and list the whole plan again, and not to recreate the spec or tickets or reopen tickets already done; they keep their verification evidence. Define's exit to Build keeps the Rework number, and that Build implements the new tickets. In Full, the guidance on reopening listed tickets appears only in a Build pass entered straight from a Rework.
+
+Each entry in `rework_history` records `from` (`check` or `finish`), `to` (`build` or `define`) and `head`, the worktree's `HEAD` when the Rework started. Entries saved before these fields existed read as from `check` to `build`, with no `head`. Gate results are kept per Rework, so back in Build and Check, ticket verification, `checks-recorded`, `no-actionable-findings` and `verified` need fresh results. Leaving Finish for a Rework clears the CI activity and keeps the recorded pull request; the next Finish checks `ci-passed` on the new head.
 
 ### Continuing a run
 

@@ -171,6 +171,7 @@ fn findings_are_recorded_resolved_and_gate_the_rework() {
                 classification,
             }],
             decision: decision.map(str::to_owned),
+            to: Stage::Build,
         };
     let start = || rework("F1".into(), FindingClassification::Behavior, None);
     assert!(
@@ -401,6 +402,82 @@ fn reworks_from_check_and_finish_share_the_count_and_the_decision_rule() {
     let origins: Vec<_> = third.rework_history.iter().map(|r| r.from).collect();
     assert_eq!(origins, [Stage::Check, Stage::Finish, Stage::Finish]);
     assert_eq!(third.findings[2].rework, Some(3));
+}
+
+#[test]
+fn a_rework_to_define_from_check_or_finish_needs_a_behavior_finding_and_a_decision() {
+    for origin in [Stage::Check, Stage::Finish] {
+        let dir = TestDir::new();
+        let path = dir.0.path().join("runs.json");
+        let store = RunStore::open(&path).unwrap();
+        let run = new_run(&store, "task");
+        let id = run.id.as_str();
+        let update = |options: &[&str]| {
+            store
+                .update_with(id, parse_update(options).unwrap(), &FixedGit)
+                .unwrap()
+                .unwrap()
+        };
+        let rework = |options: &[&str]| {
+            store.transition_with(id, parse_lifecycle("rework", options).unwrap(), &FixedGit)
+        };
+        update(&[
+            "--mode",
+            "jidoka-full",
+            "--worktree",
+            "/work/wt",
+            "--spec",
+            "https://example.com/1",
+            "--ticket",
+            "https://example.com/2 First",
+        ]);
+        advance_to(&store, id, origin);
+        update(&["--finding", "user", "-", "Also cover the new case"]);
+
+        let saved = std::fs::read(&path).unwrap();
+        for (options, reason) in [
+            (
+                [
+                    "--to",
+                    "define",
+                    "--finding",
+                    "F1=wording",
+                    "--decision",
+                    "Go",
+                ]
+                .as_slice(),
+                "at least one Finding must be classified behavior",
+            ),
+            (
+                &["--to", "define", "--finding", "F1=behavior"],
+                "A Rework to define requires the user's decision",
+            ),
+        ] {
+            let error = rework(options).unwrap_err();
+            assert!(error.to_string().contains(reason), "{origin:?}: {error}");
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+        }
+
+        let moved = rework(&[
+            "--to",
+            "define",
+            "--finding",
+            "F1=behavior",
+            "--decision",
+            "User changed the spec",
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!((moved.stage, moved.rework), (Stage::Define, Some(1)));
+        assert_eq!(moved.spec.as_deref(), Some("https://example.com/1"));
+        assert_eq!(moved.tickets.len(), 1);
+        let started = &moved.rework_history[0];
+        assert_eq!(
+            (started.from, started.to, started.head.as_deref()),
+            (origin, Stage::Define, Some("abc1234"))
+        );
+        assert_eq!(moved.stage_exits.last().unwrap().to, Some(Stage::Define));
+    }
 }
 
 #[test]
