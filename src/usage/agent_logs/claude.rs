@@ -32,9 +32,12 @@ impl AgentLogs for ClaudeLogs {
 struct ClaudeLog {
     /// Responses by key; Claude Code writes one per content block, so a response counts once.
     responses: BTreeMap<String, Response>,
-    /// The run ids its executed commands name. For a subagent file these are kept apart from the session's
-    /// claims by the caller: they only show that the subagent is a run's own coordinator.
+    /// The run ids its executed commands name. A subagent file's are not added to the session's claims by the
+    /// caller.
     claims: HashSet<String>,
+    /// The run ids its executed commands drive (change the state of). For a subagent file they show that it
+    /// is a run's own coordinator.
+    drives: HashSet<String>,
     skipped: Skipped,
 }
 
@@ -49,11 +52,12 @@ struct ToolCalls {
 }
 
 /// The tool calls in a line's content blocks. When `claiming`, the run ids their Bash commands name are
-/// added to `claims`.
+/// added to `claims`, and those they drive to `drives`.
 fn tool_calls(
     blocks: &[Value],
     claiming: bool,
     claims: &mut HashSet<String>,
+    drives: &mut HashSet<String>,
     ids: &HashSet<&str>,
     variables: &mut Variables,
 ) -> ToolCalls {
@@ -75,7 +79,9 @@ fn tool_calls(
             Some(command) => {
                 let command = truncate(command);
                 if claiming {
-                    claims.extend(run_claims(command, ids, variables));
+                    let named = named_runs(command, ids, variables);
+                    claims.extend(named.claimed);
+                    drives.extend(named.driven);
                 }
                 calls.commands.push(command.to_string());
             }
@@ -127,6 +133,7 @@ fn parse_claude(text: &str, session: &str, subagent_file: bool, ids: &HashSet<&s
             blocks,
             subagent_file || !subagent,
             &mut parsed.claims,
+            &mut parsed.drives,
             ids,
             &mut variables,
         );
@@ -310,9 +317,9 @@ fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadL
                     if let Some(sub_text) = pass.load(&sub_path, &stem, &mut state) {
                         let more = parse_claude(&sub_text, &stem, true, &window.ids);
                         parsed.skipped.add(&more.skipped);
-                        // A subagent that ran a Jidoka command naming a run is that run's coordinator (a
-                        // plan step agent), not a subagent of it. It still does not claim the session.
-                        let own_run = !more.claims.is_empty();
+                        // A subagent that ran a Jidoka command driving a run is that run's coordinator (a
+                        // plan step agent), not a subagent of it; reading its state does not count. It still does not claim the session.
+                        let own_run = !more.drives.is_empty();
                         for (key, mut response) in more.responses {
                             response.subagent &= !own_run;
                             parsed.responses.entry(key).or_insert(response);

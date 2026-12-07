@@ -26,18 +26,29 @@ pub(crate) type Variables = HashMap<String, String>;
 /// session holds against a crafted log that assigns endless names.
 pub(crate) const MAX_VARIABLES: usize = 256;
 
-/// The run ids in `ids` that a Jidoka command in `command` names: `run update`, `run sync`, `run inspect`,
-/// `run check`, `run stats`, `pr open`, `pr sync` or `pr wait` followed by the id. Only a command that runs `jidoka` counts: `grep "jidoka run update 1 "
+/// The runs a command line names, in two sets.
+#[derive(Default)]
+pub(crate) struct RunNames {
+    /// The runs it claims: `run update`, `run sync`, `run inspect`, `run check`, `run stats`, `pr open`,
+    /// `pr sync` or `pr wait` followed by the id.
+    pub(crate) claimed: HashSet<String>,
+    /// The runs it drives, a subset of `claimed` plus `run advance`, `run block`, `run resume` and
+    /// `run rework`: only commands that change the run's state, never a read such as `run inspect`.
+    pub(crate) driven: HashSet<String>,
+}
+
+/// The run ids in `ids` that a Jidoka command in `command` names, as claimed and as driven (see
+/// [`RunNames`]). Only a command that runs `jidoka` counts: `grep "jidoka run update 1 "
 /// notes.md`, an `echo` or the text of a here-document do not. An id is digits only. The id may be a variable
 /// that an earlier command set to a literal (`R=123 && jidoka run update $R`, `export R=123`); `variables`
 /// carries those across the commands of one session, in order. A value that comes from a file or another
 /// command is not known here.
-pub(crate) fn run_claims(
+pub(crate) fn named_runs(
     command: &str,
     ids: &HashSet<&str>,
     variables: &mut Variables,
-) -> HashSet<String> {
-    let mut found = HashSet::new();
+) -> RunNames {
+    let mut found = RunNames::default();
     for segment in &segments(command) {
         let words = split_words(&segment.text);
         let words = match words.first() {
@@ -63,14 +74,20 @@ pub(crate) fn run_claims(
         let program = words
             .first()
             .map(|word| word.rsplit('/').next().unwrap_or(word));
-        let names_a_run = matches!(
-            (words.get(1), words.get(2)),
+        let subcommand = (words.get(1), words.get(2));
+        let drives = matches!(
+            subcommand,
             (
                 Some(&"run"),
-                Some(&("update" | "sync" | "inspect" | "check" | "stats"))
+                Some(&("update" | "sync" | "advance" | "block" | "resume" | "rework"))
             ) | (Some(&"pr"), Some(&("open" | "sync" | "wait")))
         );
-        if let (Some("jidoka"), true, Some(id)) = (program, names_a_run, words.get(3)) {
+        let claims = drives
+            || matches!(
+                subcommand,
+                (Some(&"run"), Some(&("inspect" | "check" | "stats")))
+            );
+        if let (Some("jidoka"), true, Some(id)) = (program, claims, words.get(3)) {
             let id = id.trim_end_matches([')', '}', ';']);
             let id = match id.strip_prefix('$') {
                 Some(name) => variables
@@ -79,11 +96,23 @@ pub(crate) fn run_claims(
                 None => id,
             };
             if ids.contains(id) {
-                found.insert(id.to_string());
+                found.claimed.insert(id.to_string());
+                if drives {
+                    found.driven.insert(id.to_string());
+                }
             }
         }
     }
     found
+}
+
+/// The run ids in `ids` that a Jidoka command in `command` claims; see [`named_runs`].
+pub(crate) fn run_claims(
+    command: &str,
+    ids: &HashSet<&str>,
+    variables: &mut Variables,
+) -> HashSet<String> {
+    named_runs(command, ids, variables).claimed
 }
 
 /// One command of a shell line.

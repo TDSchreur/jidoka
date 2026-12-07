@@ -21,6 +21,11 @@ fn command() -> String {
     format!("jidoka run update {RUN} build running")
 }
 
+/// A command that only reads the run's state.
+fn read_command() -> String {
+    format!("jidoka run inspect {RUN}")
+}
+
 /// Two responses; the first one runs a command that names the run.
 fn claude_log() -> Vec<String> {
     let response = |at: u64, id: &str, content: serde_json::Value, usage: serde_json::Value| {
@@ -280,56 +285,60 @@ fn a_claude_subagent_naming_the_run_is_not_subagent_usage_and_does_not_claim() {
     let main =
         json!({"type": "user", "timestamp": iso(1), "message": {"role": "user", "content": "go"}})
             .to_string();
-    let (claims, subagent) = read_recorded(
-        &[
-            ("claude/projects/slug/s1.jsonl", vec![main]),
-            (
-                "claude/projects/slug/s1/subagents/agent-a.jsonl",
-                vec![line(10, "a1", Some(command()))],
-            ),
-            (
-                "claude/projects/slug/s1/subagents/agent-b.jsonl",
-                vec![line(20, "b1", None)],
-            ),
-        ],
-        "s1",
-    );
-    assert_eq!(subagent, [false, true]);
-    assert!(claims.is_empty());
+    for (command, coordinator) in [(command(), true), (read_command(), false)] {
+        let (claims, subagent) = read_recorded(
+            &[
+                ("claude/projects/slug/s1.jsonl", vec![main.clone()]),
+                (
+                    "claude/projects/slug/s1/subagents/agent-a.jsonl",
+                    vec![line(10, "a1", Some(command))],
+                ),
+                (
+                    "claude/projects/slug/s1/subagents/agent-b.jsonl",
+                    vec![line(20, "b1", None)],
+                ),
+            ],
+            "s1",
+        );
+        assert_eq!(subagent, [!coordinator, true]);
+        assert!(claims.is_empty());
+    }
 }
 
 #[test]
 fn a_codex_subagent_rollout_naming_the_run_is_not_subagent_usage_and_does_not_claim() {
-    let rollout = |id: &str, at: u64, with_command: bool| {
+    let rollout = |id: &str, at: u64, with_command: Option<String>| {
         let mut lines = vec![
             json!({"type": "session_meta", "timestamp": iso(0), "payload": {"id": id, "session_id": "cdx1",
                 "thread_source": "subagent", "source": {"subagent": {"thread_spawn": {"parent_thread_id": "cdx1"}}}}})
             .to_string(),
             json!({"type": "turn_context", "timestamp": iso(0), "payload": {"model": "gpt-test", "turn_id": "turn-1"}}).to_string(),
         ];
-        if with_command {
+        if let Some(command) = with_command {
             lines.push(json!({"type": "response_item", "timestamp": iso(at - 1), "payload": {"type": "custom_tool_call",
-                "name": "exec", "call_id": "c1", "input": format!("tools.exec_command({{cmd: \"{}\"}})", command())}}).to_string());
+                "name": "exec", "call_id": "c1", "input": format!("tools.exec_command({{cmd: \"{command}\"}})")}}).to_string());
         }
         lines.push(json!({"type": "token_usage_record", "timestamp": iso(at), "payload": {"response_id": format!("r-{id}"),
             "turn_id": "turn-1", "usage": {"input_tokens": 10, "cached_input_tokens": 0, "output_tokens": 5}}}).to_string());
         lines
     };
-    let (claims, subagent) = read_recorded(
-        &[
-            (
-                "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-sub-a.jsonl",
-                rollout("sub-a", 10, true),
-            ),
-            (
-                "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-sub-b.jsonl",
-                rollout("sub-b", 20, false),
-            ),
-        ],
-        "cdx1",
-    );
-    assert_eq!(subagent, [false, true]);
-    assert!(claims.is_empty());
+    for (command, coordinator) in [(command(), true), (read_command(), false)] {
+        let (claims, subagent) = read_recorded(
+            &[
+                (
+                    "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-sub-a.jsonl",
+                    rollout("sub-a", 10, Some(command)),
+                ),
+                (
+                    "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-sub-b.jsonl",
+                    rollout("sub-b", 20, None),
+                ),
+            ],
+            "cdx1",
+        );
+        assert_eq!(subagent, [!coordinator, true]);
+        assert!(claims.is_empty());
+    }
 }
 
 #[test]
@@ -373,23 +382,25 @@ fn a_copilot_sub_agent_naming_the_run_is_not_subagent_usage_and_does_not_claim()
             "model": "gpt-test", "inputTokens": 10, "outputTokens": 1, "initiator": "sub-agent"}}})
         .to_string()
     };
-    let (claims, subagent) = read_recorded(
-        &[(
-            "copilot/session-state/cop1/events.jsonl",
-            vec![
-                message("c1", &command()),
-                record(10, "c1", "agent-a"),
-                // The same agent's later request names nothing, but it is still the coordinator's.
-                message("c2", "ls"),
-                record(20, "c2", "agent-a"),
-                message("c3", "ls"),
-                record(30, "c3", "agent-b"),
-            ],
-        )],
-        "cop1",
-    );
-    assert_eq!(subagent, [false, false, true]);
-    assert!(claims.is_empty());
+    for (command, coordinator) in [(command(), true), (read_command(), false)] {
+        let (claims, subagent) = read_recorded(
+            &[(
+                "copilot/session-state/cop1/events.jsonl",
+                vec![
+                    message("c1", &command),
+                    record(10, "c1", "agent-a"),
+                    // The same agent's later request names nothing, but it is still the coordinator's.
+                    message("c2", "ls"),
+                    record(20, "c2", "agent-a"),
+                    message("c3", "ls"),
+                    record(30, "c3", "agent-b"),
+                ],
+            )],
+            "cop1",
+        );
+        assert_eq!(subagent, [!coordinator, !coordinator, true]);
+        assert!(claims.is_empty());
+    }
 }
 
 #[test]

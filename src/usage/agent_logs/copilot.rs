@@ -35,6 +35,8 @@ struct Calls {
     ids: Vec<String>,
     /// The run ids its commands name, kept until the usage record says who made the call.
     claims: HashSet<String>,
+    /// The run ids its commands drive, which make a sub-agent the run's coordinator.
+    drives: HashSet<String>,
 }
 
 /// The tokens of a Copilot `usage` object, or `None` when it reports neither input nor output. Copilot
@@ -182,7 +184,7 @@ fn join_calls(
 
 /// Decides which calls claim and which records are subagent usage. A subagent's commands never claim; only
 /// a call whose usage record says `sub-agent` is left out, so a call without a record still claims. A
-/// sub-agent whose calls name a run is that run's coordinator (a plan step agent): its records are not
+/// sub-agent whose calls drive a run (change its state; a read such as `run inspect` does not) is that run's coordinator (a plan step agent): its records are not
 /// subagent usage, although its commands still do not claim the session.
 fn settle_subagents(
     records: &mut [Record],
@@ -199,7 +201,7 @@ fn settle_subagents(
         .filter(|record| record.subagent)
         .filter_map(|record| {
             let named = calls.get(record.call.as_deref()?)?;
-            (!named.claims.is_empty())
+            (!named.drives.is_empty())
                 .then(|| record.agent.clone())
                 .flatten()
         })
@@ -253,10 +255,13 @@ fn parse_copilot(text: &str, session: &str, ids: &HashSet<&str>) -> CopilotLog {
                     {
                         Some(command) => {
                             let command = truncate(command);
-                            let claims = run_claims(command, ids, &mut variables);
+                            let named = named_runs(command, ids, &mut variables);
                             match call {
-                                Some(_) => message.claims.extend(claims),
-                                None => log.claims.extend(claims),
+                                Some(_) => {
+                                    message.claims.extend(named.claimed);
+                                    message.drives.extend(named.driven);
+                                }
+                                None => log.claims.extend(named.claimed),
                             }
                             message.commands.push(command.to_string());
                         }
@@ -269,6 +274,7 @@ fn parse_copilot(text: &str, session: &str, ids: &HashSet<&str>) -> CopilotLog {
                     entry.other_tool |= message.other_tool;
                     entry.ids.extend(message.ids);
                     entry.claims.extend(message.claims);
+                    entry.drives.extend(message.drives);
                 }
             }
             Some("tool.execution_complete") => {
