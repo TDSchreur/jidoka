@@ -15,7 +15,7 @@ Every run follows the same line: **Define → Build → Check → Finish**. Jido
 That is the idea behind this project:
 
 - **Automation.** Agents write the spec, the code, the tests and the pull request.
-- **Stop the line.** Reviews in Check, the project's own verification and CI stop a run when something is wrong, and send it back to Build for a Rework.
+- **Stop the line.** Reviews in Check and on the pull request, the project's own verification and CI stop a run when something is wrong, and review findings send it back for a Rework.
 - **A human touch.** When a run needs a decision, it stops and asks. The dashboard's andon strip, named after the signal board above a factory line, lists every run that needs you.
 
 ## Install
