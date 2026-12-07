@@ -338,6 +338,57 @@ fn fast_refuses_findings_in_finish() {
 }
 
 #[test]
+fn a_done_run_refuses_open_findings_but_takes_closing_outcomes_and_other_updates() {
+    let dir = TestDir::new();
+    let path = dir.0.path().join("runs.json");
+    let store = RunStore::open(&path).unwrap();
+    let run = new_run(&store, "task");
+    let id = run.id.as_str();
+    let update = |options: &[&str]| {
+        let parsed = parse_update(options).map_err(io_invalid)?;
+        store.update_with(id, parsed, &FixedGit)
+    };
+    update(&[
+        "--mode",
+        "jidoka-full",
+        "--worktree",
+        "/work/wt",
+        "--summary",
+        "finish=Merged",
+    ])
+    .unwrap();
+    advance_to(&store, id, Stage::Finish);
+    update(&["--finding", "review", "-", "Rename the flag"]).unwrap();
+    update(&["--finding", "user", "-", "Also log it"]).unwrap();
+    update(&["--finding-status", "F2=deferred:later"]).unwrap();
+    let done = force_advance(&store, id, None);
+    assert_eq!(done.status, RunStatus::Done);
+
+    let saved = std::fs::read(&path).unwrap();
+    for options in [
+        ["--finding", "review", "-", "Late comment"].as_slice(),
+        &["--finding-status", "F2=open"],
+    ] {
+        let error = update(options).unwrap_err();
+        assert!(
+            error.to_string().contains("can no longer start a Rework"),
+            "{options:?}: {error}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+    }
+    let closed = update(&[
+        "--finding-status",
+        "F1=deferred:merged without it",
+        "--activity",
+        "Worktree cleaned up",
+    ])
+    .unwrap()
+    .unwrap();
+    assert_eq!(closed.findings[0].state, FindingState::Deferred);
+    assert_eq!(closed.activity.as_deref(), Some("Worktree cleaned up"));
+}
+
+#[test]
 fn reworks_from_check_and_finish_share_the_count_and_the_decision_rule() {
     let dir = TestDir::new();
     let path = dir.0.path().join("runs.json");

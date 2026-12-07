@@ -1,6 +1,6 @@
 //! The Findings part of a `jidoka run update`: new Findings and outcomes for recorded ones.
 
-use super::{Finding, FindingState, MAX_TEXT_BYTES, Mode, Run, Stage, check_text};
+use super::{Finding, FindingState, MAX_TEXT_BYTES, Mode, Run, RunStatus, Stage, check_text};
 use serde::{Deserialize, Serialize};
 
 /// The security review runs in Check outside the check catalog, so its Findings name it separately.
@@ -19,8 +19,8 @@ const MAX_FINDINGS_PER_RUN: usize = 1000;
 macro_rules! help {
     () => {
         concat!(
-            "  --finding <check> <location|-> <text> (repeat; in Check, in Finish of jidoka-full and jidoka-balanced, or in Build during a Rework; records an issue as an open Finding, F1, F2, ...; check review is for pull request or human review and user for a direct request from the user)\n",
-            "  --finding-status <id>=<open|fixed|dismissed|deferred>[:<reason>] (repeat; dismissed and deferred need a reason; fixed also in Build during a Rework but never in Finish)\n"
+            "  --finding <check> <location|-> <text> (repeat; in Check, in Finish of jidoka-full and jidoka-balanced, or in Build during a Rework, never on a done run; records an issue as an open Finding, F1, F2, ...; check review is for pull request or human review and user for a direct request from the user)\n",
+            "  --finding-status <id>=<open|fixed|dismissed|deferred>[:<reason>] (repeat; dismissed and deferred need a reason; fixed also in Build during a Rework but never in Finish; open never on a done run)\n"
         )
     };
 }
@@ -37,6 +37,9 @@ fn finding_checks() -> impl Iterator<Item = &'static str> {
             USER_FINDING_CHECK,
         ])
 }
+
+/// Why a done run takes no new or reopened Findings: no Rework could ever fix them.
+const DONE_TAKES_NO_OPEN_FINDINGS: &str = "the run is done and can no longer start a Rework, so it takes no open Findings; start a new run for the follow-up";
 
 /// Refuses Findings in Finish unless the mode has a Rework to fix them.
 fn ensure_finish_takes_findings(run: &Run) -> Result<(), String> {
@@ -181,6 +184,11 @@ impl FindingsUpdate {
         let FindingsContext { stage, at, git } = *ctx;
         let head = |run: &Run| run.worktree_head(git);
         if !self.new.is_empty() {
+            if run.status == RunStatus::Done {
+                return Err(format!(
+                    "New Findings are refused: {DONE_TAKES_NO_OPEN_FINDINGS}"
+                ));
+            }
             let late_rework_finding = stage == Stage::Build && run.rework.is_some();
             if stage == Stage::Finish {
                 ensure_finish_takes_findings(run)?;
@@ -236,6 +244,12 @@ impl FindingsUpdate {
             ));
         }
         for status in &self.statuses {
+            if run.status == RunStatus::Done && status.state == FindingState::Open {
+                return Err(format!(
+                    "{} cannot be reopened: {DONE_TAKES_NO_OPEN_FINDINGS}",
+                    status.id
+                ));
+            }
             if stage == Stage::Build && status.state != FindingState::Fixed {
                 return Err(format!(
                     "In Build only fixed can be set; {} is for Check",
