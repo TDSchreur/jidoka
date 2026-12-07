@@ -420,13 +420,18 @@ impl RunStore {
         id: &str,
         request: LifecycleRequest,
     ) -> io::Result<Option<Run>> {
+        self.transition_with(id, request, &crate::git::ReadOnlyGit)
+    }
+
+    /// [`Self::transition`], reading the worktree through `git`.
+    pub(crate) fn transition_with(
+        &self,
+        id: &str,
+        request: LifecycleRequest,
+        git: &dyn crate::git::Git,
+    ) -> io::Result<Option<Run>> {
         if let LifecycleRequest::WorkspaceReady { update } = request {
-            return self.apply_update(
-                id,
-                *update,
-                &crate::git::ReadOnlyGit,
-                UpdateSource::WorkspaceReady,
-            );
+            return self.apply_update(id, *update, git, UpdateSource::WorkspaceReady);
         }
         self.change(id, Stamp::Agent, |run, now| {
             match request {
@@ -436,9 +441,24 @@ impl RunStore {
                 LifecycleRequest::Resume { source } => {
                     run.resume(&source, LifecycleSource::Agent, now)
                 }
-                LifecycleRequest::Rework { findings, decision } => {
-                    run.leave(Exit::Rework { findings, decision }, now)
-                }
+                LifecycleRequest::Rework {
+                    findings,
+                    decision,
+                    to,
+                } => run
+                    .check_rework(&findings, decision.as_deref(), to)
+                    .and_then(|_| run.worktree_head(git))
+                    .and_then(|head| {
+                        run.leave(
+                            Exit::Rework {
+                                findings,
+                                decision,
+                                to,
+                                head,
+                            },
+                            now,
+                        )
+                    }),
                 LifecycleRequest::WorkspaceBlocked { reason } => {
                     if run.block_source == Some(LifecycleSource::Workspace) {
                         run.refresh_block(&reason, LifecycleSource::Workspace, now)

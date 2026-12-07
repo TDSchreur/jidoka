@@ -1,8 +1,8 @@
 //! The GitHub adapter: reads pull requests on GitHub and GitHub Enterprise with `gh`.
 
 use super::{
-    Adapter, Head, MAX_LOGS, NewPr, OpenPr, Origin, ToolError, ToolOutput, ToolProblem, Tools,
-    encode_segment, excerpt, unsupported, watch::Snapshot,
+    Adapter, Head, MAX_LOGS, NewPr, OpenPr, Origin, RecordedPr, ToolError, ToolOutput, ToolProblem,
+    Tools, encode_segment, excerpt, unsupported, watch::Snapshot,
 };
 use crate::{
     git::first_line,
@@ -28,6 +28,38 @@ impl Adapter for GitHub {
             state: state_of(&data)?,
             commit: text("headRefOid"),
             branch: text("headRefName"),
+        })
+    }
+
+    /// It comes from origin's repository when its head repository has origin's owner and name. The host is
+    /// not compared, so an origin reached through an SSH host alias still matches.
+    fn recorded(
+        &self,
+        tools: &dyn Tools,
+        origin: &Origin,
+        url: &str,
+    ) -> Result<RecordedPr, ToolProblem> {
+        let data = view(
+            tools,
+            url,
+            "state,isDraft,headRefName,baseRefName,headRepository,headRepositoryOwner",
+        )?;
+        let text = |field: &str| data[field].as_str().unwrap_or("").to_string();
+        let head = (
+            data["headRepositoryOwner"]["login"].as_str(),
+            data["headRepository"]["name"].as_str(),
+        );
+        let from_origin = match (remote_owner_repo(&origin.url), head) {
+            (Some((owner, repo)), (Some(head_owner), Some(head_repo))) => {
+                owner.eq_ignore_ascii_case(head_owner) && repo.eq_ignore_ascii_case(head_repo)
+            }
+            _ => false,
+        };
+        Ok(RecordedPr {
+            state: state_of(&data)?,
+            branch: text("headRefName"),
+            base: text("baseRefName"),
+            from_origin,
         })
     }
 
@@ -107,6 +139,15 @@ impl Adapter for GitHub {
         pr: &NewPr,
     ) -> Result<String, ToolProblem> {
         create(tools, dir, pr)
+    }
+
+    fn update_body(
+        &self,
+        tools: &dyn Tools,
+        url: &str,
+        body_file: &Path,
+    ) -> Result<(), ToolProblem> {
+        update_body(tools, url, body_file)
     }
 }
 
@@ -393,6 +434,42 @@ fn create(tools: &dyn Tools, dir: &Path, pr: &NewPr) -> Result<String, ToolProbl
     Ok(url.to_string())
 }
 
+/// Replaces the description of the pull request at `url` through GitHub's REST API, as
+/// `gh api --method PATCH --hostname <host> repos/<owner>/<repo>/pulls/<number> --field body=@<file>`; the
+/// title stays.
+///
+/// `gh pr edit` is not used: older `gh` releases fail on it whenever GitHub refuses the Projects (classic)
+/// fields it asks for (cli/cli#11983). `gh` reads the file itself, so a multi-line body is never an argument.
+fn update_body(tools: &dyn Tools, url: &str, body_file: &Path) -> Result<(), ToolProblem> {
+    let pull_request = pull_request(url).ok_or_else(unsupported)?;
+    let (host, owner, repo, number) = pull_request
+        .strip_prefix("https://")
+        .or_else(|| pull_request.strip_prefix("http://"))
+        .and_then(|rest| rest.rsplit_once("/pull/"))
+        .and_then(|(place, number)| {
+            repo_place(place).map(|(host, owner, repo)| (host, owner, repo, number))
+        })
+        .ok_or_else(unsupported)?;
+    let path = format!("repos/{owner}/{repo}/pulls/{number}");
+    let body = format!("body=@{}", body_file.display());
+    // The host is always named, github.com too, so a `GH_HOST` for another host cannot redirect the edit.
+    let args = [
+        "api",
+        "--method",
+        "PATCH",
+        "--hostname",
+        host,
+        path.as_str(),
+        "--field",
+        body.as_str(),
+    ];
+    let output = run_gh(tools, None, &args)?;
+    if output.code != Some(0) {
+        return Err(problem("api", &output));
+    }
+    Ok(())
+}
+
 /// A github.com repository identified by its origin URL.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct GitHubRepo {
@@ -406,16 +483,37 @@ impl GitHubRepo {
     /// The URL is HTTPS or SSH, with or without `.git`. `None` for a URL of another host or one that does not
     /// name one repository.
     pub(crate) fn from_remote(remote: &str) -> Option<Self> {
-        let path = remote_path(remote)?;
-        let path = path.trim_end_matches('/');
-        let path = path.strip_suffix(".git").unwrap_or(path);
-        match path.split('/').collect::<Vec<_>>().as_slice() {
-            [owner, repository] if !owner.is_empty() && !repository.is_empty() => Some(Self {
-                owner: (*owner).to_string(),
-                repository: (*repository).to_string(),
-            }),
-            _ => None,
+        let (owner, repository) = owner_repo(remote_path(remote)?)?;
+        Some(Self {
+            owner: owner.to_string(),
+            repository: repository.to_string(),
+        })
+    }
+}
+
+/// The owner and repository a remote URL of any GitHub host names, in its HTTPS, SSH or scp-like
+/// (`git@host:owner/repo`) spelling, with or without `.git`.
+fn remote_owner_repo(remote: &str) -> Option<(&str, &str)> {
+    let path = match remote
+        .strip_prefix("https://")
+        .or_else(|| remote.strip_prefix("http://"))
+        .or_else(|| remote.strip_prefix("ssh://"))
+    {
+        Some(rest) => rest.split_once('/')?.1,
+        None => remote.split_once(':')?.1,
+    };
+    owner_repo(path)
+}
+
+/// The owner and repository of a remote's `owner/repo` path, with or without `.git` or a trailing slash.
+fn owner_repo(path: &str) -> Option<(&str, &str)> {
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    match path.split('/').collect::<Vec<_>>()[..] {
+        [owner, repository] if !owner.is_empty() && !repository.is_empty() => {
+            Some((owner, repository))
         }
+        _ => None,
     }
 }
 

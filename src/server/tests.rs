@@ -1256,7 +1256,9 @@ async fn stage_exits_preserve_passes_and_distinguish_refused_and_forced_advances
         .iter()
         .find(|pass| pass["stage"] == "finish")
         .unwrap();
-    assert_eq!(finish["gates"][1]["status"], "awaiting-live-check");
+    assert_eq!(finish["gates"][1]["name"], "no-open-findings");
+    assert_eq!(finish["gates"][1]["status"], "passed");
+    assert_eq!(finish["gates"][2]["status"], "awaiting-live-check");
 }
 
 #[rocket::async_test]

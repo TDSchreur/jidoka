@@ -137,6 +137,15 @@ pub(crate) enum ExitOutcome {
 pub(crate) struct ReworkRecord {
     pub(crate) number: u32,
     pub(crate) at: u64,
+    /// The Stage the Rework started from; records saved before Reworks from Finish started in Check.
+    #[serde(default = "rework_origin")]
+    pub(crate) from: Stage,
+    /// The Stage the Rework went to; records saved before it was stored went to Build.
+    #[serde(default = "rework_destination")]
+    pub(crate) to: Stage,
+    /// The worktree HEAD when the Rework started; absent in records saved before it was stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) head: Option<String>,
     #[serde(flatten)]
     pub(crate) included: ReworkFindings,
     pub(crate) classification: FindingClassification,
@@ -144,7 +153,15 @@ pub(crate) struct ReworkRecord {
     pub(crate) decision: Option<String>,
 }
 
-/// Finding evidence saved when Check starts a Rework.
+fn rework_origin() -> Stage {
+    Stage::Check
+}
+
+fn rework_destination() -> Stage {
+    Stage::Build
+}
+
+/// Finding evidence saved when a Rework starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum ReworkFindings {
@@ -157,6 +174,25 @@ pub(crate) enum ReworkFindings {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         findings: Option<Vec<String>>,
     },
+}
+
+impl ReworkFindings {
+    /// The included Findings as text: `F1=behavior, F2=wording`; for an old record its saved IDs
+    /// (`F1, F2`), or the triggering Finding when it saved none.
+    pub(crate) fn summary(&self) -> String {
+        match self {
+            Self::Classified { findings } => findings
+                .iter()
+                .map(|f| format!("{}={}", f.id, f.classification.label()))
+                .collect::<Vec<_>>()
+                .join(", "),
+            Self::Historical {
+                findings: Some(ids),
+                ..
+            } if !ids.is_empty() => ids.join(", "),
+            Self::Historical { finding, .. } => finding.clone(),
+        }
+    }
 }
 
 /// The live CI result that lets a run leave Finish.
@@ -191,10 +227,14 @@ pub(crate) enum Exit {
     },
     /// The pull request merged, which finishes a run in Finish even while it is blocked.
     Merged { url: String },
-    /// Check found something to fix: back to Build.
+    /// Check or Finish has open Findings to act on: back to Build, or to Define to change the spec.
     Rework {
         findings: Vec<ClassifiedFinding>,
         decision: Option<String>,
+        /// Build or Define.
+        to: Stage,
+        /// The worktree HEAD when the Rework starts.
+        head: String,
     },
 }
 
@@ -282,22 +322,12 @@ impl Run {
                 outcome: ExitOutcome::Merged { url },
                 skipped_checks: Vec::new(),
             },
-            Exit::Rework { findings, decision } => {
-                let mode = mode.map_err(|_| "Record the run's mode before starting a Rework")?;
-                let to = stages::rework(mode, stage, self.status)?.to;
-                let record = self.start_rework(findings, decision, at)?;
-                let outcome = ExitOutcome::Rework {
-                    number: record.number,
-                    included: record.included.clone(),
-                };
-                self.rework_history.push(record);
-                Leaving {
-                    to,
-                    outcome,
-                    gates: Vec::new(),
-                    skipped_checks: Vec::new(),
-                }
-            }
+            Exit::Rework {
+                findings,
+                decision,
+                to,
+                head,
+            } => self.rework_from(findings, decision, to, head, at)?,
         };
         self.stage_exits.push(StageExit {
             stage,
@@ -473,15 +503,48 @@ impl Run {
         ])
     }
 
-    /// Validates the included Findings and decision before assigning the Rework.
-    fn start_rework(
+    /// Starts a Rework from the current Stage at `head` to `to` and records it in the Rework history.
+    fn rework_from(
         &mut self,
         findings: Vec<ClassifiedFinding>,
         decision: Option<String>,
+        to: Stage,
+        head: String,
         at: u64,
-    ) -> Result<ReworkRecord, String> {
+    ) -> Result<Leaving, String> {
+        let record = self.start_rework(findings, decision, to, head, at)?;
+        if record.from == Stage::Finish {
+            // The CI wait belongs to the pull request's old head; the pull request itself stays.
+            self.activity = None;
+        }
+        let outcome = ExitOutcome::Rework {
+            number: record.number,
+            included: record.included.clone(),
+        };
+        self.rework_history.push(record);
+        Ok(Leaving {
+            to: Destination::Stage(to),
+            outcome,
+            gates: Vec::new(),
+            skipped_checks: Vec::new(),
+        })
+    }
+
+    /// Refuses a Rework to `to` that the run cannot start now: the mode, Stage and status, the Rework
+    /// limit, the included Findings and the decision. Returns the Rework's number and classification.
+    /// Callers run it before reading the worktree, so a refused Rework never needs git.
+    pub(crate) fn check_rework(
+        &self,
+        findings: &[ClassifiedFinding],
+        decision: Option<&str>,
+        to: Stage,
+    ) -> Result<(u32, FindingClassification), String> {
+        let mode = self
+            .mode
+            .ok_or("Record the run's mode before starting a Rework")?;
+        stages::rework(mode, self.stage, self.status, to)?;
         let number = next_rework(self.rework)?;
-        self.check_rework_findings(&findings)?;
+        self.check_rework_findings(findings)?;
         let classification = if findings
             .iter()
             .any(|finding| finding.classification == FindingClassification::Behavior)
@@ -490,14 +553,39 @@ impl Run {
         } else {
             FindingClassification::Wording
         };
-        if let Some(decision) = &decision {
+        if let Some(decision) = decision {
             check_text("Rework decision", decision, MAX_NOTE_BYTES)?;
+        }
+        if to == Stage::Define {
+            if classification != FindingClassification::Behavior {
+                return Err("A Rework to define changes the spec, so at least one Finding must be classified behavior".into());
+            }
+            if decision.is_none() {
+                return Err(
+                    "A Rework to define requires the user's decision; record it with --decision"
+                        .into(),
+                );
+            }
         }
         if rework_requires_decision(number, classification) && decision.is_none() {
             return Err(format!(
                 "Rework {number} requires the user's decision; record it with --decision"
             ));
         }
+        Ok((number, classification))
+    }
+
+    /// Checks the Rework with [`Self::check_rework`] and assigns it; it starts from the current Stage
+    /// at `head` and goes to `to`.
+    fn start_rework(
+        &mut self,
+        findings: Vec<ClassifiedFinding>,
+        decision: Option<String>,
+        to: Stage,
+        head: String,
+        at: u64,
+    ) -> Result<ReworkRecord, String> {
+        let (number, classification) = self.check_rework(&findings, decision.as_deref(), to)?;
         for open in self
             .findings
             .iter_mut()
@@ -509,6 +597,9 @@ impl Run {
         Ok(ReworkRecord {
             number,
             at,
+            from: self.stage,
+            to,
+            head: Some(head),
             included: ReworkFindings::Classified { findings },
             classification,
             decision,
@@ -806,15 +897,16 @@ mod tests {
         let old = r#"{"number":1,"at":5,"finding":"F1","findings":["F1","F2"],"classification":"wording"}"#;
         let record: ReworkRecord = serde_json::from_str(old).unwrap();
         assert!(matches!(record.included, ReworkFindings::Historical { .. }));
+        assert_eq!(record.included.summary(), "F1, F2");
+        assert_eq!((record.from, record.to), (Stage::Check, Stage::Build));
+        assert_eq!(record.head, None);
         let old = r#"{"outcome":"rework","number":1,"finding":"F1"}"#;
         let outcome: ExitOutcome = serde_json::from_str(old).unwrap();
-        assert!(matches!(
-            outcome,
-            ExitOutcome::Rework {
-                included: ReworkFindings::Historical { .. },
-                ..
-            }
-        ));
+        let ExitOutcome::Rework { included, .. } = outcome else {
+            panic!("not a Rework outcome: {outcome:?}");
+        };
+        assert!(matches!(included, ReworkFindings::Historical { .. }));
+        assert_eq!(included.summary(), "F1");
     }
 
     #[test]
@@ -828,6 +920,8 @@ mod tests {
                     ("F3", FindingClassification::Wording),
                 ]),
                 decision: None,
+                to: Stage::Build,
+                head: "abc1234".into(),
             },
             AT,
         )
@@ -853,6 +947,10 @@ mod tests {
         assert_eq!(tagged, [Some(1), None, Some(1)]);
         let history = &run.rework_history[0];
         assert_eq!((history.number, history.at), (1, AT));
+        assert_eq!(
+            (history.from, history.to, history.head.as_deref()),
+            (Stage::Check, Stage::Build, Some("abc1234"))
+        );
         assert_eq!(history.included, exit_included(exit));
     }
 
@@ -864,6 +962,8 @@ mod tests {
             Exit::Rework {
                 findings: classified(&[("F1", FindingClassification::Wording)]),
                 decision: None,
+                to: Stage::Build,
+                head: "abc1234".into(),
             },
             AT,
         );
@@ -878,6 +978,8 @@ mod tests {
         let rework = |finding: &str, decision: Option<&str>| Exit::Rework {
             findings: classified(&[(finding, FindingClassification::Behavior)]),
             decision: decision.map(str::to_owned),
+            to: Stage::Build,
+            head: "abc1234".into(),
         };
         let mut check = run_in(Stage::Check);
         check.findings = vec![finding("F1"), fixed("F2")];

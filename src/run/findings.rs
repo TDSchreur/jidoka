@@ -1,10 +1,14 @@
 //! The Findings part of a `jidoka run update`: new Findings and outcomes for recorded ones.
 
-use super::{Finding, FindingState, MAX_TEXT_BYTES, Run, Stage, check_text};
+use super::{Finding, FindingState, MAX_TEXT_BYTES, Mode, Run, RunStatus, Stage, check_text};
 use serde::{Deserialize, Serialize};
 
 /// The security review runs in Check outside the check catalog, so its Findings name it separately.
 const SECURITY_FINDING_CHECK: &str = "security";
+/// The check name of a Finding raised by pull request or human review, mostly in Finish.
+const REVIEW_FINDING_CHECK: &str = "review";
+/// The check name of a Finding the user asked for directly, mostly in Finish.
+const USER_FINDING_CHECK: &str = "user";
 
 /// Findings one update may record; matches `MAX_REPORTS_PER_UPDATE`.
 const MAX_FINDINGS_PER_UPDATE: usize = 100;
@@ -15,19 +19,37 @@ const MAX_FINDINGS_PER_RUN: usize = 1000;
 macro_rules! help {
     () => {
         concat!(
-            "  --finding <check> <location|-> <text> (repeat; in Check, or in Build during a Rework; records an issue a check reported as an open Finding, F1, F2, ...)\n",
-            "  --finding-status <id>=<open|fixed|dismissed|deferred>[:<reason>] (repeat; dismissed and deferred need a reason; fixed also in Build during a Rework)\n"
+            "  --finding <check> <location|-> <text> (repeat; in Check, in Finish of jidoka-full and jidoka-balanced, or in Build during a Rework, never on a done run; records an issue as an open Finding, F1, F2, ...; check review is for pull request or human review and user for a direct request from the user)\n",
+            "  --finding-status <id>=<open|fixed|dismissed|deferred>[:<reason>] (repeat; dismissed and deferred need a reason; fixed also in Build during a Rework but never in Finish; open never on a done run)\n"
         )
     };
 }
 pub(super) use help;
 
-/// The checks a Finding may name: the catalog's checks and the security review.
+/// The checks a Finding may name: the catalog's checks, the security review, and the review and user sources.
 fn finding_checks() -> impl Iterator<Item = &'static str> {
     crate::reviews::CATALOG
         .iter()
         .map(|review| review.name)
-        .chain(std::iter::once(SECURITY_FINDING_CHECK))
+        .chain([
+            SECURITY_FINDING_CHECK,
+            REVIEW_FINDING_CHECK,
+            USER_FINDING_CHECK,
+        ])
+}
+
+/// Why a done run takes no new or reopened Findings: no Rework could ever fix them.
+const DONE_TAKES_NO_OPEN_FINDINGS: &str = "the run is done and can no longer start a Rework, so it takes no open Findings; start a new run for the follow-up";
+
+/// Refuses Findings in Finish unless the mode has a Rework to fix them.
+fn ensure_finish_takes_findings(run: &Run) -> Result<(), String> {
+    match run.mode {
+        Some(Mode::Full | Mode::Balanced) => Ok(()),
+        Some(Mode::Fast) => {
+            Err("jidoka-fast has no Rework, so Finish takes no Findings or outcomes".into())
+        }
+        None => Err("Record the run's mode first".into()),
+    }
 }
 
 /// A finding as submitted by an update.
@@ -53,7 +75,7 @@ pub(crate) struct FindingStatus {
 /// What an update does to the run's Findings.
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub(crate) struct FindingsUpdate {
-    /// Findings to record; in Check, or in Build during a Rework.
+    /// Findings to record; in Check, in Finish, or in Build during a Rework.
     #[serde(rename = "findings", default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) new: Vec<NewFinding>,
     /// Outcomes for recorded findings.
@@ -157,15 +179,56 @@ impl FindingsUpdate {
         Ok(())
     }
 
+    /// Refuses outcomes the run's stage and status do not allow, before any is applied.
+    fn check_outcomes(statuses: &[FindingStatus], run: &Run, stage: Stage) -> Result<(), String> {
+        let reworking = stage == Stage::Build && run.rework.is_some();
+        if stage == Stage::Finish {
+            ensure_finish_takes_findings(run)?;
+        } else if stage != Stage::Check && !reworking {
+            return Err(format!(
+                "Finding outcomes are set in Check or Finish, or in Build during a Rework; the run is in {}",
+                stage.name()
+            ));
+        }
+        for status in statuses {
+            if run.status == RunStatus::Done && status.state == FindingState::Open {
+                return Err(format!(
+                    "{} cannot be reopened: {DONE_TAKES_NO_OPEN_FINDINGS}",
+                    status.id
+                ));
+            }
+            if stage == Stage::Build && status.state != FindingState::Fixed {
+                return Err(format!(
+                    "In Build only fixed can be set; {} is for Check",
+                    status.id
+                ));
+            }
+            if stage == Stage::Finish && status.state == FindingState::Fixed {
+                return Err(format!(
+                    "{} cannot be set to fixed in Finish, because fixes come from a Rework: start one with `jidoka run rework`, or set dismissed or deferred with a reason",
+                    status.id
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Records the new Findings and applies the outcomes.
     pub(super) fn apply(self, run: &mut Run, ctx: &FindingsContext) -> Result<(), String> {
         let FindingsContext { stage, at, git } = *ctx;
         let head = |run: &Run| run.worktree_head(git);
         if !self.new.is_empty() {
-            let late_rework_finding = stage == Stage::Build && run.rework.is_some();
-            if stage != Stage::Check && !late_rework_finding {
+            if run.status == RunStatus::Done {
                 return Err(format!(
-                    "Findings are recorded in Check, or in Build during a Rework; the run is in {}",
+                    "New Findings are refused: {DONE_TAKES_NO_OPEN_FINDINGS}"
+                ));
+            }
+            let late_rework_finding = stage == Stage::Build && run.rework.is_some();
+            if stage == Stage::Finish {
+                ensure_finish_takes_findings(run)?;
+            } else if stage != Stage::Check && !late_rework_finding {
+                return Err(format!(
+                    "Findings are recorded in Check or Finish, or in Build during a Rework; the run is in {}",
                     stage.name()
                 ));
             }
@@ -205,13 +268,7 @@ impl FindingsUpdate {
         if self.statuses.is_empty() {
             return Ok(());
         }
-        let reworking = stage == Stage::Build && run.rework.is_some();
-        if stage != Stage::Check && !reworking {
-            return Err(format!(
-                "Finding outcomes are set in Check, or in Build during a Rework; the run is in {}",
-                stage.name()
-            ));
-        }
+        Self::check_outcomes(&self.statuses, run, stage)?;
         let fix_commit = if self
             .statuses
             .iter()
@@ -222,12 +279,6 @@ impl FindingsUpdate {
             None
         };
         for status in self.statuses {
-            if stage == Stage::Build && status.state != FindingState::Fixed {
-                return Err(format!(
-                    "In Build only fixed can be set; {} is for Check",
-                    status.id
-                ));
-            }
             let finding = run
                 .findings
                 .iter_mut()
@@ -293,7 +344,7 @@ mod tests {
         let mut run = run_in(Stage::Build);
         let update = parsed(&["--finding", "security", "-", "Leak"]);
         let error = apply(update, &mut run, Stage::Build).unwrap_err();
-        assert!(error.contains("recorded in Check, or in Build during a Rework"));
+        assert!(error.contains("recorded in Check or Finish, or in Build during a Rework"));
     }
 
     #[test]
@@ -344,7 +395,8 @@ mod tests {
 
     #[test]
     fn validate_refuses_unknown_checks_and_bad_reasons() {
-        assert!(validated(&["--finding", "nope", "-", "Bug"]).is_err());
+        let unknown = validated(&["--finding", "nope", "-", "Bug"]).unwrap_err();
+        assert!(unknown.contains("security, review, user"), "{unknown}");
         assert!(validated(&["--finding", "security", "-", "Leak"]).is_ok());
         assert!(validated(&["--finding-status", "F1=dismissed"]).is_err());
         assert!(validated(&["--finding-status", "F1=deferred"]).is_err());
@@ -404,6 +456,8 @@ mod tests {
                     })
                     .into(),
                 decision: None,
+                to: Stage::Build,
+                head: "abc1234".into(),
             },
             10,
         )

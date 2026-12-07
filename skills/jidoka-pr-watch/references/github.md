@@ -13,7 +13,7 @@ Commands for [jidoka-pr-watch](../SKILL.md) on GitHub, using the `gh` CLI signed
 gh pr list --author @me --state open --limit 100 --json number,url,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,isCrossRepository,headRepositoryOwner,headRepository
 ```
 
-Drop entries with `isDraft: true`. `mergeable` is `CONFLICTING` for a merge conflict; `UNKNOWN` means GitHub is still computing it, so check again next pass instead of rebasing. For `isCrossRepository: true`, the branch lives in `<headRepositoryOwner.login>/<headRepository.name>`: fetch and push with that repository's URL instead of `origin`.
+Drop entries with `isDraft: true`. `url` is the pull request's web URL. `mergeable` is `CONFLICTING` for a merge conflict; `UNKNOWN` means GitHub is still computing it, so check again next pass instead of rebasing. For `isCrossRepository: true`, the branch lives in `<headRepositoryOwner.login>/<headRepository.name>`: fetch and push with that repository's URL instead of `origin`.
 
 ## Review threads
 
@@ -45,7 +45,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
 gh api graphql -F query=@threads.graphql -f owner=<owner> -f name=<name> -F number=<number>
 ```
 
-Page with `-f after=<endCursor>` while `hasNextPage` is true. Keep threads with `isResolved: false`. `comments(last: 50)` returns the newest comments, so the last node is always the latest comment, even on a longer thread; an `author.__typename` of `Bot` marks a bot.
+Page with `-f after=<endCursor>` while `hasNextPage` is true. Keep threads with `isResolved: false`. `comments(last: 50)` returns the newest comments, so the last node is always the latest comment, even on a longer thread; an `author.__typename` of `Bot` marks a bot. Each comment's `url` links to that one comment and is its key for a Finding on a run that owns the pull request.
 
 Reply to a thread (body in `reply.md`), saving the mutation as `reply.graphql`:
 
@@ -81,7 +81,7 @@ gh api graphql -F query=@resolve.graphql -f thread=<thread-id>
 gh pr view <number> --json comments,reviews
 ```
 
-`comments` are the top-level conversation; `reviews` carry each review's `body` and `state`. Ignore reviews with an empty body: their content is in the review threads above. Neither can be resolved. Answer one with:
+`comments` are the top-level conversation; `reviews` carry each review's `body` and `state`. Ignore reviews with an empty body: their content is in the review threads above. Neither can be resolved. A conversation comment's key for a Finding is its `url`; a review has no link of its own, so its key is the pull request's web URL followed by ` review <id>`, using the review's `id`. Answer one with:
 
 ```sh
 gh pr comment <number> --body-file reply.md

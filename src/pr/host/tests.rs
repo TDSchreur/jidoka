@@ -103,6 +103,9 @@ struct Case {
     created: fn(u64) -> String,
     /// The start of the one call that creates the pull request, up to its description.
     create_call: &'static str,
+    /// The start of the one call that replaces the description of the pull request at `url`, up to its
+    /// description.
+    update_call: &'static str,
     /// What the host's tool prints for `call` while the checks of a pull request in `state` at commit
     /// `WATCH_HEAD` are watched: `checks` as `(name, bucket)`, and whether the branch conflicts with its base.
     watch: WatchPrint,
@@ -174,6 +177,7 @@ fn github() -> Case {
             )
         },
         create_call: "gh (in wt) pr create --base develop --head feature/x --title Add the thing --body-file ",
+        update_call: "gh api --method PATCH --hostname github.com repos/o/r/pulls/7 --field body=@",
         watch: |state, checks, conflicts, call| {
             if call.starts_with("gh pr checks") {
                 let items: Vec<_> = checks
@@ -235,6 +239,7 @@ fn azure() -> Case {
         find_call: "az repos pr list --organization https://dev.azure.com/org --project Proj --repository Repo --source-branch feature/x --status active --output json --detect false",
         created: |number| json!({"pullRequestId": number}).to_string(),
         create_call: "az repos pr create --organization https://dev.azure.com/org --project Proj --repository Repo --source-branch feature/x --target-branch develop --title=Add the thing --description @",
+        update_call: "az repos pr update --id 535 --organization https://dev.azure.com/org --description @",
         watch: |state, checks, conflicts, call| {
             let mut azure = AzureWatch::new(checks);
             azure.status = azure_state(state);
@@ -542,6 +547,57 @@ fn both_hosts_find_the_open_pull_request_of_a_branch_but_not_one_from_a_fork() {
 }
 
 #[test]
+fn both_hosts_read_a_recorded_pull_request_with_its_base_and_whether_it_comes_from_origin() {
+    // An open pull request from `feature/x` into `develop`, in origin's repository or in a fork.
+    let github_print: fn(bool) -> String = |fork| {
+        let owner = if fork { "someone" } else { "O" };
+        json!({
+            "state": "OPEN",
+            "isDraft": false,
+            "headRefName": "feature/x",
+            "baseRefName": "develop",
+            "headRepository": {"name": "R"},
+            "headRepositoryOwner": {"login": owner}
+        })
+        .to_string()
+    };
+    let azure_print: fn(bool) -> String = |fork| {
+        let fork_source = if fork {
+            json!({
+                "name": "refs/heads/feature/x",
+                "repository": {"name": "Repo", "project": {"name": "Forks"}}
+            })
+        } else {
+            json!(null)
+        };
+        json!({
+            "pullRequestId": 535,
+            "status": "active",
+            "isDraft": false,
+            "repository": {"name": "Repo", "project": {"name": "Proj"}},
+            "forkSource": fork_source,
+            "sourceRefName": "refs/heads/feature/x",
+            "targetRefName": "refs/heads/develop"
+        })
+        .to_string()
+    };
+    for (case, print) in [(github(), github_print), (azure(), azure_print)] {
+        for fork in [false, true] {
+            let tools = Script::printing(print(fork));
+            let recorded = Hosts::new(&tools).recorded(&origin(&case), case.url);
+            let expected = RecordedPr {
+                state: PrState::Open,
+                branch: "feature/x".into(),
+                base: "develop".into(),
+                from_origin: !fork,
+            };
+            assert_eq!(recorded, Ok(expected), "{} from a fork: {fork}", case.url);
+            assert_eq!(tools.calls.borrow().len(), 1, "{}", case.url);
+        }
+    }
+}
+
+#[test]
 fn both_hosts_create_a_pull_request_and_return_its_url() {
     let dir = tempfile::tempdir().unwrap();
     let body = dir.path().join("body.md");
@@ -563,6 +619,51 @@ fn both_hosts_create_a_pull_request_and_return_its_url() {
         assert_eq!(calls.len(), 1, "{}", case.remote);
         assert!(calls[0].starts_with(case.create_call), "{}", calls[0]);
     }
+}
+
+#[test]
+fn both_hosts_replace_the_description_of_an_open_pull_request_and_keep_its_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = dir.path().join("body.md");
+    std::fs::write(&body, "Body text").unwrap();
+    for case in [github(), azure()] {
+        let origin = origin(&case);
+        // What `gh api` prints is ignored; `az` prints the updated pull request.
+        let tools = Script::printing((case.print)(PrState::Open));
+        let hosts = Hosts::new(&tools);
+        assert_eq!(hosts.check_body(&origin, &body), Ok(()), "{}", case.remote);
+        let updated = hosts.update_body(&origin, case.url, &body);
+        assert_eq!(updated, Ok(()), "{}", case.remote);
+        let calls = tools.calls.borrow();
+        assert_eq!(calls.len(), 1, "{}", case.remote);
+        assert!(calls[0].starts_with(case.update_call), "{}", calls[0]);
+        assert!(
+            calls[0].contains(&body.display().to_string()),
+            "{}",
+            calls[0]
+        );
+        assert!(!calls[0].contains("title"), "{}", calls[0]);
+    }
+    // A GitHub Enterprise pull request is updated on its own host, also from a link to one of its pages.
+    let tools = Script::printing("{}".into());
+    let updated = Hosts::new(&tools).update_body(
+        &origin(&github()),
+        "https://ghe.example.com/o/r/pull/7/files",
+        &body,
+    );
+    assert_eq!(updated, Ok(()));
+    let call = tools.calls.borrow()[0].clone();
+    assert!(
+        call.starts_with(
+            "gh api --method PATCH --hostname ghe.example.com repos/o/r/pulls/7 --field body=@"
+        ),
+        "{call}"
+    );
+    // Azure's limit on the description is checked before anything is pushed.
+    std::fs::write(&body, "x".repeat(4001)).unwrap();
+    let tools = Script::missing();
+    let problem = Hosts::new(&tools).check_body(&origin(&azure()), &body);
+    assert!(problem.is_err_and(|problem| problem.0.contains("at most 4000")));
 }
 
 /// The snapshot a watch reads from the host of `case`, and the calls it made.

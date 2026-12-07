@@ -579,7 +579,7 @@ function FindingOutcome({ finding }) {
   return 'Open';
 }
 
-/** Findings as defect tags: a hole whose look carries the state, the id, check and location, the text, then the outcome.
+/** Findings as defect tags: a hole whose look carries the state, the id, its source (the check) and location, the text, then the outcome.
  * Without `outcome` the list shows the Findings as raised: every hole is open. */
 function FindingList({ findings, label, outcome }) {
   return html`<ul class="findings" aria-label=${label}>
@@ -589,7 +589,7 @@ function FindingList({ findings, label, outcome }) {
         <div class="finding-body">
           <p class="finding-head">
             <strong class="finding-id">${f.id}</strong>${' '}
-            <span class="finding-check">${f.check}</span>${' '}
+            <span class="finding-check">from ${f.check}</span>${' '}
             ${f.location ? html`<code class="finding-location">${f.location}</code>` : null}
           </p>
           <p class="finding-text">${f.text}</p>
@@ -686,12 +686,26 @@ const GATE_STATUS = {
   unknown: 'Unknown',
 };
 
-function exitLabel(exit) {
+/** The Findings a Rework exit included: `F1=behavior, F2=wording`, or the one Finding an older record kept. */
+function reworkFindings(exit) {
+  if (Array.isArray(exit.findings) && exit.findings.every((f) => f && typeof f.id === 'string')) {
+    return exit.findings.map((f) => `${f.id}=${f.classification}`).join(', ');
+  }
+  return exit.finding;
+}
+
+/** How a pass ended. A Rework names the stage it left and the one it went to; older exits without one went to Build. */
+function exitLabel(pass) {
+  const exit = pass.exit;
   switch (exit?.outcome) {
     case 'accepted': return 'Accepted';
     case 'override': return `Override (${exit.reason})`;
     case 'merged': return 'PR merge observed';
-    case 'rework': return `Started Rework ${exit.number} (${exit.finding})`;
+    case 'rework': {
+      const from = STATION_NAME[pass.stage] ?? pass.stage;
+      const to = STATION_NAME[pass.to] ?? 'Build';
+      return `Started Rework ${exit.number} from ${from} to ${to} (${reworkFindings(exit)})`;
+    }
     default: return null;
   }
 }
@@ -709,7 +723,7 @@ function StageGates({ passes }) {
       <div class="gate-stage">
         <h4>${STATION_NAME[pass.stage] ?? pass.stage}${pass.rework ? ` · Rework ${pass.rework}` : ''}</h4>
         <div>
-          ${pass.exit ? html`<p class="gate-exit">${exitLabel(pass.exit)}</p>` : null}
+          ${pass.exit ? html`<p class="gate-exit">${exitLabel(pass)}</p>` : null}
           ${pass.gates.length ? html`<ul>${pass.gates.map((gate) => html`
             <li class="gate">
               <div class="gate-title"><span class="gate-name">${gate.name}:</span> <span class="gate-status">${GATE_STATUS[gate.status] ?? gate.status}</span></div>

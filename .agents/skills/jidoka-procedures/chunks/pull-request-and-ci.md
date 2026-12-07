@@ -4,7 +4,7 @@ Jidoka's pull request commands need a signed-in tool for the host: `gh` for GitH
 
 ### Opening the pull request
 
-Once the project's verification has passed on the final commit, push the branch and open a pull request against the base branch chosen in Workspace. Write the title and the description (in a file) first, following the repository's own pull request template when the base branch has one (`jidoka-pr` says where to look; fetch the base first, since the local branch may lack it), then run `jidoka pr open <run-id> --title "<title>" --body-file <path> --base <base>`. It checks that the worktree is clean and on the recorded branch, that the branch is not the base and has commits beyond it, and that the host's tool is signed in. Then it pushes the branch (never forced), opens the pull request or finds the one already open for the branch, records its URL on the run and prints it (`--json` prints data). If it stops with a message, fix what it says and run it again: a retry never makes a second pull request.
+Once the project's verification has passed on the final commit, push the branch and open a pull request against the base branch chosen in Workspace. Write the title and the description (in a file) first, following the repository's own pull request template when the base branch has one (`jidoka-pr` says where to look; fetch the base first, since the local branch may lack it), then run `jidoka pr open <run-id> --title "<title>" --body-file <path> --base <base>`. It checks that the worktree is clean and on the recorded branch, that the branch is not the base and has commits beyond it, and that the host's tool is signed in. Then it pushes the branch (never forced), opens the pull request or finds the one already open for the branch and replaces that one's description with the file, records its URL on the run and prints it (`--json` prints data). If it stops with a message, fix what it says and run it again: a retry never makes a second pull request.
 
 ### Pull requests in a change group
 
@@ -44,7 +44,7 @@ Exit status 1 is a problem it explains, such as a dirty tree or a failed fetch. 
 
 The base state that `jidoka pr wait` prints is a second view. On GitHub, `gh pr view --json mergeStateStatus` is a third: `BEHIND` means behind, `DIRTY` means it conflicts with the base, and `UNKNOWN` means GitHub is still working it out, so ask again rather than reading it as current. On Azure Repos, rely on `jidoka pr sync`.
 
-Whenever you add to the branch, to resolve a conflict or fix CI, make a new commit and never rebase, amend or force-push: the review is pinned to a commit hash, and rewritten history would leave that pin and the reviewers' comments pointing at commits that no longer exist.
+Whenever you add to the branch, to resolve a conflict or fix CI, make a new commit and never rebase, amend or force-push: the review is pinned to a commit hash, and rewritten history would leave that pin and the reviewers' comments pointing at commits that no longer exist. A review follow-up is never added this way; it goes through a Rework, as Review follow-ups in Finish describes.
 
 ### When CI fails
 
@@ -59,4 +59,4 @@ On `failed`, read the failure details it printed (`jidoka pr wait --json` has th
 
 ### Reporting the result
 
-Never merge the pull request: merging is the human's review decision, and the run ends at a pull request ready for review. Report it as ready only when the outcome is `passed` and the pull request is not behind its base. Keep the worktree for review follow-ups. Report the link, the worktree path (after the merge, `jidoka run cleanup <id>` removes the worktree and local branch), the checks performed and the final CI result. If a required tool, permission or repository configuration is unavailable, report what remains, mark the run blocked with that reason, and stop.
+Never merge the pull request: merging is the human's review decision, and the run ends at a pull request ready for review. Report it as ready only when the outcome is `passed` and the pull request is not behind its base. Keep the worktree for review follow-ups, which Review follow-ups in Finish describes. Report the link, the worktree path (after the merge, `jidoka run cleanup <id>` removes the worktree and local branch), the checks performed and the final CI result. If a required tool, permission or repository configuration is unavailable, report what remains, mark the run blocked with that reason, and stop.

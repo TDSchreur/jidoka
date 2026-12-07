@@ -49,8 +49,8 @@ A run records the context a new session needs to continue it: references and sho
 | `--unticketed`, `--clear-tickets` | Declare work without tickets, or remove the plan. Listing tickets replaces an unticketed plan. |
 | `--run-report <skill\|activity> "<text>"` (repeat) | A short report on the run, with the current stage and server time. |
 | `--ticket-report "<reference>" <skill\|activity> "<text>"` (repeat) | The same for a listed ticket. |
-| `--finding <check> <location\|-> "<text>"` (repeat) | An open [Finding](../GLOSSARY.md) from a check (a name `run next` lists), in Check or Build during a Rework. Ids F1, F2, ... per run; the reviewed commit (HEAD) and time are captured. |
-| `--finding-status <id>=<open\|fixed\|dismissed\|deferred>[:<reason>]` (repeat) | A Finding's outcome. `dismissed` and `deferred` need a reason, the others refuse one; `fixed` records HEAD as the fix commit. In Build during a Rework only `fixed` is allowed. |
+| `--finding <check> <location\|-> "<text>"` (repeat) | An open [Finding](../GLOSSARY.md) from a check (a name `run next` lists, `security`, `review` for pull request or human review, or `user` for a direct request from the user), in Check, in Build during a Rework, or in Finish of Full and Balanced (also while blocked; Fast has no Rework and refuses it). A done run refuses new Findings, because it can no longer start a Rework. Ids F1, F2, ... per run; the reviewed commit (HEAD) and time are captured. |
+| `--finding-status <id>=<open\|fixed\|dismissed\|deferred>[:<reason>]` (repeat) | A Finding's outcome. `dismissed` and `deferred` need a reason, the others refuse one; `fixed` records HEAD as the fix commit. In Build during a Rework only `fixed` is allowed; in Finish `fixed` is refused, because fixes come from a Rework. A done run refuses `open`, but still takes `dismissed` and `deferred`. |
 | `--summary <stage>=<text>` | A short summary per stage, kept after later stages begin. |
 | `--agent-home <agent>=<absolute-path>` | The agent's home folder where [token usage](usage-tracking.md#token-usage) is read; commands that record a session record its home themselves. |
 
@@ -67,16 +67,18 @@ jidoka run block <id> --reason "Waiting for credentials"
 jidoka run resume <id> --source "User supplied credentials"
 jidoka run update <id> --finding code-review src/main.rs:42 "Unchecked index panics on empty input"
 jidoka run rework <id> --finding F1=behavior --finding F2=wording
+jidoka run rework <id> --to define --finding F3=behavior --decision "User asked to support the second case"
 jidoka run advance <id> --summary finish="<what was completed>"
 ```
 
 | Command | Does |
 | --- | --- |
-| `run next <id> [--json]` | Prints the current stage, instructions, open gates, allowed moves (next stage, Rework), summaries, tickets and the stage's routed model and effort. In Check it also lists applicable and skipped checks (selection needs a readable diff from the base commit to HEAD) with their instructions, gates and routes. |
+| `run next <id> [--json]` | Prints the current stage, instructions, open gates, allowed moves (next stage, and a Rework from Check or Finish while a Finding is open), summaries, tickets and the stage's routed model and effort. In Check it also lists applicable and skipped checks (selection needs a readable diff from the base commit to HEAD) with their instructions, gates and routes. |
 | `run gate <id> <gate> <pass\|fail> [--evidence "<text>"]` | Records a gate result for the current stage and Rework; a later result replaces an earlier one. |
 | `run advance <id>` | Checks the gates and moves on, or marks Finish done. Prints `Advanced run <id>` and the next stage's instructions (`--json`: the `run next --json` object). |
 | `run block`, `run resume`, `run rework` | See below. |
-| `run inspect <id> [--json]` | Prints context, Findings, model routing and events. `--json` also carries `ci_outcomes` (the CI verdicts `pr wait` and the CI gate saw: time, stage, head, outcome; [ADR-0038](adr/0038-the-run-record-keeps-a-capped-list-of-ci-outcomes.md)) and `routing_verdicts`. |
+| `run inspect <id> [--json]` | Prints context, Findings with their source (the check name, such as `from review`), Reworks, model routing and events. Each Rework shows its number, origin (`check` or `finish`), destination (`build` or `define`), the `head` it started at, classification, included Findings and decision; one saved before origin and destination were stored shows as from `check` to `build`, without a head. `--json` also carries `ci_outcomes` (the CI verdicts `pr wait` and the CI gate saw: time, stage, head, outcome; [ADR-0038](adr/0038-the-run-record-keeps-a-capped-list-of-ci-outcomes.md)) and `routing_verdicts`. |
+| `run find --pr <url> [--json]` | Prints the unfinished run that recorded this pull request URL with `--pr` or `pr open`: its id, stage, status and title. Done runs are ignored; when several unfinished runs recorded it, the most recently updated one is shown. GitHub and Azure Repos URLs match regardless of letter case, a trailing slash, percent escapes, a query or a page of the pull request such as `/files`, and a legacy `<org>.visualstudio.com` URL matches its `dev.azure.com/<org>` form. Finding none prints `No unfinished run recorded this pull request.` and still exits successfully; `--json` prints `{"found": true, "id": …, "title": …, "stage": …, "status": …}` or `{"found": false}`. [`jidoka-pr-watch`](../skills/jidoka-pr-watch/SKILL.md) uses it to hand review comments to the run that owns a pull request. |
 | `run stats`, `run requests` | See [Token usage and request analysis](usage-tracking.md). |
 | `run check`, `run sync`, `run cleanup` | See below. |
 
@@ -87,21 +89,26 @@ jidoka run advance <id> --summary finish="<what was completed>"
 - In Full Build, commit the active ticket's work and run `jidoka run gate <id> tickets-verified` before setting `--ticket-status <reference>=done`. The CLI and API refuse the whole update unless each newly completed ticket has a latest passing result with a commit for its current attempt. If the refused update first listed the ticket, include the full updated `--ticket` list when setting `--ticket-status <reference>=in-progress`. Commit the work, run `tickets-verified`, then retry the completion update. `run advance` also checks that the verified commits are in the Build candidate's history.
 - Reopening or re-listing a ticket needs a fresh pass. A Rework keeps passes for unaffected tickets. If an older run already lists an unverified ticket as done, start it again with `--ticket-status <reference>=in-progress`, run `tickets-verified` on committed work, then mark it done. Reporting other progress or restating an existing done status still works.
 - In Check, record `checks-recorded` per applicable check (`--check <name>`) and `no-actionable-findings`, which is refused while any Finding is open (the error names the ids). An open Finding blocks Check even after a recorded pass.
-- Ticket completion, the Finish summary and CI are checked automatically.
+- In Full and Balanced Finish, `no-open-findings` refuses done while a Finding is open. Its message names the open Findings; start a Rework or close each as `dismissed` or `deferred` with `--finding-status`.
+- Ticket completion, the Finish summary, open Findings in Finish and CI are checked automatically.
 
 #### Advancing
 
 - A failed gate leaves the run unchanged and prints the fix command; repeat `--summary` and `--activity` when retrying. A stage changes only through `run advance` or a Rework.
 - `--force --reason "<text>"` skips unmet gates and records "Forced advance from <stage>: <text>" as a run report. 
 - `--skip-ci --reason "<text>"` skips only the live CI check in Finish. It records `ci-skipped` with commit and reason, marks the CI gate bypassed and adds "Skipped CI check on <commit>: <text>" as a run report ([ADR-0026](adr/0026-skip-ci-skips-only-the-ci-gate.md)); not combinable with `--force`.
-- Finish completion needs a Finish summary and an open pull request whose head matches the worktree and whose CI passed or has no checks (GitHub or Azure DevOps; with no checks it waits through a 90-second discovery period).
+- Finish completion needs a Finish summary, no open Finding (Full and Balanced) and an open pull request whose head matches the worktree and whose CI passed or has no checks (GitHub or Azure DevOps; with no checks it waits through a 90-second discovery period).
 - `POST /api/runs/<id>/ci-outcome` takes `{head, outcome}`; the run adds stage and time ([ADR-0038](adr/0038-the-run-record-keeps-a-capped-list-of-ci-outcomes.md)).
 - `POST /api/runs/<id>/advance` accepts `summaries`, `activity`, `sessions`, `agent_homes`, and `force` or `skip_ci` (not together) with a `reason`.
-- Stage exits (Rework, outcome, gate evidence, forced reasons) show on the dashboard and in `run next`.
+- Stage exits (Rework, outcome, gate evidence, forced reasons) show on the dashboard and in `run next`. A Rework exit reads like `Started Rework 2 from finish to define (F3=behavior)`; one saved without a destination went to Build.
 
 #### Block, resume and Rework
 
-`run rework` needs a running run in Check and exactly one `--finding <id>=<wording|behavior>` for every open Finding. The server assigns the next [Rework](../GLOSSARY.md) number. It is `behavior` when any Finding is. A `behavior` Rework 3 and every Rework 4 or later need the user's authorization with `--decision`; a wording-only Rework 3 does not ([ADR-0006](adr/0006-reworks-are-capped-and-the-user-decides-past-the-cap.md)). A request that misses, repeats or names a non-open Finding is rejected. On success it prints the Build instructions.
+`run rework` needs a running run in Check or, in Full and Balanced, in Finish, and exactly one `--finding <id>=<wording|behavior>` for every open Finding. Fast has no Rework and refuses it; a blocked run must be resumed first ([ADR-0042](adr/0042-a-rework-can-start-from-finish-and-return-to-define.md)). The server assigns the next [Rework](../GLOSSARY.md) number, shared by Reworks from Check and from Finish, and tags the open Findings with it. It is `behavior` when any Finding is. A `behavior` Rework 3 and every Rework 4 or later need the user's authorization with `--decision`; a wording-only Rework 3 does not ([ADR-0006](adr/0006-reworks-are-capped-and-the-user-decides-past-the-cap.md)). A request that misses, repeats or names a non-open Finding is rejected. On success it prints the instructions of the stage the Rework went to.
+
+`--to <build|define>`, given at most once, says where the Rework goes; it defaults to `build`. `--to define` returns the run to Define with its spec and tickets kept, so the spec can change before Build and Check run again. It needs at least one `behavior` Finding and `--decision`, whatever the Rework number. In that Define pass, `run next` says to edit the existing spec, add the changes as new tickets and list the whole plan again, and not to recreate the spec or tickets or reopen tickets already done; they keep their verification evidence. Define's exit to Build keeps the Rework number, and that Build implements the new tickets. In Full, the guidance on reopening listed tickets appears only in a Build pass entered straight from a Rework.
+
+Each entry in `rework_history` records `from` (`check` or `finish`), `to` (`build` or `define`) and `head`, the worktree's `HEAD` when the Rework started. Entries saved before these fields existed read as from `check` to `build`, with no `head`. Gate results are kept per Rework, so back in Build and Check, ticket verification, `checks-recorded`, `no-actionable-findings` and `verified` need fresh results. Leaving Finish for a Rework clears the CI activity and keeps the recorded pull request; the next Finish checks `ci-passed` on the new head. In that next Finish pass, `run next` says to update the open pull request with `jidoka pr open --body-file`, which replaces its description ([Pull requests and CI](pull-requests.md)), instead of opening a new one, and to list every Check pass and every Rework with its origin, destination and decision in the description's Review section.
 
 ### Continuing a run
 
@@ -153,7 +160,7 @@ Otherwise it runs `git worktree remove` (no `--force`), then deletes the branch 
 
 - **Needs you** covers blocked runs that may need attention; they come first, count in the page title and drive the andon strip and opt-in browser notifications. Automatic context compaction stays blocked, with its reason, until agent activity resumes.
 - The detail is a route card along Define, Build, Check and Finish plus a Model routing table (requested next to actual usage, "Mismatch" when they differ), with the run's facts beside it from 1280 px. A local spec or ticket gets a View link and opens in the Reader, a dialog that renders the Markdown.
-- It lists every pass through a stage (Reworks included) with start, duration and starting activity. Reports show in the last pass of their stage (tickets' under their ticket); blocks and resumes show as "Blocked: <reason>" or "Resumed" (`run inspect`: "Events"). Pauses from the agent's log ([Pauses and requests for attention](usage-tracking.md#pauses-and-requests-for-attention)) and idle gaps appear the same way. Reports are agent-reported and may be incomplete; never include secrets or transcripts.
+- It lists every pass through a stage (Reworks included) with start, duration and starting activity. A Check or Finish pass that led to a Rework is marked sent back, with the Findings that Rework included; the pass's other Findings, such as dismissed or deferred ones, are listed apart with their outcomes; a Define pass after a Rework to Define carries its Rework number; each Finding shows its source, such as `from review`. Reports show in the last pass of their stage (tickets' under their ticket); blocks and resumes show as "Blocked: <reason>" or "Resumed" (`run inspect`: "Events"). Pauses from the agent's log ([Pauses and requests for attention](usage-tracking.md#pauses-and-requests-for-attention)) and idle gaps appear the same way. Reports are agent-reported and may be incomplete; never include secrets or transcripts.
 
 ### Tokens and access
 

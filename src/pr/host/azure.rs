@@ -7,7 +7,8 @@
 
 use super::{
     Adapter, Head, Host, LOG_BYTES, LOG_LINES, MAX_BASE_LOOKUPS, MAX_LOGS, NewPr, OpenPr, Origin,
-    ToolError, ToolOutput, ToolProblem, Tools, encode_segment, excerpt, watch::Snapshot,
+    RecordedPr, ToolError, ToolOutput, ToolProblem, Tools, encode_segment, excerpt,
+    watch::Snapshot,
 };
 use crate::{
     pr::state::PrState,
@@ -39,6 +40,44 @@ impl Adapter for Azure {
             state: state_of(&data)?,
             commit: commit.to_string(),
             branch: branch.to_string(),
+        })
+    }
+
+    /// It comes from origin's repository when its source repository, the fork's for a pull request from a
+    /// fork, is origin's: the same organization, project and name.
+    fn recorded(
+        &self,
+        tools: &dyn Tools,
+        origin: &Origin,
+        url: &str,
+    ) -> Result<RecordedPr, ToolProblem> {
+        let pr = AzurePr::parse(url)?;
+        let data = pr.fetch(tools)?;
+        let fork = &data["forkSource"];
+        let (source, reference) = if fork.is_null() {
+            (&data["repository"], &data["sourceRefName"])
+        } else {
+            (&fork["repository"], &fork["name"])
+        };
+        let same = |value: &Value, name: &str| {
+            value
+                .as_str()
+                .is_some_and(|value| value.eq_ignore_ascii_case(name))
+        };
+        let from_origin = match &origin.host {
+            Host::Azure(repo) => {
+                pr.org.eq_ignore_ascii_case(&repo.org_url())
+                    && same(&source["project"]["name"], &repo.project)
+                    && same(&source["name"], &repo.repository)
+            }
+            _ => false,
+        };
+        let target = required(&data["targetRefName"], "target branch")?;
+        Ok(RecordedPr {
+            state: state_of(&data)?,
+            branch: branch_name(required(reference, "source branch")?)?.to_string(),
+            base: target.strip_prefix("refs/heads/").unwrap_or("").to_string(),
+            from_origin,
         })
     }
 
@@ -131,7 +170,8 @@ impl Adapter for Azure {
     }
 
     fn check_new(&self, pr: &NewPr) -> Result<(), ToolProblem> {
-        description(pr).map(drop)
+        check_text("title", pr.title, cfg!(windows))?;
+        description(pr.body_file).map(drop)
     }
 
     fn create(
@@ -142,6 +182,19 @@ impl Adapter for Azure {
         pr: &NewPr,
     ) -> Result<String, ToolProblem> {
         create(tools, repo_of(origin)?, pr)
+    }
+
+    fn check_body(&self, body_file: &Path) -> Result<(), ToolProblem> {
+        description(body_file).map(drop)
+    }
+
+    fn update_body(
+        &self,
+        tools: &dyn Tools,
+        url: &str,
+        body_file: &Path,
+    ) -> Result<(), ToolProblem> {
+        update_body(tools, &AzurePr::parse(url)?, body_file)
     }
 }
 
@@ -463,14 +516,14 @@ fn find_open(
     }))
 }
 
-/// The `@<file>` argument that hands `az` the description of `pr`, after checking that Azure takes it.
+/// The `@<file>` argument that hands `az` the description in `body_file`, after checking that Azure takes it.
 ///
 /// # Errors
 ///
 /// Returns a problem when the body is not UTF-8, too long or has NUL bytes, or when `az` on Windows
-/// cannot take the title or the file's path.
-fn description(pr: &NewPr) -> Result<String, ToolProblem> {
-    let text = std::fs::read_to_string(pr.body_file)
+/// cannot take the file's path.
+fn description(body_file: &Path) -> Result<String, ToolProblem> {
+    let text = std::fs::read_to_string(body_file)
         .map_err(|_| ToolProblem("The pull request body could not be read as UTF-8.".into()))?;
     let length = text.chars().count();
     if length > DESCRIPTION_LIMIT {
@@ -484,8 +537,7 @@ fn description(pr: &NewPr) -> Result<String, ToolProblem> {
             "The pull request body must not contain NUL bytes.".into(),
         ));
     }
-    let file = file_argument(&pr.body_file.to_string_lossy());
-    check_text("title", pr.title, cfg!(windows))?;
+    let file = file_argument(&body_file.to_string_lossy());
     check_text("path of the body file", &file, cfg!(windows))?;
     // `az` reads `@<file>` itself. A multi-line body cannot be an argument of `az.cmd` on Windows.
     Ok(file)
@@ -518,7 +570,8 @@ fn file_argument(path: &str) -> String {
 
 /// Opens `pr` in `repo` with `az repos pr create` and returns its canonical URL.
 fn create(tools: &dyn Tools, repo: &AzureRepo, pr: &NewPr) -> Result<String, ToolProblem> {
-    let description = description(pr)?;
+    check_text("title", pr.title, cfg!(windows))?;
+    let description = description(pr.body_file)?;
     let org = repo.org_url();
     let title = format!("--title={}", pr.title);
     let data = az_json(
@@ -550,6 +603,35 @@ fn create(tools: &dyn Tools, repo: &AzureRepo, pr: &NewPr) -> Result<String, Too
         ToolProblem("Azure PR creation returned no pull request ID; check for an existing PR before retrying.".into())
     })?;
     Ok(repo.pr_url(id))
+}
+
+/// Replaces the description of `pr` with `az repos pr update --description @<file>`; the title stays.
+fn update_body(tools: &dyn Tools, pr: &AzurePr, body_file: &Path) -> Result<(), ToolProblem> {
+    let description = description(body_file)?;
+    let data = az_json(
+        tools,
+        &[
+            "repos",
+            "pr",
+            "update",
+            "--id",
+            &pr.id,
+            "--organization",
+            &pr.org,
+            "--description",
+            &description,
+            "--output",
+            "json",
+            "--detect",
+            "false",
+        ],
+    )?;
+    if data["pullRequestId"].as_u64() != pr.id.parse::<u64>().ok() {
+        return Err(ToolProblem(
+            "Azure did not confirm the update of the pull request's description.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Policies asked for per `az repos pr policy list` call.
@@ -1457,6 +1539,7 @@ fn az_parsed(args: &[&str], result: Result<ToolOutput, ToolError>) -> Result<Val
         ["repos", "pr", "show", ..] => "read the pull request",
         ["repos", "pr", "list", ..] => "list pull requests",
         ["repos", "pr", "create", ..] => "create the pull request",
+        ["repos", "pr", "update", ..] => "update the pull request's description",
         ["repos", "pr", "policy", "list", ..] => "list pull request policies",
         ["repos", "ref", "list", ..] => "read the source branch",
         ["pipelines", "runs", "show", ..] => "read the policy build",

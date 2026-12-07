@@ -23,6 +23,8 @@ pub(crate) struct PrRun {
     pub(crate) base_commit: Option<String>,
     /// The pull request state the dashboard last stored. `pr sync` reads it instead of asking the host.
     pub(crate) pr_state: Option<PrState>,
+    /// The pull request URL the run records. `pr open` updates exactly this one.
+    pub(crate) pr: Option<String>,
 }
 
 impl PrRun {
@@ -39,6 +41,7 @@ impl PrRun {
             status,
             base_commit: run.base_commit.clone(),
             pr_state: run.pr_status.as_ref().map(|status| status.state),
+            pr: run.pr.clone(),
         }
     }
 

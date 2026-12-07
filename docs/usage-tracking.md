@@ -33,7 +33,7 @@ The dashboard reads token counts from your agents' session logs and shows them p
 
 - `jidoka run begin`, `start` and `update` record the session id from the environment (`CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID`/`CODEX_THREAD_ID`, `COPILOT_AGENT_SESSION_ID`); pass `--session <id>` when none is set.
 - Each log entry goes to the stage, Rework and ticket the run was in then; work spanning two runs at once is not assigned.
-- Subagent usage is counted once, in the stage and model it ran under, as a separate share. A subagent log whose own commands (not inherited history) name the run is the run's coordinator, such as a plan orchestrator's step agent: its model is not checked against the routing and it does not claim the session.
+- Subagent usage is counted once, in the stage and model it ran under, as a separate share. A subagent log whose own commands (not inherited history) change the run's state, such as `jidoka run update`, `run advance` or `pr open`, is the run's coordinator, such as a plan orchestrator's step agent: its model is not checked against the routing and it does not claim the session. A subagent that only reads the run, with `run inspect`, `run check`, `run stats` or `run next`, stays a subagent.
 
 **Which folders are read.** These commands (and `run advance`) record the agent's home folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `COPILOT_HOME`, else `~/.claude`, `~/.codex`, `~/.copilot`) in the run's `agent_homes`; `jidoka run update --agent-home <agent>=<absolute-path>` sets one by hand. Usage and `run requests` read the recorded home, else their own environment's. The home must be absolute: a relative `CLAUDE_CONFIG_DIR` is not recorded (with a warning). When sessions are not found, the reason names the folders read.
 

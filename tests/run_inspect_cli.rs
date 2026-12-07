@@ -79,17 +79,31 @@ fn inspect_with_fake_server(data: &std::path::Path, args: &[&str]) -> std::proce
     inspect_with_groups(data, args, "[]")
 }
 
-/// Serves the run, then the change groups (`groups` is their JSON), one request per connection.
+#[cfg(debug_assertions)]
+const PLAN_RUN: &str =
+    r#"{"id":"7","title":"Plan run","gates":[],"project":"p","stage":"build","status":"running"}"#;
+
 #[cfg(debug_assertions)]
 fn inspect_with_groups(
     data: &std::path::Path,
     args: &[&str],
     groups: &str,
 ) -> std::process::Output {
+    inspect_with_server(data, args, PLAN_RUN, groups)
+}
+
+/// Serves `run`, then the change groups (`groups` is their JSON), one request per connection.
+#[cfg(debug_assertions)]
+fn inspect_with_server(
+    data: &std::path::Path,
+    args: &[&str],
+    run: &str,
+    groups: &str,
+) -> std::process::Output {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
-    let groups = groups.to_string();
+    let (run, groups) = (run.to_string(), groups.to_string());
     let server = std::thread::spawn(move || {
         for _ in 0..2 {
             let (mut stream, _) = listener.accept().unwrap();
@@ -103,7 +117,7 @@ fn inspect_with_groups(
             let body = if request.starts_with(b"GET /api/groups ") {
                 groups.as_str()
             } else {
-                r#"{"id":"7","title":"Plan run","gates":[],"project":"p","stage":"build","status":"running"}"#
+                run.as_str()
             };
             write!(
                 stream,
@@ -185,4 +199,52 @@ fn inspect_leaves_an_ungrouped_run_without_a_group() {
     assert!(json.get("group").is_none());
     let output = inspect_with_fake_server(data.path(), &["run", "inspect", "7"]);
     assert!(!String::from_utf8_lossy(&output.stdout).contains("Group"));
+}
+
+/// A run in Build after an old Rework (saved without origin, destination or head) and a Rework from
+/// Finish to Define, with a Finding from pull request review.
+#[cfg(debug_assertions)]
+const REWORKED_RUN: &str = r#"{"id":"7","title":"Reworked","gates":[],"project":"p","stage":"define","status":"running","rework":2,
+"findings":[{"id":"F1","check":"code-review","text":"Old problem","reviewed_commit":"aaa1111","rework":1,"state":"fixed","fix_commit":"bbb2222","at":1},
+{"id":"F2","check":"review","text":"Reviewer asked for CSV","reviewed_commit":"ccc3333","rework":2,"state":"open","at":2}],
+"rework_history":[{"number":1,"at":1,"finding":"F1","classification":"wording"},
+{"number":2,"at":3,"from":"finish","to":"define","head":"ccc3333","findings":[{"id":"F2","classification":"behavior"}],"classification":"behavior","decision":"User wants CSV"}]}"#;
+
+#[test]
+#[cfg(debug_assertions)]
+fn inspect_shows_each_rework_origin_destination_head_and_finding_source() {
+    let data = tempfile::tempdir().unwrap();
+    let output = inspect_with_server(data.path(), &["run", "inspect", "7"], REWORKED_RUN, "[]");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for expected in [
+        "  F2 open  from review: Reviewer asked for CSV\n",
+        "Reworks\n  1  from check to build, wording: F1\n",
+        "  2  from finish to define at ccc3333, behavior: F2=behavior\n    decision: User wants CSV\n",
+    ] {
+        assert!(stdout.contains(expected), "{expected:?} in {stdout}");
+    }
+
+    let output = inspect_with_server(
+        data.path(),
+        &["run", "inspect", "7", "--json"],
+        REWORKED_RUN,
+        "[]",
+    );
+    assert!(output.status.success(), "{output:?}");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let history = &json["rework_history"];
+    assert_eq!(
+        (
+            &history[0]["from"],
+            &history[0]["to"],
+            history[0].get("head")
+        ),
+        (&"check".into(), &"build".into(), None)
+    );
+    assert_eq!(
+        (&history[1]["from"], &history[1]["to"], &history[1]["head"]),
+        (&"finish".into(), &"define".into(), &"ccc3333".into())
+    );
+    assert_eq!(json["findings"][1]["check"], "review");
 }
