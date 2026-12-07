@@ -20,7 +20,7 @@ use crate::{
     timestamps,
     usage::{
         pauses::PauseKind,
-        shell_commands::{MAX_COMMAND_BYTES, Variables, run_claims, truncate},
+        shell_commands::{MAX_COMMAND_BYTES, Variables, named_runs, run_claims, truncate},
         token_usage::Tokens,
     },
 };
