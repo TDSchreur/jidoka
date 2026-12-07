@@ -769,6 +769,52 @@ fn advancing_out_of_finish_stores_the_ci_result() {
 }
 
 #[test]
+fn review_modes_refuse_done_while_a_finding_is_open() {
+    use crate::run::{FindingState, tests::finding};
+    let git = FakeGit(RefCell::new("abc1234".into()));
+    let mut initial = run(Stage::Finish);
+    initial.mode = Some(Mode::Full);
+    initial.findings = vec![finding("F1"), finding("F2")];
+    initial.findings[1].state = FindingState::Dismissed;
+
+    let next = serde_json::to_value(crate::run::next::build(&initial, &git).unwrap()).unwrap();
+    assert_eq!(next["gates"][0]["name"], "no-open-findings");
+    assert_eq!(next["gates"][0]["status"], "open");
+
+    let mut forced = initial.clone();
+    force(&mut forced, "User finishes with F1 open").unwrap();
+    assert_eq!(forced.status, RunStatus::Done);
+    let mut merged = initial.clone();
+    merged
+        .leave(
+            Exit::Merged {
+                url: "https://github.com/o/r/pull/7".into(),
+            },
+            1,
+        )
+        .unwrap();
+    assert_eq!(merged.status, RunStatus::Done);
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("runs.json");
+    std::fs::write(&path, serde_json::to_vec(&vec![initial]).unwrap()).unwrap();
+    let store = crate::run::RunStore::open(&path).unwrap();
+    let error = advance_stored(&store, &git, &host()).unwrap_err();
+    assert!(
+        error.contains("no-open-findings: Findings F1 are open;"),
+        "{error}"
+    );
+    assert!(error.contains("jidoka run rework 1") && error.contains("--finding-status"));
+    assert_eq!(store.get("1").unwrap().unwrap().status, RunStatus::Running);
+
+    let deferred =
+        crate::run::parse_update(&["--finding-status", "F1=deferred:user chose to finish"]);
+    store.update("1", deferred.unwrap()).unwrap();
+    advance_stored(&store, &git, &host()).unwrap();
+    assert_eq!(store.get("1").unwrap().unwrap().status, RunStatus::Done);
+}
+
+#[test]
 fn finishing_without_ci_records_no_ci() {
     let git = FakeGit(RefCell::new("abc1234".into()));
     let mut run = run(Stage::Finish);

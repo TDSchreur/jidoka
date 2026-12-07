@@ -244,6 +244,92 @@ fn findings_are_recorded_resolved_and_gate_the_rework() {
 }
 
 #[test]
+fn finish_records_findings_also_while_blocked_and_closes_them_without_fixed() {
+    let dir = TestDir::new();
+    let path = dir.0.path().join("runs.json");
+    let store = RunStore::open(&path).unwrap();
+    let run = new_run(&store, "task");
+    let id = run.id.as_str();
+    let update = |options: &[&str]| {
+        let parsed = parse_update(options).map_err(io_invalid)?;
+        store.update_with(id, parsed, &FixedGit)
+    };
+    update(&["--mode", "jidoka-full", "--worktree", "/work/wt"]).unwrap();
+    advance_to(&store, id, Stage::Check);
+    update(&["--finding", "code-review", "-", "Bug"]).unwrap();
+    update(&["--finding-status", "F1=dismissed:not a bug"]).unwrap();
+    advance_to(&store, id, Stage::Finish);
+
+    let recorded = update(&["--finding", "review", "-", "Rename the flag"])
+        .unwrap()
+        .unwrap();
+    let added = &recorded.findings[1];
+    assert_eq!((added.id.as_str(), added.check.as_str()), ("F2", "review"));
+    assert_eq!(added.reviewed_commit, "abc1234");
+    assert_eq!(added.state, FindingState::Open);
+
+    store
+        .transition(
+            id,
+            parse_lifecycle("block", &["--reason", "CI timed out"]).unwrap(),
+        )
+        .unwrap();
+    let blocked = update(&["--finding", "user", "src/a.rs:3", "Also log it"])
+        .unwrap()
+        .unwrap();
+    assert_eq!(blocked.status, RunStatus::Blocked);
+    assert_eq!(blocked.findings[2].id, "F3");
+
+    let saved = std::fs::read(&path).unwrap();
+    let error = update(&["--finding-status", "F2=fixed"]).unwrap_err();
+    assert!(
+        error.to_string().contains("fixes come from a Rework"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+
+    let closed = update(&[
+        "--finding-status",
+        "F2=dismissed:reviewer agreed",
+        "--finding-status",
+        "F3=deferred:user chose to finish",
+    ])
+    .unwrap()
+    .unwrap();
+    let states: Vec<_> = closed.findings.iter().map(|f| f.state).collect();
+    assert_eq!(
+        states,
+        [
+            FindingState::Dismissed,
+            FindingState::Dismissed,
+            FindingState::Deferred
+        ]
+    );
+}
+
+#[test]
+fn fast_refuses_findings_in_finish() {
+    let dir = TestDir::new();
+    let path = dir.0.path().join("runs.json");
+    let store = RunStore::open(&path).unwrap();
+    let run = new_run(&store, "task");
+    let id = run.id.as_str();
+    let update = |options: &[&str]| {
+        let parsed = parse_update(options).map_err(io_invalid)?;
+        store.update_with(id, parsed, &FixedGit)
+    };
+    update(&["--mode", "jidoka-fast", "--worktree", "/work/wt"]).unwrap();
+    advance_to(&store, id, Stage::Finish);
+    let saved = std::fs::read(&path).unwrap();
+    let error = update(&["--finding", "review", "-", "Rename the flag"]).unwrap_err();
+    assert!(
+        error.to_string().contains("jidoka-fast has no Rework"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+}
+
+#[test]
 fn a_rework_is_classified_by_every_open_finding_in_either_order() {
     for order in [["F1=wording", "F2=behavior"], ["F1=behavior", "F2=wording"]] {
         let dir = TestDir::new();

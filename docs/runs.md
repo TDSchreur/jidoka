@@ -49,8 +49,8 @@ A run records the context a new session needs to continue it: references and sho
 | `--unticketed`, `--clear-tickets` | Declare work without tickets, or remove the plan. Listing tickets replaces an unticketed plan. |
 | `--run-report <skill\|activity> "<text>"` (repeat) | A short report on the run, with the current stage and server time. |
 | `--ticket-report "<reference>" <skill\|activity> "<text>"` (repeat) | The same for a listed ticket. |
-| `--finding <check> <location\|-> "<text>"` (repeat) | An open [Finding](../GLOSSARY.md) from a check (a name `run next` lists), in Check or Build during a Rework. Ids F1, F2, ... per run; the reviewed commit (HEAD) and time are captured. |
-| `--finding-status <id>=<open\|fixed\|dismissed\|deferred>[:<reason>]` (repeat) | A Finding's outcome. `dismissed` and `deferred` need a reason, the others refuse one; `fixed` records HEAD as the fix commit. In Build during a Rework only `fixed` is allowed. |
+| `--finding <check> <location\|-> "<text>"` (repeat) | An open [Finding](../GLOSSARY.md) from a check (a name `run next` lists, `security`, `review` for pull request or human review, or `user` for a direct request from the user), in Check, in Build during a Rework, or in Finish of Full and Balanced (also while blocked; Fast has no Rework and refuses it). Ids F1, F2, ... per run; the reviewed commit (HEAD) and time are captured. |
+| `--finding-status <id>=<open\|fixed\|dismissed\|deferred>[:<reason>]` (repeat) | A Finding's outcome. `dismissed` and `deferred` need a reason, the others refuse one; `fixed` records HEAD as the fix commit. In Build during a Rework only `fixed` is allowed; in Finish `fixed` is refused, because fixes come from a Rework. |
 | `--summary <stage>=<text>` | A short summary per stage, kept after later stages begin. |
 | `--agent-home <agent>=<absolute-path>` | The agent's home folder where [token usage](usage-tracking.md#token-usage) is read; commands that record a session record its home themselves. |
 
@@ -87,14 +87,15 @@ jidoka run advance <id> --summary finish="<what was completed>"
 - In Full Build, commit the active ticket's work and run `jidoka run gate <id> tickets-verified` before setting `--ticket-status <reference>=done`. The CLI and API refuse the whole update unless each newly completed ticket has a latest passing result with a commit for its current attempt. If the refused update first listed the ticket, include the full updated `--ticket` list when setting `--ticket-status <reference>=in-progress`. Commit the work, run `tickets-verified`, then retry the completion update. `run advance` also checks that the verified commits are in the Build candidate's history.
 - Reopening or re-listing a ticket needs a fresh pass. A Rework keeps passes for unaffected tickets. If an older run already lists an unverified ticket as done, start it again with `--ticket-status <reference>=in-progress`, run `tickets-verified` on committed work, then mark it done. Reporting other progress or restating an existing done status still works.
 - In Check, record `checks-recorded` per applicable check (`--check <name>`) and `no-actionable-findings`, which is refused while any Finding is open (the error names the ids). An open Finding blocks Check even after a recorded pass.
-- Ticket completion, the Finish summary and CI are checked automatically.
+- In Full and Balanced Finish, `no-open-findings` refuses done while a Finding is open. Its message names the open Findings; start a Rework or close each as `dismissed` or `deferred` with `--finding-status`.
+- Ticket completion, the Finish summary, open Findings in Finish and CI are checked automatically.
 
 #### Advancing
 
 - A failed gate leaves the run unchanged and prints the fix command; repeat `--summary` and `--activity` when retrying. A stage changes only through `run advance` or a Rework.
 - `--force --reason "<text>"` skips unmet gates and records "Forced advance from <stage>: <text>" as a run report. 
 - `--skip-ci --reason "<text>"` skips only the live CI check in Finish. It records `ci-skipped` with commit and reason, marks the CI gate bypassed and adds "Skipped CI check on <commit>: <text>" as a run report ([ADR-0026](adr/0026-skip-ci-skips-only-the-ci-gate.md)); not combinable with `--force`.
-- Finish completion needs a Finish summary and an open pull request whose head matches the worktree and whose CI passed or has no checks (GitHub or Azure DevOps; with no checks it waits through a 90-second discovery period).
+- Finish completion needs a Finish summary, no open Finding (Full and Balanced) and an open pull request whose head matches the worktree and whose CI passed or has no checks (GitHub or Azure DevOps; with no checks it waits through a 90-second discovery period).
 - `POST /api/runs/<id>/ci-outcome` takes `{head, outcome}`; the run adds stage and time ([ADR-0038](adr/0038-the-run-record-keeps-a-capped-list-of-ci-outcomes.md)).
 - `POST /api/runs/<id>/advance` accepts `summaries`, `activity`, `sessions`, `agent_homes`, and `force` or `skip_ci` (not together) with a `reason`.
 - Stage exits (Rework, outcome, gate evidence, forced reasons) show on the dashboard and in `run next`.

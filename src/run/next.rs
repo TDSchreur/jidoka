@@ -160,6 +160,7 @@ fn describe(gate: Gate) -> &'static str {
             "the checks left no actionable findings; otherwise start a Rework"
         }
         Gate::FinishSummary => "a Finish summary is recorded",
+        Gate::NoOpenFindings => "no Finding is open",
         Gate::CiPassed => "CI passed on the pull request's head commit, or the project has no CI",
     }
 }

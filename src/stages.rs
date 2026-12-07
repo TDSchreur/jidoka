@@ -22,6 +22,8 @@ pub(crate) enum Gate {
     NoActionableFindings,
     /// Finish has a nonblank summary.
     FinishSummary,
+    /// No Finding is open; checked automatically from the run's Findings.
+    NoOpenFindings,
     /// CI passed on the pull request's head commit, or the project has no CI.
     CiPassed,
 }
@@ -35,6 +37,7 @@ impl Gate {
             Self::ChecksRecorded => "checks-recorded",
             Self::NoActionableFindings => "no-actionable-findings",
             Self::FinishSummary => "finish-summary",
+            Self::NoOpenFindings => "no-open-findings",
             Self::CiPassed => "ci-passed",
         }
     }
@@ -128,7 +131,10 @@ fn exit_gates(mode: Mode, stage: Stage) -> &'static [Gate] {
             Gate::NoActionableFindings,
             Gate::Verified,
         ],
-        (_, Stage::Finish) => &[Gate::FinishSummary, Gate::CiPassed],
+        (Mode::Fast, Stage::Finish) => &[Gate::FinishSummary, Gate::CiPassed],
+        (Mode::Balanced | Mode::Full, Stage::Finish) => {
+            &[Gate::FinishSummary, Gate::NoOpenFindings, Gate::CiPassed]
+        }
     }
 }
 
@@ -199,11 +205,17 @@ mod tests {
                 ]
             );
         }
-        for mode in [Mode::Fast, Mode::Balanced, Mode::Full] {
+        assert_eq!(
+            next(Mode::Fast, Stage::Finish, RUNNING).unwrap().gates,
+            [Gate::FinishSummary, Gate::CiPassed]
+        );
+        for mode in [Mode::Balanced, Mode::Full] {
             assert_eq!(
                 next(mode, Stage::Finish, RUNNING).unwrap().gates,
-                [Gate::FinishSummary, Gate::CiPassed]
+                [Gate::FinishSummary, Gate::NoOpenFindings, Gate::CiPassed]
             );
+        }
+        for mode in [Mode::Fast, Mode::Balanced, Mode::Full] {
             assert!(next(mode, Stage::Define, RUNNING).unwrap().gates.is_empty());
         }
     }
