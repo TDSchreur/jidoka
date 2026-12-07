@@ -179,6 +179,40 @@ impl FindingsUpdate {
         Ok(())
     }
 
+    /// Refuses outcomes the run's stage and status do not allow, before any is applied.
+    fn check_outcomes(statuses: &[FindingStatus], run: &Run, stage: Stage) -> Result<(), String> {
+        let reworking = stage == Stage::Build && run.rework.is_some();
+        if stage == Stage::Finish {
+            ensure_finish_takes_findings(run)?;
+        } else if stage != Stage::Check && !reworking {
+            return Err(format!(
+                "Finding outcomes are set in Check or Finish, or in Build during a Rework; the run is in {}",
+                stage.name()
+            ));
+        }
+        for status in statuses {
+            if run.status == RunStatus::Done && status.state == FindingState::Open {
+                return Err(format!(
+                    "{} cannot be reopened: {DONE_TAKES_NO_OPEN_FINDINGS}",
+                    status.id
+                ));
+            }
+            if stage == Stage::Build && status.state != FindingState::Fixed {
+                return Err(format!(
+                    "In Build only fixed can be set; {} is for Check",
+                    status.id
+                ));
+            }
+            if stage == Stage::Finish && status.state == FindingState::Fixed {
+                return Err(format!(
+                    "{} cannot be set to fixed in Finish, because fixes come from a Rework: start one with `jidoka run rework`, or set dismissed or deferred with a reason",
+                    status.id
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Records the new Findings and applies the outcomes.
     pub(super) fn apply(self, run: &mut Run, ctx: &FindingsContext) -> Result<(), String> {
         let FindingsContext { stage, at, git } = *ctx;
@@ -234,35 +268,7 @@ impl FindingsUpdate {
         if self.statuses.is_empty() {
             return Ok(());
         }
-        let reworking = stage == Stage::Build && run.rework.is_some();
-        if stage == Stage::Finish {
-            ensure_finish_takes_findings(run)?;
-        } else if stage != Stage::Check && !reworking {
-            return Err(format!(
-                "Finding outcomes are set in Check or Finish, or in Build during a Rework; the run is in {}",
-                stage.name()
-            ));
-        }
-        for status in &self.statuses {
-            if run.status == RunStatus::Done && status.state == FindingState::Open {
-                return Err(format!(
-                    "{} cannot be reopened: {DONE_TAKES_NO_OPEN_FINDINGS}",
-                    status.id
-                ));
-            }
-            if stage == Stage::Build && status.state != FindingState::Fixed {
-                return Err(format!(
-                    "In Build only fixed can be set; {} is for Check",
-                    status.id
-                ));
-            }
-            if stage == Stage::Finish && status.state == FindingState::Fixed {
-                return Err(format!(
-                    "{} cannot be set to fixed in Finish, because fixes come from a Rework: start one with `jidoka run rework`, or set dismissed or deferred with a reason",
-                    status.id
-                ));
-            }
-        }
+        Self::check_outcomes(&self.statuses, run, stage)?;
         let fix_commit = if self
             .statuses
             .iter()
