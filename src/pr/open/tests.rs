@@ -188,7 +188,7 @@ fn a_new_pull_request_is_pushed_opened_and_recorded() {
 }
 
 #[test]
-fn a_retry_finds_the_open_pull_request_and_does_not_make_a_second() {
+fn a_retry_finds_the_open_pull_request_replaces_its_description_and_does_not_make_a_second() {
     let project = Project::new();
     let host = FakeHost::with_open(OpenPr {
         url: URL.into(),
@@ -207,6 +207,18 @@ fn a_retry_finds_the_open_pull_request_and_does_not_make_a_second() {
     assert!(!opened.created);
     assert_eq!(opened.base, "release", "the base of the open pull request");
     assert_eq!(host_calls(&host, "create"), 0);
+    // Its description is replaced; the title is never sent.
+    assert_eq!(
+        host.calls(),
+        [
+            "find_open feature",
+            "check_body",
+            &format!("update_body {URL}")
+        ]
+    );
+    assert!(render(&opened, &run_of(&project)).starts_with(&format!(
+        "Pull request already open, description updated: {URL}"
+    )),);
     // New commits still reach the pull request, and the run records it again.
     assert!(project.remote_branch("feature").is_some());
     assert_eq!(*api.updates.borrow(), [opened_report()]);

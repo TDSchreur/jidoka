@@ -177,6 +177,24 @@ impl PrHost for ReplacingHost<'_> {
         panic!("the refresh reads only the state")
     }
 
+    fn check_body(
+        &self,
+        _origin: &crate::pr::host::Origin,
+        _body_file: &std::path::Path,
+    ) -> Result<(), ToolProblem> {
+        panic!("the refresh reads only the state")
+    }
+
+    fn update_body(
+        &self,
+        _dir: &std::path::Path,
+        _origin: &crate::pr::host::Origin,
+        _url: &str,
+        _body_file: &std::path::Path,
+    ) -> Result<(), ToolProblem> {
+        panic!("the refresh reads only the state")
+    }
+
     fn watch(
         &self,
         _url: &str,

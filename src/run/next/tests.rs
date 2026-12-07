@@ -343,6 +343,40 @@ fn rework_notes_appear_only_in_the_pass_a_rework_led_into() {
 }
 
 #[test]
+fn the_finish_after_rework_note_appears_only_after_a_rework_from_finish() {
+    const NOTE: &str = "This Finish pass follows a Rework";
+    let rework = || crate::run::Exit::Rework {
+        findings: vec![crate::run::ClassifiedFinding {
+            id: "F1".into(),
+            classification: crate::run::FindingClassification::Wording,
+        }],
+        decision: None,
+        to: Stage::Build,
+        head: "def".into(),
+    };
+    let forced = || crate::run::Exit::Override {
+        reason: "Checked".into(),
+    };
+    // From `stage`, a Rework back to Build, then Build and Check to Finish.
+    let back_in_finish = |stage| {
+        let mut run = run(Mode::Full, stage, None);
+        run.findings = vec![crate::run::tests::finding("F1")];
+        run.leave(rework(), 1).unwrap();
+        run.leave(forced(), 2).unwrap();
+        run.leave(forced(), 3).unwrap();
+        assert_eq!(run.stage, Stage::Finish);
+        run
+    };
+    let has_note = |run: &Run| build(run).unwrap().instructions.contains(NOTE);
+    assert!(!has_note(&run(Mode::Full, Stage::Finish, None)));
+    assert!(
+        !has_note(&back_in_finish(Stage::Check)),
+        "the first Finish pass"
+    );
+    assert!(has_note(&back_in_finish(Stage::Finish)));
+}
+
+#[test]
 fn applicable_check_supplies_instructions_gate_and_routed_model() {
     let next = build(&run(Mode::Balanced, Stage::Check, Some(routing()))).unwrap();
     assert!(next.instructions.contains("## Code review"));

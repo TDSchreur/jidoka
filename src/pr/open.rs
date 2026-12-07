@@ -1,4 +1,5 @@
-//! `jidoka pr open`: pushes a run's branch and opens its pull request, or finds the one that is open.
+//! `jidoka pr open`: pushes a run's branch and opens its pull request, or finds the one that is open and
+//! replaces its description.
 
 use crate::{
     git::{Git, first_line, valid_branch_name},
@@ -80,7 +81,7 @@ pub(crate) fn parse_options(options: &[&str]) -> Result<Options, String> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Opened {
     pub(crate) pull_request: String,
-    /// Whether this call opened it; `false` when it was open already.
+    /// Whether this call opened it; `false` when it was open already and its description was replaced.
     pub(crate) created: bool,
     pub(crate) branch: String,
     pub(crate) base: String,
@@ -90,7 +91,8 @@ pub(crate) struct Opened {
     pub(crate) recorded: bool,
 }
 
-/// Pushes the run's branch and opens its pull request, or finds the open one, and records its URL on the run.
+/// Pushes the run's branch and opens its pull request, or finds the open one and replaces its description
+/// (the title stays), and records its URL on the run.
 /// Nothing is pushed unless the checks pass and the host can see the repository. It never forces a push.
 pub(crate) fn open(
     run: &PrRun,
@@ -139,8 +141,9 @@ pub(crate) fn open(
         title: &options.title,
         body_file: &options.body_file,
     };
-    if existing.is_none() {
-        host.check_new(&origin, &new)?;
+    match existing {
+        Some(_) => host.check_body(&origin, &options.body_file)?,
+        None => host.check_new(&origin, &new)?,
     }
     push_branch(git, dir, &branch).map_err(|error| push_problem(&origin, &branch, &error))?;
 
@@ -155,6 +158,15 @@ pub(crate) fn open(
             },
         },
     };
+    // An open pull request gets this description, so a pass after a Rework updates the one reviewers know.
+    host.update_body(dir, &origin, &found.url, &options.body_file)
+        .map_err(|problem| {
+            ToolProblem(format!(
+                "The branch is pushed to the pull request at {}, but its description could not be replaced: {} Run the command again.",
+                shown(&found.url),
+                problem.0
+            ))
+        })?;
     let base = found.base.unwrap_or(base);
     finish(run, reporter, branch, base, commit, found.url, false)
 }
@@ -201,7 +213,7 @@ pub(crate) fn render(opened: &Opened, run: &PrRun) -> String {
         if opened.created {
             "Pull request opened"
         } else {
-            "Pull request already open"
+            "Pull request already open, description updated"
         },
         shown(&opened.pull_request),
         shown(&opened.branch),
@@ -221,7 +233,8 @@ pub(crate) fn render(opened: &Opened, run: &PrRun) -> String {
 
 /// `jidoka pr open <run-id> --title <title> --body-file <path>`: opens the run's pull request.
 ///
-/// It pushes the run's branch, opens the pull request or finds the one that is open, and records it on the run.
+/// It pushes the run's branch, opens the pull request or replaces the description of the one that is open, and
+/// records it on the run.
 pub(crate) struct OpenCommand;
 
 impl crate::cli::Command for OpenCommand {

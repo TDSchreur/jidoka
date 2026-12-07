@@ -53,6 +53,16 @@ impl Adapter for Snapshots {
         panic!("the watch reads snapshots only")
     }
 
+    fn update_body(
+        &self,
+        _: &dyn Tools,
+        _: &std::path::Path,
+        _: &str,
+        _: &std::path::Path,
+    ) -> Result<(), ToolProblem> {
+        panic!("the watch reads snapshots only")
+    }
+
     fn snapshot(&self, _: &dyn Tools, _: &str) -> Result<Snapshot, ToolProblem> {
         let mut list = self.0.borrow_mut();
         let answer = if list.len() > 1 {

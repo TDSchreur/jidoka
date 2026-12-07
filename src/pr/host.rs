@@ -151,6 +151,28 @@ pub(crate) trait PrHost {
     /// Returns a problem when origin's host is unknown or the host does not open the pull request.
     fn create(&self, dir: &Path, origin: &Origin, pr: &NewPr) -> Result<String, ToolProblem>;
 
+    /// Checks that the host will take the description in `body_file`, so that a refusal comes before
+    /// anything is pushed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a problem when origin's host is unknown or will not take the description.
+    fn check_body(&self, origin: &Origin, body_file: &Path) -> Result<(), ToolProblem>;
+
+    /// Replaces the description of the open pull request at `url` in origin's repository with the
+    /// contents of `body_file`, leaving its title alone. `dir` is the worktree.
+    ///
+    /// # Errors
+    ///
+    /// Returns a problem when origin's host is unknown or the host does not update the pull request.
+    fn update_body(
+        &self,
+        dir: &Path,
+        origin: &Origin,
+        url: &str,
+        body_file: &Path,
+    ) -> Result<(), ToolProblem>;
+
     /// Watches the checks of the pull request at `url` until they have ended.
     ///
     /// The checks are those of its current head commit. Returns the CI outcome with the state the pull
@@ -225,6 +247,20 @@ trait Adapter {
         origin: &Origin,
         pr: &NewPr,
     ) -> Result<String, ToolProblem>;
+
+    /// Checks that the host will take the description in `body_file`. By default it takes every one.
+    fn check_body(&self, _body_file: &Path) -> Result<(), ToolProblem> {
+        Ok(())
+    }
+
+    /// Replaces the description of the open pull request at `url` with `body_file`; `dir` is the worktree.
+    fn update_body(
+        &self,
+        tools: &dyn Tools,
+        dir: &Path,
+        url: &str,
+        body_file: &Path,
+    ) -> Result<(), ToolProblem>;
 
     /// The failed checks of a failed watch of the pull request at `url`.
     ///
@@ -349,6 +385,20 @@ impl<T: Tools> PrHost for Hosts<T> {
 
     fn create(&self, dir: &Path, origin: &Origin, pr: &NewPr) -> Result<String, ToolProblem> {
         Self::origin_adapter(origin)?.create(&self.tools, dir, origin, pr)
+    }
+
+    fn check_body(&self, origin: &Origin, body_file: &Path) -> Result<(), ToolProblem> {
+        Self::origin_adapter(origin)?.check_body(body_file)
+    }
+
+    fn update_body(
+        &self,
+        dir: &Path,
+        origin: &Origin,
+        url: &str,
+        body_file: &Path,
+    ) -> Result<(), ToolProblem> {
+        Self::origin_adapter(origin)?.update_body(&self.tools, dir, url, body_file)
     }
 
     fn watch(
@@ -620,8 +670,8 @@ impl FakeHost {
         Self { ci, ..self }
     }
 
-    /// The calls so far, as `state <url>`, `head <url>`, `watch <url>`, `find_open <branch>`, `check_new <branch>` or
-    /// `create <branch> into <base>: <title>`.
+    /// The calls so far, as `state <url>`, `head <url>`, `watch <url>`, `find_open <branch>`, `check_new <branch>`,
+    /// `create <branch> into <base>: <title>`, `check_body` or `update_body <url>`.
     pub(crate) fn calls(&self) -> Vec<String> {
         self.calls
             .lock()
@@ -687,6 +737,22 @@ impl PrHost for FakeHost {
             pr.branch, pr.base, pr.title
         ));
         self.created.clone().map_err(ToolProblem)
+    }
+
+    fn check_body(&self, _origin: &Origin, _body_file: &Path) -> Result<(), ToolProblem> {
+        self.record("check_body".into());
+        Ok(())
+    }
+
+    fn update_body(
+        &self,
+        _dir: &Path,
+        _origin: &Origin,
+        url: &str,
+        _body_file: &Path,
+    ) -> Result<(), ToolProblem> {
+        self.record(format!("update_body {url}"));
+        Ok(())
     }
 
     /// Answers at once with the next answer's state and commit: `not-open` for a merged or closed pull

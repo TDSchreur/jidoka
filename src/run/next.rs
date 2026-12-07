@@ -253,7 +253,8 @@ fn stage_chunk(path: &str) -> Option<&'static str> {
 /// The stage text for a pass that a Rework led into, by its path under `stages/`.
 ///
 /// A Define pass entered through a Rework and the Build pass after it get their own notes; in
-/// `jidoka-full`, a Build pass entered straight from a Rework gets the guidance on reopening tickets.
+/// `jidoka-full`, a Build pass entered straight from a Rework gets the guidance on reopening tickets. A
+/// Finish pass after a Rework from Finish gets the note on updating the open pull request.
 fn rework_note(run: &Run, mode: Mode) -> Option<&'static str> {
     let reworked = |exit: &StageExit| matches!(exit.outcome, ExitOutcome::Rework { .. });
     let mut exits = run.stage_exits.iter().rev();
@@ -264,6 +265,14 @@ fn rework_note(run: &Run, mode: Mode) -> Option<&'static str> {
             Some("rework/build-after-define.md")
         }
         Stage::Build if reworked(last) && mode == Mode::Full => Some("full/build-rework.md"),
+        Stage::Finish
+            if run
+                .stage_exits
+                .iter()
+                .any(|exit| exit.stage == Stage::Finish && reworked(exit)) =>
+        {
+            Some("rework/finish.md")
+        }
         Stage::Define | Stage::Build | Stage::Check | Stage::Finish => None,
     }
 }

@@ -108,6 +108,16 @@ impl Adapter for GitHub {
     ) -> Result<String, ToolProblem> {
         create(tools, dir, pr)
     }
+
+    fn update_body(
+        &self,
+        tools: &dyn Tools,
+        dir: &Path,
+        url: &str,
+        body_file: &Path,
+    ) -> Result<(), ToolProblem> {
+        update_body(tools, dir, url, body_file)
+    }
 }
 
 /// The checks of the pull request at `url`, from `gh pr checks`.
@@ -391,6 +401,26 @@ fn create(tools: &dyn Tools, dir: &Path, pr: &NewPr) -> Result<String, ToolProbl
             ))
         })?;
     Ok(url.to_string())
+}
+
+/// Replaces the description of the pull request at `url` with `gh pr edit --body-file`; the title stays.
+fn update_body(
+    tools: &dyn Tools,
+    dir: &Path,
+    url: &str,
+    body_file: &Path,
+) -> Result<(), ToolProblem> {
+    let pull_request = pull_request(url).ok_or_else(unsupported)?;
+    let body = body_file.display().to_string();
+    let output = run_gh(
+        tools,
+        Some(dir),
+        &["pr", "edit", &pull_request, "--body-file", &body],
+    )?;
+    if output.code != Some(0) {
+        return Err(problem("pr edit", &output));
+    }
+    Ok(())
 }
 
 /// A github.com repository identified by its origin URL.
