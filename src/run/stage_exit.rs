@@ -176,6 +176,20 @@ pub(crate) enum ReworkFindings {
     },
 }
 
+impl ReworkFindings {
+    /// The included Findings as text: `F1=behavior, F2=wording`, or the triggering Finding of an old record.
+    pub(crate) fn summary(&self) -> String {
+        match self {
+            Self::Classified { findings } => findings
+                .iter()
+                .map(|f| format!("{}={}", f.id, f.classification.label()))
+                .collect::<Vec<_>>()
+                .join(", "),
+            Self::Historical { finding, .. } => finding.clone(),
+        }
+    }
+}
+
 /// The live CI result that lets a run leave Finish.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CiEvidence {

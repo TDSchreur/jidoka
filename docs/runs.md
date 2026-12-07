@@ -77,7 +77,7 @@ jidoka run advance <id> --summary finish="<what was completed>"
 | `run gate <id> <gate> <pass\|fail> [--evidence "<text>"]` | Records a gate result for the current stage and Rework; a later result replaces an earlier one. |
 | `run advance <id>` | Checks the gates and moves on, or marks Finish done. Prints `Advanced run <id>` and the next stage's instructions (`--json`: the `run next --json` object). |
 | `run block`, `run resume`, `run rework` | See below. |
-| `run inspect <id> [--json]` | Prints context, Findings, model routing and events. `--json` also carries `ci_outcomes` (the CI verdicts `pr wait` and the CI gate saw: time, stage, head, outcome; [ADR-0038](adr/0038-the-run-record-keeps-a-capped-list-of-ci-outcomes.md)) and `routing_verdicts`. |
+| `run inspect <id> [--json]` | Prints context, Findings with their source (the check name, such as `from review`), Reworks, model routing and events. Each Rework shows its number, origin (`check` or `finish`), destination (`build` or `define`), the `head` it started at, classification, included Findings and decision; one saved before origin and destination were stored shows as from `check` to `build`, without a head. `--json` also carries `ci_outcomes` (the CI verdicts `pr wait` and the CI gate saw: time, stage, head, outcome; [ADR-0038](adr/0038-the-run-record-keeps-a-capped-list-of-ci-outcomes.md)) and `routing_verdicts`. |
 | `run stats`, `run requests` | See [Token usage and request analysis](usage-tracking.md). |
 | `run check`, `run sync`, `run cleanup` | See below. |
 
@@ -99,7 +99,7 @@ jidoka run advance <id> --summary finish="<what was completed>"
 - Finish completion needs a Finish summary, no open Finding (Full and Balanced) and an open pull request whose head matches the worktree and whose CI passed or has no checks (GitHub or Azure DevOps; with no checks it waits through a 90-second discovery period).
 - `POST /api/runs/<id>/ci-outcome` takes `{head, outcome}`; the run adds stage and time ([ADR-0038](adr/0038-the-run-record-keeps-a-capped-list-of-ci-outcomes.md)).
 - `POST /api/runs/<id>/advance` accepts `summaries`, `activity`, `sessions`, `agent_homes`, and `force` or `skip_ci` (not together) with a `reason`.
-- Stage exits (Rework, outcome, gate evidence, forced reasons) show on the dashboard and in `run next`.
+- Stage exits (Rework, outcome, gate evidence, forced reasons) show on the dashboard and in `run next`. A Rework exit reads like `Started Rework 2 from finish to define (F3=behavior)`; one saved without a destination went to Build.
 
 #### Block, resume and Rework
 
@@ -159,7 +159,7 @@ Otherwise it runs `git worktree remove` (no `--force`), then deletes the branch 
 
 - **Needs you** covers blocked runs that may need attention; they come first, count in the page title and drive the andon strip and opt-in browser notifications. Automatic context compaction stays blocked, with its reason, until agent activity resumes.
 - The detail is a route card along Define, Build, Check and Finish plus a Model routing table (requested next to actual usage, "Mismatch" when they differ), with the run's facts beside it from 1280 px. A local spec or ticket gets a View link and opens in the Reader, a dialog that renders the Markdown.
-- It lists every pass through a stage (Reworks included) with start, duration and starting activity. Reports show in the last pass of their stage (tickets' under their ticket); blocks and resumes show as "Blocked: <reason>" or "Resumed" (`run inspect`: "Events"). Pauses from the agent's log ([Pauses and requests for attention](usage-tracking.md#pauses-and-requests-for-attention)) and idle gaps appear the same way. Reports are agent-reported and may be incomplete; never include secrets or transcripts.
+- It lists every pass through a stage (Reworks included) with start, duration and starting activity. A Check or Finish pass that led to a Rework is marked sent back, with the Findings that sent it back; a Define pass after a Rework to Define carries its Rework number; each Finding shows its source, such as `from review`. Reports show in the last pass of their stage (tickets' under their ticket); blocks and resumes show as "Blocked: <reason>" or "Resumed" (`run inspect`: "Events"). Pauses from the agent's log ([Pauses and requests for attention](usage-tracking.md#pauses-and-requests-for-attention)) and idle gaps appear the same way. Reports are agent-reported and may be incomplete; never include secrets or transcripts.
 
 ### Tokens and access
 

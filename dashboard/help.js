@@ -23,8 +23,8 @@ function Flow({ reworkCap }) {
   const steps = [
     ['Define', 'Clarify the work, write a spec and acceptance criteria.'],
     ['Build', 'Implement it and run the project’s checks.'],
-    ['Check', `Review the code. Findings go back to Build for a Rework, up to ${reworkCap} times.`],
-    ['Finish', 'Open a pull request and watch its CI.'],
+    ['Check', `Review the code. Findings go back for a Rework, to Build or to Define when the spec must change, up to ${reworkCap} times.`],
+    ['Finish', 'Open a pull request and watch its CI. Review follow-ups go back for a Rework too.'],
     ['Done', 'Jidoka finished its work. The pull request has its own state.'],
   ];
   return html`<ol class="flow">
@@ -181,8 +181,13 @@ function Stages({ reworkCap }) {
     <//>
     <${Topic} title="Rework">
       <p>
-        A <strong>Rework</strong> is a return from Check to Build to fix findings, followed by another Check that covers
-        only the fixes. The agent records each issue as a finding before it sends the Run back; open a Run to see its findings on the Check and Rework entries. A Run gets at most ${reworkCap} Reworks; its row shows the current one as${' '}
+        A <strong>Rework</strong> is a return from Check or Finish to Build to fix findings, followed by another Check that covers
+        only the fixes. Full and Balanced only; Fast has no Rework. The agent records each issue as a finding before it sends the Run back. A
+        finding’s source is the check that raised it, such as <${Code}>code-review<//> or <${Code}>security<//>, or${' '}
+        <${Code}>review<//> for pull request or human review and <${Code}>user<//> for your own request. When a finding changes
+        the spec, <${Code}>jidoka run rework ${'<id>'} --to define<//> returns the Run to Define with your decision: the agent
+        edits the spec, adds new tickets, and Build and Check run again. Open a Run to see its findings and their sources on the
+        Check, Finish and Rework entries. Reworks from Check and from Finish share one count. A Run gets at most ${reworkCap} Reworks; its row shows the current one as${' '}
         <em>Rework 1/${reworkCap}</em>. Findings alone never block a Run: the agent fixes them within the
         ${reworkCap} Reworks. After the second Rework, findings that only change wording or documentation are fixed
         without asking, and the Run shows <em>Needs you</em> only for findings that would change behaviour. When
@@ -198,7 +203,11 @@ function Stages({ reworkCap }) {
         branch it chose at the start. Then it watches the pull request’s CI until every check has finished. When a
         check fails it reads the log, fixes the cause in a new commit, verifies again and pushes. When another pull
         request lands first and leaves this one behind its base branch, the agent merges the base into the branch
-        with a normal commit and watches CI again. Neither the CI fixes nor the base updates are Reworks. The agent
+        with a normal commit and watches CI again. Neither the CI fixes nor the base updates are Reworks. In Full and
+        Balanced, a review comment or a request from you that needs a code change becomes a finding from${' '}
+        <${Code}>review<//> or <${Code}>user<//>. The agent starts a Rework for it, or closes it as dismissed or deferred, and the
+        Run cannot finish while a finding is open. After the Rework the agent updates the description of the open pull
+        request instead of opening a new one. The agent
         records a Finish summary and advances once CI passes on the matching pull request head or confirms there is no CI. If the
         failure cannot be fixed, such as an infrastructure problem or a missing permission, the Run is blocked with that
         reason.
@@ -501,7 +510,8 @@ function Dashboard({ reworkCap }) {
       <p>
         Open a Run to see its route: one entry for every pass through a stage, so a Run with Reworks lists each Build
         and Check in order. Each entry shows when it started, how long it ran and the activity it started with. A Check
-        that led to a Rework is marked sent back.
+        or Finish that led to a Rework is marked sent back, and a Define entry after a Rework to Define carries its
+        Rework number. Each finding names its source.
       </p>
       <p>
         When you have change groups (<${Code}>jidoka group create<//>), a Change groups section below the line lists
@@ -564,7 +574,7 @@ function Dashboard({ reworkCap }) {
         A panel on the right that follows the Run along its route. <${Code}>jidoka run inspect<//> prints the full record, including the worktree and base commit, and a new session reads it to continue the Run. The header shows the title, project, workflow mode and branch, then one status row: the status, the pull request and its state, the spec, the Rework count when there is any, and when the Run was last updated. A blocked Run turns that row amber and shows the full status reason.
       </p>
       <p>
-        Below it, the route shows one entry per stage pass from the Run's timeline. Each Rework gets its own Build entry labelled <em>Build · Rework N</em>, and a Check that sent work back says so. Each entry shows when it started, how long it took, the activity it started with, when the Run was blocked or resumed during it, and the reports filed under its stage: a report goes in the last pass of its stage that had started by then, or in the nearest pass of that stage. Reports from older Runs that name no stage go in the pass that was running when they came in. Stage summaries sit on the last pass of their stage. Tokens are not shown per pass; the Token usage table has them per stage. The first ordinary Build pass (not a Rework) lists the tickets it started and every ticket no pass has started yet, with their own reports, and the current ticket is marked In progress. A Rework Build pass lists only the tickets it started. Tickets that have not started appear in a Tickets group when the Run has no ordinary Build pass, even if it has Rework Build passes. Other reports holds reports outside every pass, reports for tickets that are not listed and summaries of stages without a pass.
+        Below it, the route shows one entry per stage pass from the Run's timeline. Each Rework gets its own Build entry labelled <em>Build · Rework N</em>, or a <em>Define · Rework N</em> entry first when it went back to Define, and a Check or Finish that sent work back says so. Stage gates name where each Rework started and went, such as <em>Started Rework 2 from Finish to Define</em>. Each entry shows when it started, how long it took, the activity it started with, when the Run was blocked or resumed during it, and the reports filed under its stage: a report goes in the last pass of its stage that had started by then, or in the nearest pass of that stage. Reports from older Runs that name no stage go in the pass that was running when they came in. Stage summaries sit on the last pass of their stage. Tokens are not shown per pass; the Token usage table has them per stage. The first ordinary Build pass (not a Rework) lists the tickets it started and every ticket no pass has started yet, with their own reports, and the current ticket is marked In progress. A Rework Build pass lists only the tickets it started. Tickets that have not started appear in a Tickets group when the Run has no ordinary Build pass, even if it has Rework Build passes. Other reports holds reports outside every pass, reports for tickets that are not listed and summaries of stages without a pass.
       </p>
       <p>
         Older Runs without a timeline still show the four stations, Define, Build, Check and Finish, each with its summary, skills, activity and the fresh tokens spent there. When the Run uses model routing, a Model routing section sits above Token usage: for every routed Stage it shows the model and effort requested next to what the usage shows, the same text <${Code}>jidoka run inspect<//> prints, with a visible <em>Mismatch</em> label when they differ. Token usage is a section with the full table, open while the Run is active. The footer has the repository and Run id with copy buttons, and <em>Delete run…</em>. The sheet does not show the worktree path, the base commit or how long ago the pull request state was checked. Fields the agent never recorded are left out, never guessed.

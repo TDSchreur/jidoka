@@ -554,6 +554,32 @@ fn render_tickets(run: &Run, out: &mut String) {
     }
 }
 
+/// Each Rework: where it started and went, the HEAD it started at, its classification, the included
+/// Findings and the user's decision.
+fn render_reworks(run: &Run, out: &mut String) {
+    if run.rework_history.is_empty() {
+        return;
+    }
+    out.push_str("Reworks\n");
+    for record in &run.rework_history {
+        let head = record
+            .head
+            .as_deref()
+            .map_or_else(String::new, |head| format!(" at {}", shown(head)));
+        out.push_str(&format!(
+            "  {}  from {} to {}{head}, {}: {}\n",
+            record.number,
+            record.from.name(),
+            record.to.name(),
+            record.classification.label(),
+            shown(&record.included.summary()),
+        ));
+        if let Some(decision) = &record.decision {
+            out.push_str(&format!("    decision: {}\n", shown(decision)));
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "formats every section of the run report as one long string builder"
@@ -641,7 +667,7 @@ pub(crate) fn render(run: &Run) -> String {
                 .rework
                 .map_or_else(String::new, |n| format!(", sent back to rework {n}"));
             out.push_str(&format!(
-                "  {} {state}{reason}  {}: {}{}\n    reviewed {}{rework}{fix}\n",
+                "  {} {state}{reason}  from {}: {}{}\n    reviewed {}{rework}{fix}\n",
                 finding.id,
                 shown(&finding.check),
                 shown(&finding.text),
@@ -653,6 +679,7 @@ pub(crate) fn render(run: &Run) -> String {
             ));
         }
     }
+    render_reworks(run, &mut out);
     if let Some(ticket) = run.active_ticket() {
         out.push_str(&field("Current ticket", Some(&ticket.reference)));
     }

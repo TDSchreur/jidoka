@@ -1,3 +1,4 @@
+use super::stage_exit::ReworkFindings;
 use super::*;
 use crate::test_support::{TestDir, advance_to, force_advance, new_run};
 
@@ -477,6 +478,8 @@ fn a_rework_to_define_from_check_or_finish_needs_a_behavior_finding_and_a_decisi
             (origin, Stage::Define, Some("abc1234"))
         );
         assert_eq!(moved.stage_exits.last().unwrap().to, Some(Stage::Define));
+        let define = moved.timeline.last().unwrap();
+        assert_eq!((define.stage, define.rework), (Stage::Define, Some(1)));
     }
 }
 

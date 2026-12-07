@@ -334,6 +334,10 @@ fn rework_notes_appear_only_in_the_pass_a_rework_led_into() {
     assert_eq!(notes(&run(Mode::Full, Stage::Build, None)), [false; 3]);
     let mut define = reworked(Stage::Define);
     assert_eq!(notes(&define), [true, false, false]);
+    assert!(
+        render(&build(&define).unwrap())
+            .contains("  check: Started Rework 1 from check to define (F1=behavior)\n")
+    );
     let forced = crate::run::Exit::Override {
         reason: "Spec edited".into(),
     };

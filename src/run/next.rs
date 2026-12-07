@@ -8,8 +8,8 @@ use crate::{
     run::gate::{self, AssessmentPurpose, ReviewSelection},
     run::inspect::{choice_text, shown},
     run::{
-        Evaluation, ExitOutcome, GateResult, GateStatus, Mode, ReworkFindings, Run, RunStatus,
-        Stage, StageExit, Ticket, TicketStatus,
+        Evaluation, ExitOutcome, GateResult, GateStatus, Mode, Run, RunStatus, Stage, StageExit,
+        Ticket, TicketStatus,
     },
     stages::{self, Destination, Gate},
 };
@@ -184,6 +184,9 @@ pub(crate) struct StageGates<'a> {
     rework: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     exit: Option<&'a ExitOutcome>,
+    /// Where the saved exit went; absent for the current pass and for exits saved without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to: Option<Stage>,
     gates: Vec<GateDisplay>,
 }
 
@@ -213,6 +216,7 @@ pub(crate) fn stage_gates(run: &Run, mut current: Vec<Evaluation>) -> Vec<StageG
         stage: exit.stage,
         rework: exit.rework,
         exit: Some(&exit.outcome),
+        to: exit.to,
         gates: gate_display(exit.gates.clone()),
     });
     let remaining = stages::stages(mode).iter().filter_map(|&stage| {
@@ -234,6 +238,7 @@ pub(crate) fn stage_gates(run: &Run, mut current: Vec<Evaluation>) -> Vec<StageG
             stage,
             rework: active.then_some(run.rework).flatten(),
             exit: None,
+            to: None,
             gates: gate_display(gates),
         })
     });
@@ -701,17 +706,13 @@ fn render_exits(out: &mut String, exits: &[StageExit]) {
             ExitOutcome::Accepted => "Accepted".to_string(),
             ExitOutcome::Override { reason } => format!("Override ({})", shown(reason)),
             ExitOutcome::Merged { url } => format!("PR merge observed ({})", shown(url)),
-            ExitOutcome::Rework { number, included } => {
-                let ids = match included {
-                    ReworkFindings::Classified { findings } => findings
-                        .iter()
-                        .map(|f| format!("{}={}", f.id, f.classification.label()))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    ReworkFindings::Historical { finding, .. } => finding.clone(),
-                };
-                format!("Started Rework {number} ({})", shown(&ids))
-            }
+            ExitOutcome::Rework { number, included } => format!(
+                "Started Rework {number} from {} to {} ({})",
+                exit.stage.name(),
+                // Stage exits saved before they stored a destination came from Reworks to Build.
+                exit.to.unwrap_or(Stage::Build).name(),
+                shown(&included.summary())
+            ),
         };
         out.push_str(&format!("  {}{pass}: {outcome}\n", exit.stage.name()));
         for gate in &exit.gates {

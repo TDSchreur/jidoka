@@ -30,7 +30,7 @@ mod reports;
 mod stage_exit;
 pub(crate) use stage_exit::{
     CiEvidence, Evaluation, Exit, ExitOutcome, GateResult, GateStatus, MAX_GATE_RESULTS,
-    ReworkFindings, ReworkRecord, SkippedReview, StageExit, next_rework,
+    ReworkRecord, SkippedReview, StageExit, next_rework,
 };
 mod store;
 pub(crate) use store::{AdvanceMetadata, PrResult};
@@ -109,7 +109,7 @@ pub(crate) struct Run {
     /// Who set the current block, when the run recorded an explicit source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) block_source: Option<LifecycleSource>,
-    /// Number of the current or latest Rework: a return from Check to Build.
+    /// Number of the current or latest Rework: a return from Check or Finish to Build or Define.
     #[serde(default)]
     pub(crate) rework: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -929,7 +929,12 @@ fn mark(run: &mut Run, at: u64, activity: Option<String>) {
     let current = Mark {
         at,
         stage,
-        rework: if building { run.rework } else { None },
+        // A run is back in Define only through a Rework to Define, so its Define mark carries that Rework.
+        rework: if building || stage == Stage::Define {
+            run.rework
+        } else {
+            None
+        },
         ticket: if building {
             run.active_ticket().map(|ticket| ticket.reference.clone())
         } else {
