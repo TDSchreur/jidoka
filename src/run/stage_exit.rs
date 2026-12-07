@@ -177,7 +177,8 @@ pub(crate) enum ReworkFindings {
 }
 
 impl ReworkFindings {
-    /// The included Findings as text: `F1=behavior, F2=wording`, or the triggering Finding of an old record.
+    /// The included Findings as text: `F1=behavior, F2=wording`; for an old record its saved IDs
+    /// (`F1, F2`), or the triggering Finding when it saved none.
     pub(crate) fn summary(&self) -> String {
         match self {
             Self::Classified { findings } => findings
@@ -185,6 +186,10 @@ impl ReworkFindings {
                 .map(|f| format!("{}={}", f.id, f.classification.label()))
                 .collect::<Vec<_>>()
                 .join(", "),
+            Self::Historical {
+                findings: Some(ids),
+                ..
+            } if !ids.is_empty() => ids.join(", "),
             Self::Historical { finding, .. } => finding.clone(),
         }
     }
@@ -879,17 +884,16 @@ mod tests {
         let old = r#"{"number":1,"at":5,"finding":"F1","findings":["F1","F2"],"classification":"wording"}"#;
         let record: ReworkRecord = serde_json::from_str(old).unwrap();
         assert!(matches!(record.included, ReworkFindings::Historical { .. }));
+        assert_eq!(record.included.summary(), "F1, F2");
         assert_eq!((record.from, record.to), (Stage::Check, Stage::Build));
         assert_eq!(record.head, None);
         let old = r#"{"outcome":"rework","number":1,"finding":"F1"}"#;
         let outcome: ExitOutcome = serde_json::from_str(old).unwrap();
-        assert!(matches!(
-            outcome,
-            ExitOutcome::Rework {
-                included: ReworkFindings::Historical { .. },
-                ..
-            }
-        ));
+        let ExitOutcome::Rework { included, .. } = outcome else {
+            panic!("not a Rework outcome: {outcome:?}");
+        };
+        assert!(matches!(included, ReworkFindings::Historical { .. }));
+        assert_eq!(included.summary(), "F1");
     }
 
     #[test]
