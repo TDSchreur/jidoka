@@ -51,7 +51,13 @@ FIXTURES = {
     "finish_to_define": {
         **BASE, "stage": "define", "rework": 1,
         "timeline": [mark(1000, "build", ticket=T1), mark(2000, "check"), mark(3000, "finish"), mark(4000, "define", rework=1)],
-        "findings": [finding("F1", "open", 3500, rework=1, check="user", reviewed_commit="abcdef123456")],
+        "findings": [
+            finding("F1", "open", 3500, rework=1, check="user", reviewed_commit="abcdef123456"),
+            finding("F2", "dismissed", 3600, resolved_at=3700),
+            finding("F3", "open", 2500, rework=1),
+        ],
+        # The saved list wins over the Rework number on the Findings: F3 carries it but was not included.
+        "rework_history": [{"number": 1, "at": 3900, "from": "finish", "to": "define", "findings": [{"id": "F1", "classification": "spec"}], "classification": "spec"}],
     },
     "events": {
         **BASE, "status": "blocked",
@@ -151,7 +157,7 @@ class RunHistoryTest(unittest.TestCase):
         sent_back = stops[1]
         self.assertTrue(sent_back["sentBack"])
         self.assertEqual(sent_back["heading"], "Sent back with 1 finding · reviewed abcdef1")
-        self.assertEqual(sent_back["lists"], [["Findings that sent Check back", ["F1", "F2"], False]])
+        self.assertEqual(sent_back["lists"], [["Findings that sent Check back", ["F1"], False], ["Other findings recorded in this Check", ["F2"], True]])
         self.assertEqual(stops[2]["lists"], [["Findings for Rework 1", ["F1"], True]])
         last = stops[3]
         self.assertEqual(last["heading"], "0 findings")
@@ -163,8 +169,8 @@ class RunHistoryTest(unittest.TestCase):
         self.assertEqual([s["sentBack"] for s in stops], [False, False, True, False])
         finish = stops[2]
         self.assertEqual(finish["heading"], "Sent back with 1 finding · reviewed abcdef1")
-        self.assertEqual(finish["lists"], [["Findings that sent Finish back", ["F1"], False]])
-        self.assertEqual(finish["sources"], ["user"])
+        self.assertEqual(finish["lists"], [["Findings that sent Finish back", ["F1"], False], ["Other findings recorded in this Finish", ["F2"], True]])
+        self.assertEqual(finish["sources"], ["user", "review"])
 
     def test_events_pauses_and_idle_gaps_go_on_the_pass_that_holds_them(self):
         stops = self.result["events"]["stops"]
