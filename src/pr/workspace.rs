@@ -7,7 +7,7 @@ use crate::{
     pr::host::ToolProblem,
     pr::state::PrState,
     run::inspect::shown,
-    run::{FieldUpdate, Run, UpdateRun},
+    run::{FieldUpdate, FindingState, ReviewAnswer, Run, UpdateRun},
 };
 use std::path::{Path, PathBuf};
 
@@ -25,6 +25,21 @@ pub(crate) struct PrRun {
     pub(crate) pr_state: Option<PrState>,
     /// The pull request URL the run records. `pr open` updates exactly this one.
     pub(crate) pr: Option<String>,
+    /// The review comments of fixed Findings that are not answered yet. `pr open` answers them after its push.
+    pub(crate) unanswered: Vec<UnansweredComment>,
+}
+
+/// The review comment of a fixed Finding that Jidoka has not answered yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UnansweredComment {
+    /// The Finding, such as `F3`.
+    pub(crate) finding: String,
+    /// The Finding's text, which the answer repeats.
+    pub(crate) text: String,
+    /// The commit the Finding was fixed in.
+    pub(crate) fix_commit: String,
+    /// The link to the review comment.
+    pub(crate) url: String,
 }
 
 impl PrRun {
@@ -42,6 +57,23 @@ impl PrRun {
             base_commit: run.base_commit.clone(),
             pr_state: run.pr_status.as_ref().map(|status| status.state),
             pr: run.pr.clone(),
+            unanswered: run
+                .findings
+                .iter()
+                .filter(|finding| finding.state == FindingState::Fixed)
+                .filter_map(|finding| {
+                    let comment = finding.review_comment.as_ref()?;
+                    if comment.answered_at.is_some() {
+                        return None;
+                    }
+                    Some(UnansweredComment {
+                        finding: finding.id.clone(),
+                        text: finding.text.clone(),
+                        fix_commit: finding.fix_commit.clone()?,
+                        url: comment.url.clone(),
+                    })
+                })
+                .collect(),
         }
     }
 
@@ -177,8 +209,11 @@ pub(crate) fn push_branch(git: &dyn Git, dir: &Path, branch: &str) -> Result<(),
 /// `POST /api/runs/{id}`; none changes the run's stage or status.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PrReport {
-    /// The pull request is open at this URL; the run records it.
-    Opened { pull_request: String },
+    /// The pull request is open at this URL; the run records it, and whether each review comment was answered.
+    Opened {
+        pull_request: String,
+        answers: Vec<ReviewAnswer>,
+    },
     /// The base was merged into the branch and pushed.
     BaseMerged { base: String },
     /// The base was merged into the branch but needs the project's verification before it is pushed.
@@ -200,15 +235,19 @@ impl PrReport {
 
     /// The run update that carries this report.
     pub(crate) fn update(&self) -> UpdateRun {
-        let pr = match self {
-            Self::Opened { pull_request } => FieldUpdate::Set(pull_request.clone()),
-            _ => FieldUpdate::Keep,
-        };
-        UpdateRun {
+        let mut update = UpdateRun {
             activity: FieldUpdate::Set(self.activity()),
-            pr,
             ..UpdateRun::default()
+        };
+        if let Self::Opened {
+            pull_request,
+            answers,
+        } = self
+        {
+            update.pr = FieldUpdate::Set(pull_request.clone());
+            update.findings.answers = answers.clone();
         }
+        update
     }
 }
 

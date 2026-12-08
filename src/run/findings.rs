@@ -78,6 +78,17 @@ pub(crate) struct FindingStatus {
     pub(crate) reason: Option<String>,
 }
 
+/// What answering a Finding's review comment came to, as `jidoka pr open` reports it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReviewAnswer {
+    /// The Finding whose review comment was answered.
+    pub(crate) id: String,
+    /// Why the answer failed; none when the comment was answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<String>,
+}
+
 /// What an update does to the run's Findings.
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub(crate) struct FindingsUpdate {
@@ -91,6 +102,13 @@ pub(crate) struct FindingsUpdate {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub(crate) statuses: Vec<FindingStatus>,
+    /// Review comments `jidoka pr open` answered, or failed to answer, after its push.
+    #[serde(
+        rename = "review_answers",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub(crate) answers: Vec<ReviewAnswer>,
 }
 
 /// What `apply` needs to know about the update around the Findings.
@@ -190,6 +208,16 @@ impl FindingsUpdate {
                 CommentLink::parse(link)?;
             }
         }
+        if self.answers.len() > MAX_FINDINGS_PER_UPDATE {
+            return Err(format!(
+                "At most {MAX_FINDINGS_PER_UPDATE} review answers can be recorded at once"
+            ));
+        }
+        for answer in &self.answers {
+            if let Some(error) = &answer.error {
+                check_text("Review answer error", error, MAX_TEXT_BYTES)?;
+            }
+        }
         for status in &self.statuses {
             match (status.state, status.reason.as_deref()) {
                 (FindingState::Dismissed | FindingState::Deferred, reason) => {
@@ -251,6 +279,7 @@ impl FindingsUpdate {
         let FindingsContext { stage, at, git } = *ctx;
         let head = |run: &Run| run.worktree_head(git);
         let mut notes = Vec::new();
+        record_answers(run, &self.answers, at)?;
         if !self.new.is_empty() {
             if run.status == RunStatus::Done {
                 return Err(format!(
@@ -345,6 +374,32 @@ impl FindingsUpdate {
         }
         Ok(notes)
     }
+}
+
+/// Records on each Finding's review comment whether it was answered: `answered_at` and no error on success, the
+/// error otherwise, keeping an earlier `answered_at`.
+fn record_answers(run: &mut Run, answers: &[ReviewAnswer], at: u64) -> Result<(), String> {
+    for answer in answers {
+        let comment = run
+            .findings
+            .iter_mut()
+            .find(|finding| finding.id == answer.id)
+            .and_then(|finding| finding.review_comment.as_mut())
+            .ok_or_else(|| {
+                format!(
+                    "No finding {} with a review comment is recorded on this run",
+                    answer.id
+                )
+            })?;
+        match &answer.error {
+            None => {
+                comment.answered_at = Some(at);
+                comment.answer_error = None;
+            }
+            Some(error) => comment.answer_error = Some(error.clone()),
+        }
+    }
+    Ok(())
 }
 
 /// Refuses a review comment of another pull request than the run's, or on a run without one.
@@ -458,7 +513,7 @@ mod tests {
                     review_comment: None,
                 })
                 .collect(),
-            statuses: Vec::new(),
+            ..FindingsUpdate::default()
         };
         assert!(new(MAX_FINDINGS_PER_UPDATE).validate().is_ok());
         assert!(new(MAX_FINDINGS_PER_UPDATE + 1).validate().is_err());
@@ -556,5 +611,39 @@ mod tests {
         assert!(json["findings"].is_array() && json["finding_status"].is_array());
         let unknown = serde_json::from_str::<crate::run::UpdateRun>(r#"{"bogus":1}"#);
         assert!(unknown.is_err());
+    }
+
+    #[test]
+    fn review_answers_record_when_a_comment_was_answered_or_why_not() {
+        let mut run = run_in(Stage::Finish);
+        let mut first = finding("F1");
+        first.review_comment = Some(ReviewComment::new(
+            "https://github.com/o/r/pull/7#discussion_r1".into(),
+        ));
+        let mut second = first.clone();
+        second.id = "F2".into();
+        second.review_comment.as_mut().unwrap().answered_at = Some(3);
+        run.findings = vec![first, second, finding("F3")];
+        let update: crate::run::UpdateRun = serde_json::from_str(
+            r#"{"review_answers":[{"id":"F1"},{"id":"F2","error":"GitHub was down"}]}"#,
+        )
+        .unwrap();
+        update.validate().unwrap();
+        apply(update.findings, &mut run, Stage::Finish).unwrap();
+        let comment = |index: usize| run.findings[index].review_comment.clone().unwrap();
+        assert_eq!(
+            (comment(0).answered_at, comment(0).answer_error),
+            (Some(7), None)
+        );
+        // A failure keeps an earlier answer's time.
+        assert_eq!(
+            (comment(1).answered_at, comment(1).answer_error.as_deref()),
+            (Some(3), Some("GitHub was down"))
+        );
+
+        let without_comment: crate::run::UpdateRun =
+            serde_json::from_str(r#"{"review_answers":[{"id":"F3"}]}"#).unwrap();
+        let error = apply(without_comment.findings, &mut run, Stage::Finish).unwrap_err();
+        assert!(error.contains("F3 with a review comment"), "{error}");
     }
 }

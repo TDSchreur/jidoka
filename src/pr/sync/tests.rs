@@ -150,6 +150,7 @@ fn run_of(project: &Project) -> PrRun {
         base_commit: None,
         pr_state: None,
         pr: None,
+        unanswered: Vec::new(),
     }
 }
 

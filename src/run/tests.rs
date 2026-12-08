@@ -937,14 +937,14 @@ fn update_refuses_lifecycle_options_and_initialized_mode_changes() {
 }
 
 /// A stored run for the unit tests of the update field groups, which need a `Run` but no store.
-pub(super) fn sample_run() -> Run {
+pub(crate) fn sample_run() -> Run {
     let dir = TestDir::new();
     let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
     new_run(&store, "task")
 }
 
 /// An open Finding with id `id`, for unit tests that need recorded Findings.
-pub(super) fn finding(id: &str) -> Finding {
+pub(crate) fn finding(id: &str) -> Finding {
     Finding {
         id: id.into(),
         check: "security".into(),

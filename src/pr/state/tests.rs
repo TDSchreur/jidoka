@@ -202,6 +202,10 @@ impl PrHost for ReplacingHost<'_> {
         panic!("the refresh reads only the state")
     }
 
+    fn answer_review_comment(&self, _link: &str, _reply: &str) -> Result<(), ToolProblem> {
+        panic!("the refresh reads only the state")
+    }
+
     fn watch(
         &self,
         _url: &str,

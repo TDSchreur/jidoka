@@ -6,6 +6,7 @@ use crate::usage::{
     session_attribution::Mark,
     token_usage::Usage,
 };
+pub(crate) use findings::ReviewAnswer;
 use findings::{FindingsContext, FindingsUpdate};
 use model_routing::RoutingUpdate;
 use reports::ReportsUpdate;
@@ -26,7 +27,7 @@ mod lifecycle;
 mod review_comment;
 use lifecycle::FindingClassification;
 pub(crate) use lifecycle::{ClassifiedFinding, LifecycleRequest, LifecycleSource, parse_lifecycle};
-pub(crate) use review_comment::ReviewComment;
+pub(crate) use review_comment::{Comment, CommentLink, ReviewComment};
 mod model_routing;
 mod reports;
 mod stage_exit;
@@ -1006,4 +1007,4 @@ pub(crate) fn save_records<T: Serialize>(path: &Path, records: &[T]) -> io::Resu
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
