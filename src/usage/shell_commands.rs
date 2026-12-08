@@ -72,9 +72,7 @@ pub(crate) fn named_runs(
             continue;
         }
         let words = command_words(&segment.text);
-        let program = words
-            .first()
-            .map(|word| word.rsplit('/').next().unwrap_or(word));
+        let program = words.first().map(|word| program_name(word));
         let subcommand = (words.get(1), words.get(2));
         let drives = matches!(
             subcommand,
@@ -118,6 +116,18 @@ pub(crate) fn run_claims(
     variables: &mut Variables,
 ) -> HashSet<String> {
     named_runs(command, ids, variables).claimed
+}
+
+/// The file name of a command's program word; `jidoka.exe` in any case is `jidoka`.
+///
+/// Both `/` and `\` separate folders, so a Windows path such as `C:\tools\jidoka.exe` counts too.
+pub(crate) fn program_name(word: &str) -> &str {
+    let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
+    if name.eq_ignore_ascii_case("jidoka.exe") {
+        "jidoka"
+    } else {
+        name
+    }
 }
 
 /// One command of a shell line.
@@ -458,4 +468,23 @@ pub(crate) fn skip_git_options(words: &mut Vec<&str>) {
         .take_while(|pair| pair[0] == "-C" || pair[0] == "-c")
         .count();
     words.drain(1..(1 + 2 * skipped).min(words.len()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jidoka_exe_and_windows_paths_claim_and_drive_a_run() {
+        for (command, claims) in [
+            ("jidoka.exe run update 1 build running", true),
+            (r"C:\tools\jidoka.exe run update 1 build running", true),
+            (r#""C:\Program Files\jidoka\Jidoka.Exe" run update 1"#, true),
+            ("JIDOKA.EXE run advance 1", false),
+        ] {
+            let named = named_runs(command, &HashSet::from(["1"]), &mut Variables::new());
+            assert!(named.driven.contains("1"), "{command}");
+            assert_eq!(named.claimed.contains("1"), claims, "{command}");
+        }
+    }
 }

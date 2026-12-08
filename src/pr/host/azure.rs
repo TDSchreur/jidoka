@@ -329,6 +329,8 @@ impl<'a> Build<'a> {
                 &definition,
                 "--branch",
                 target,
+                "--status",
+                "completed",
                 "--query-order",
                 "QueueTimeDesc",
                 "--top",

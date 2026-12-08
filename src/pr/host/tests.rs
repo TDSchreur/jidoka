@@ -1803,7 +1803,12 @@ fn failed_azure_watch_tools() -> Script {
                     "succeeded"
                 };
                 assert!(call.contains("--branch refs/heads/develop "), "{call}");
-                success(json!([{"result": result}]).to_string())
+                // Without the status filter Azure returns the newest run, which has no result yet.
+                if call.contains("--status completed ") {
+                    success(json!([{"result": result}]).to_string())
+                } else {
+                    success(json!([{"status": "inProgress"}]).to_string())
+                }
             } else if call.starts_with("az pipelines runs show") {
                 let result = if call.contains("--id 46 ") {
                     "canceled"
