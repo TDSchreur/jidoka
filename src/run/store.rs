@@ -197,6 +197,7 @@ impl RunStore {
             agent_homes: new.agent_homes,
             usage: None,
             pr_status: None,
+            merged_during_rework: None,
             model_routing: new.model_routing,
         };
         let mut run = run;
@@ -1009,6 +1010,7 @@ mod tests {
                             state: PrState::Open,
                             reason: None,
                             checked_at: 7,
+                            worktree_unmerged: false,
                         },
                     )
                     .unwrap();

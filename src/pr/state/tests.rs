@@ -124,7 +124,9 @@ fn syncing_one_run_reads_the_host_now_even_when_the_state_is_recent() {
     let id = run_waiting_for_ci(&store);
     let host = FakeHost::states(&[PrState::Open, PrState::Merged]);
     refresh(&store, &host, 0).unwrap();
-    let (status, _) = sync_run(&store, &host, &id, 1).unwrap().unwrap();
+    let (status, _) = sync_run(&store, &host, &crate::git::RealGit, &id, 1)
+        .unwrap()
+        .unwrap();
     assert_eq!(status.state, PrState::Merged);
     assert_eq!(stored(&store, &id).unwrap().checked_at, 1);
     assert_eq!(stored(&store, &id).unwrap().state, PrState::Merged);
@@ -243,6 +245,7 @@ fn one_rule_decides_which_pull_request_state_wins() {
         state,
         reason: None,
         checked_at,
+        worktree_unmerged: false,
     };
     let merged = status(PrState::Merged, 20);
     assert!(!status(PrState::Open, 21).supersedes(&merged));
@@ -269,6 +272,7 @@ fn older_and_tied_results_cannot_overwrite_newer_or_terminal_results() {
         state,
         reason: None,
         checked_at,
+        worktree_unmerged: false,
     };
     assert_eq!(
         store
@@ -325,6 +329,7 @@ fn repeated_merged_observation_reconciles_after_entering_finish() {
         state: PrState::Merged,
         reason: None,
         checked_at: 20,
+        worktree_unmerged: false,
     };
     assert_eq!(
         store.record_pr_result(&id, status.clone()).unwrap(),
@@ -363,7 +368,10 @@ fn applying_a_state_records_it_for_the_run_and_says_whether_the_run_changed() {
         recorded: std::cell::RefCell::default(),
         changed: Ok(true),
     };
-    assert_eq!(apply(&recorder, "42", PR, PrState::Merged, 1_000), Ok(true));
+    assert_eq!(
+        apply(&recorder, "42", PR, PrState::Merged, false, 1_000),
+        Ok(true)
+    );
     assert_eq!(
         recorder.recorded.into_inner(),
         [(
@@ -373,6 +381,7 @@ fn applying_a_state_records_it_for_the_run_and_says_whether_the_run_changed() {
                 state: PrState::Merged,
                 reason: None,
                 checked_at: 1_000,
+                worktree_unmerged: false,
             }
         )]
     );
@@ -381,7 +390,139 @@ fn applying_a_state_records_it_for_the_run_and_says_whether_the_run_changed() {
         changed: Err("no dashboard".into()),
     };
     assert_eq!(
-        apply(&refused, "42", PR, PrState::Closed, 1_000),
+        apply(&refused, "42", PR, PrState::Closed, false, 1_000),
         Err("no dashboard".into())
     );
+}
+
+/// The merged state of the pull request at `PR`, and whether it lacked the worktree HEAD.
+fn merged(worktree_unmerged: bool) -> PrStatus {
+    PrStatus {
+        url: PR.into(),
+        state: PrState::Merged,
+        reason: None,
+        checked_at: 20,
+        worktree_unmerged,
+    }
+}
+
+/// A running run in `stage` during Rework 1, which started in Finish with the pull request recorded.
+fn reworked_run(store: &RunStore, stage: Stage) -> crate::run::Run {
+    let mut run = new_run(store, "t");
+    run.pr = Some(PR.into());
+    run.worktree = Some("/nowhere".into());
+    run.stage = stage;
+    run.rework = Some(1);
+    run.rework_history.push(
+        serde_json::from_value(serde_json::json!({
+            "number": 1, "at": 5, "from": "finish", "to": "build", "findings": [], "classification": "wording"
+        }))
+        .unwrap(),
+    );
+    run
+}
+
+fn assert_merged_during_rework(run: &crate::run::Run) {
+    assert_eq!(run.status, RunStatus::Blocked);
+    assert_eq!(
+        run.blocking_reason.as_deref(),
+        Some(
+            "Pull request merged during Rework 1; its fixes are not in it. Choose a follow-up pull request or discard the run."
+        )
+    );
+    assert_eq!(
+        run.block_source,
+        Some(crate::run::LifecycleSource::PullRequest)
+    );
+    assert_eq!(
+        run.merged_during_rework,
+        Some(crate::run::MergedDuringRework {
+            url: PR.into(),
+            rework: 1
+        })
+    );
+    assert_eq!(run.completion, None);
+}
+
+#[test]
+fn a_merge_during_a_rework_blocks_the_run_and_never_completes_it() {
+    let (_dir, store) = store();
+    for stage in [Stage::Define, Stage::Build, Stage::Check] {
+        let mut run = reworked_run(&store, stage);
+        assert_eq!(
+            follow_up(&mut run, &merged(false), 30),
+            Ok(true),
+            "{stage:?}"
+        );
+        assert_merged_during_rework(&run);
+        let shown = crate::run::inspect::render(&run);
+        assert!(
+            shown.contains("Pull request merged during Rework 1"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("Merged early  during Rework 1, without its fixes"),
+            "{shown}"
+        );
+        // The user chose a follow-up pull request; back in Finish the same merge still does not complete the run.
+        run.status = RunStatus::Running;
+        run.stage = Stage::Finish;
+        assert_eq!(follow_up(&mut run, &merged(false), 40), Ok(false));
+        assert_eq!(run.status, RunStatus::Running);
+        assert_eq!(run.completion, None);
+    }
+}
+
+#[test]
+fn a_merge_in_finish_after_a_rework_completes_the_run_only_with_the_worktree_head() {
+    let (_dir, store) = store();
+    let run = reworked_run(&store, Stage::Finish);
+    let mut lacking = run.clone();
+    assert_eq!(follow_up(&mut lacking, &merged(true), 30), Ok(true));
+    assert_merged_during_rework(&lacking);
+    let mut carrying = run;
+    assert_eq!(follow_up(&mut carrying, &merged(false), 30), Ok(true));
+    assert_eq!(carrying.status, RunStatus::Done);
+    assert_eq!(
+        carrying.completion,
+        Some(crate::run::Completion::Merged { url: PR.into() })
+    );
+}
+
+#[test]
+fn the_merged_head_is_compared_with_the_worktree_head_only_after_a_rework_from_finish() {
+    use crate::git::fixture::{TestGit, run_git};
+    let repo = tempfile::TempDir::new().unwrap();
+    let dir = repo.path();
+    run_git(dir, &["init", "-q", "-b", "feature"]);
+    run_git(dir, &["commit", "-q", "--allow-empty", "-m", "pushed"]);
+    let pushed = run_git(dir, &["rev-parse", "HEAD"]);
+    run_git(dir, &["commit", "-q", "--allow-empty", "-m", "rework"]);
+    let head = run_git(dir, &["rev-parse", "HEAD"]);
+    // The host merged the branch with the base merged in on top of the worktree HEAD.
+    let updated = run_git(
+        dir,
+        &["commit-tree", "-p", &head, "-m", "update", "HEAD^{tree}"],
+    );
+
+    let (_dir, store) = store();
+    let mut run = reworked_run(&store, Stage::Finish);
+    run.worktree = Some(dir.display().to_string());
+    let git = TestGit::default();
+    assert!(worktree_unmerged(&run, &pushed, &git));
+    assert!(!worktree_unmerged(&run, &head, &git));
+    assert!(!worktree_unmerged(&run, &updated, &git));
+    assert!(worktree_unmerged(&run, "not-a-commit", &git));
+
+    // Only after a Rework from Finish is the head read with the state, in one call.
+    let host = FakeHost::new(vec![Ok(Head {
+        state: PrState::Merged,
+        commit: pushed,
+        branch: "feature".into(),
+    })]);
+    assert_eq!(read(&host, &git, &run, PR), Ok((PrState::Merged, true)));
+    run.rework_history.clear();
+    assert!(!worktree_unmerged(&run, "not-a-commit", &git));
+    assert_eq!(read(&host, &git, &run, PR), Ok((PrState::Merged, false)));
+    assert_eq!(host.calls(), [format!("head {PR}"), format!("state {PR}")]);
 }

@@ -75,6 +75,7 @@ fn wait_for(
         run,
         &Options::default(),
         host,
+        &crate::git::RealGit,
         recorder,
         &NoClock,
         &mut |text| progress.push(text.to_owned()),
@@ -120,7 +121,7 @@ fn a_pull_request_that_is_not_open_is_recorded_so_the_run_follows_it() {
     );
     assert_eq!(
         progress,
-        [crate::pr::state::describe(PrState::Merged, true).trim_end()]
+        [crate::pr::state::describe(PrState::Merged, true, None).trim_end()]
     );
 }
 

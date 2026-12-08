@@ -134,11 +134,13 @@ When Build has a pending listed ticket and no ticket in progress, `run check` ad
 
 `jidoka run sync <run-id> [--json]` reads the run's pull request state (`gh` for GitHub, `az` for Azure Repos): merged completes a run in Finish (keeping its summary or recording "Pull request merged") and clears the activity; closed blocks with "PR closed without merge"; open changes nothing, as does an unreachable host. The dashboard does this for every run with a pull request, as does `jidoka pr wait`.
 
+A merge during a Rework does not complete the run ([ADR-0044](adr/0044-a-rework-can-start-from-done-while-the-pull-request-is-open.md)). When the run is running or blocked in Define, Build or Check with a Rework under way, or back in Finish after a Rework from Finish (or done) while its worktree `HEAD` is neither the merged head nor one of its ancestors, the merge blocks the run (source `pull-request`) with "Pull request merged during Rework <n>; its fixes are not in it. Choose a follow-up pull request or discard the run." and records `merged_during_rework: {url, rework}`. For that comparison, after a Rework from Finish the merged head is read in the same host call as the state. A merge of that URL never completes the run, also not later in Finish, and `run advance` keeps refusing it. For a follow-up pull request, resume the run (`jidoka run resume <run-id> --source <text>`) and continue it: in Finish, `jidoka pr open` treats the merged pull request as not recorded, opens (or adopts an open) pull request from the branch and records its URL, whose merge completes the run as usual. To drop the work, use `jidoka run cleanup <run-id> --discard`. `run inspect` shows such a pull request as `Merged early` while the run still records it.
+
 ### Cleanup
 
 `jidoka run cleanup <run-id> [--discard [--force]]` removes the worktree and local branch after the pull request merged. Run it from the main checkout. A directory git does not list as a worktree is left alone and named.
 
-It reads the pull request state fresh and refuses (exit 1, nothing removed) unless it is merged, and also when the run records no pull request, the pull request is from another branch, a worktree is recorded without a branch, the worktree is detached, on another branch, locked, dirty or contains your current directory, the local branch is not at the merged head commit or is checked out in another worktree, or a recorded path is relative.
+It reads the pull request state fresh and refuses (exit 1, nothing removed) unless it is merged, and also when the run records no pull request, the recorded pull request merged during a Rework without its fixes (`merged_during_rework`; use `--discard`), the pull request is from another branch, a worktree is recorded without a branch, the worktree is detached, on another branch, locked, dirty or contains your current directory, the local branch is not at the merged head commit or is checked out in another worktree, or a recorded path is relative.
 
 Otherwise it runs `git worktree remove` (no `--force`), then deletes the branch with `git update-ref -d` pinned to the checked commit (squash merges work; a moved branch is kept). The worktree goes with everything in it (gitignored files such as `.env` too); the remote branch stays. The run stays on the dashboard with worktree and branch cleared, the activity "Cleaned up worktree and branch" and a `workspace_removed` marker that `run inspect` shows as `removed by run cleanup` (`jidoka run update --worktree` clears it; older runs read `unknown (not recorded)`; [ADR-0036](adr/0036-a-cleaned-up-run-keeps-a-workspace-removed-marker.md)). 
 
@@ -155,7 +157,7 @@ Otherwise it runs `git worktree remove` (no `--force`), then deletes the branch 
   {"action":"rework","findings":[{"id":"F1","classification":"behavior"},{"id":"F2","classification":"wording"}],"decision":"User approved the behavior fix"}
   ```
 
-- Server-owned fields: `updated_at`, `completion`, `rework`, `block_source`, `rework_history` and `pr_status` (Open, Draft, Merged or Closed; read about once a minute until merged with `gh`, or `az` and its `azure-devops` extension; unknown without the tool or sign-in). `GET /api/runs[/<id>]` also returns the derived `needs_you`.
+- Server-owned fields: `updated_at`, `completion`, `rework`, `block_source`, `rework_history`, `merged_during_rework` and `pr_status` (Open, Draft, Merged or Closed; read about once a minute until merged with `gh`, or `az` and its `azure-devops` extension; unknown without the tool or sign-in). `GET /api/runs[/<id>]` also returns the derived `needs_you`.
 - `DELETE /api/runs/<id>` needs the page's session token (`X-Session-Token`) and removes only the record.
 
 ### What the dashboard shows

@@ -43,13 +43,24 @@ fn require_open_at(
     head: &str,
     commit: &str,
 ) -> Result<(), String> {
+    let merged_early = run
+        .merged_during_rework
+        .as_ref()
+        .is_some_and(|merged| run.pr.as_deref() == Some(merged.url.as_str()));
+    let hint = if merged_early {
+        format!(
+            "it merged during a Rework without its fixes, so open a follow-up pull request with `jidoka pr open {}`",
+            run.id
+        )
+    } else {
+        format!(
+            "if it merged, run `jidoka run sync {}` to reconcile the run",
+            run.id
+        )
+    };
     require(
         state == pr::state::PrState::Open,
-        &format!(
-            "Pull request is {}; if it merged, run `jidoka run sync {}` to reconcile the run",
-            state.label(),
-            run.id
-        ),
+        &format!("Pull request is {}; {hint}", state.label()),
     )?;
     require(
         head == commit,
@@ -103,6 +114,7 @@ pub(super) fn ci_passed(
             state: result.state,
             reason: None,
             checked_at,
+            worktree_unmerged: false,
         },
     })
 }

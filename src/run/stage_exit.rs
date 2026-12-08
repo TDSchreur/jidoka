@@ -779,6 +779,7 @@ mod tests {
             state: PrState::Open,
             reason: None,
             checked_at: 5,
+            worktree_unmerged: false,
         };
         run.leave(
             Exit::Accepted {
@@ -825,6 +826,7 @@ mod tests {
             state: PrState::Open,
             reason: None,
             checked_at: 5,
+            worktree_unmerged: false,
         };
         let merged = PrStatus {
             state: PrState::Merged,
@@ -1054,6 +1056,7 @@ mod tests {
                 state: PrState::Open,
                 reason: None,
                 checked_at: 5,
+                worktree_unmerged: false,
             },
         };
         let cases = [

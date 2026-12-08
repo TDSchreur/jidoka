@@ -667,6 +667,7 @@ async fn the_run_list_carries_the_pull_request_state_the_server_stored() {
                 state: PrState::Merged,
                 reason: None,
                 checked_at: 42,
+                worktree_unmerged: false,
             },
         )
         .unwrap();

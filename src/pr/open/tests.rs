@@ -136,6 +136,7 @@ fn run_of(project: &Project) -> PrRun {
         pr_state: None,
         pr: None,
         unanswered: Vec::new(),
+        merged_during_rework: None,
     }
 }
 
@@ -696,4 +697,22 @@ fn a_run_that_is_not_running_answers_no_review_comment() {
     .unwrap();
     assert!(opened.review_replies.is_empty());
     assert_eq!(host_calls(&host, "answer"), 0);
+}
+
+#[test]
+fn a_pull_request_that_merged_during_a_rework_is_replaced_by_a_follow_up() {
+    let project = Project::new();
+    let mut run = run_of(&project);
+    run.pr = Some("https://github.com/o/r/pull/6".into());
+    run.merged_during_rework = run.pr.clone();
+    let host = FakeHost::opening(URL);
+    let api = FakeApi::default();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+
+    assert_eq!(opened.pull_request, URL);
+    assert!(opened.created);
+    // The merged pull request is neither asked about nor updated; the run records the new one.
+    assert_eq!(host_calls(&host, "recorded"), 0);
+    assert_eq!(host_calls(&host, "update_body"), 0);
+    assert_eq!(*api.updates.borrow(), [opened_report()]);
 }

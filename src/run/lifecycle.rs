@@ -76,6 +76,13 @@ pub(crate) enum LifecycleRequest {
     },
 }
 
+/// Why a run is blocked when its pull request merged during Rework `rework`.
+pub(crate) fn merged_during_rework_reason(rework: u32) -> String {
+    format!(
+        "Pull request merged during Rework {rework}; its fixes are not in it. Choose a follow-up pull request or discard the run."
+    )
+}
+
 fn rework_destination() -> Stage {
     Stage::Build
 }
@@ -91,6 +98,31 @@ impl Run {
             return Err("Only a running run can be blocked".into());
         }
         self.set_block(reason, source, at)
+    }
+
+    /// Blocks a running or blocked run whose pull request at `url` merged during Rework `rework`, so without its
+    /// fixes, and records that merge (ADR-0044). The reason replaces an earlier block's; the user chooses between a
+    /// follow-up pull request and discarding the run.
+    pub(crate) fn block_merged_during_rework(
+        &mut self,
+        url: &str,
+        rework: u32,
+        at: u64,
+    ) -> Result<(), String> {
+        if !matches!(self.status, RunStatus::Running | RunStatus::Blocked) {
+            return Err("Only a running or blocked run can be blocked".into());
+        }
+        self.set_block(
+            &merged_during_rework_reason(rework),
+            LifecycleSource::PullRequest,
+            at,
+        )?;
+        self.merged_during_rework = Some(super::MergedDuringRework {
+            url: url.to_owned(),
+            rework,
+        });
+        self.activity = None;
+        Ok(())
     }
 
     pub(crate) fn resume(
