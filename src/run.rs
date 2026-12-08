@@ -7,6 +7,7 @@ use crate::usage::{
     token_usage::Usage,
 };
 use findings::{FindingsContext, FindingsUpdate};
+pub(crate) use findings::{MAX_ANSWERS_PER_UPDATE, ReviewAnswer};
 use model_routing::RoutingUpdate;
 use reports::ReportsUpdate;
 use serde::{Deserialize, Serialize};
@@ -23,8 +24,13 @@ use tickets::TicketsUpdate;
 
 mod findings;
 mod lifecycle;
+mod review_comment;
 use lifecycle::FindingClassification;
-pub(crate) use lifecycle::{ClassifiedFinding, LifecycleRequest, LifecycleSource, parse_lifecycle};
+pub(crate) use lifecycle::{
+    ClassifiedFinding, LifecycleRequest, LifecycleSource, merged_during_rework_reason,
+    merged_head_unfetched_reason, parse_lifecycle,
+};
+pub(crate) use review_comment::{Comment, CommentLink, ReviewComment};
 mod model_routing;
 mod reports;
 mod stage_exit;
@@ -188,6 +194,10 @@ pub(crate) struct Run {
     /// The state of the pull request, read from its host by the dashboard server. Callers cannot set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pr_status: Option<PrStatus>,
+    /// The recorded pull request that merged during a Rework without its fixes (ADR-0044). Its merge never
+    /// completes the run, and `pr open` opens a follow-up pull request instead of updating it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) merged_during_rework: Option<MergedDuringRework>,
     /// The model-routing selection resolved when the run started; absent when none applied. A selection
     /// recorded in an earlier shape reads as absent.
     #[serde(
@@ -217,6 +227,14 @@ pub(crate) enum Completion {
         head: String,
         reason: String,
     },
+}
+
+/// A pull request that merged while the run was in a Rework, so the Rework's fixes are not in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct MergedDuringRework {
+    pub(crate) url: String,
+    /// The Rework the run was in.
+    pub(crate) rework: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,6 +291,55 @@ impl Run {
 
     pub(crate) fn check_finish_summary(&self) -> Result<(), String> {
         summaries::check_done(self)
+    }
+
+    /// Whether the pull request at `url` merged during a Rework without its fixes (ADR-0044).
+    ///
+    /// Such a merge never completes the run. Two spellings of one pull request compare equal.
+    pub(crate) fn merged_early(&self, url: &str) -> bool {
+        self.merged_during_rework.as_ref().is_some_and(|merged| {
+            find::pull_request_key(&merged.url) == find::pull_request_key(url)
+        })
+    }
+
+    /// The early merge of the recorded pull request, when the run still records the one that merged during a Rework.
+    pub(crate) fn recorded_pr_merged_early(&self) -> Option<&MergedDuringRework> {
+        let url = self.pr.as_deref()?;
+        self.merged_during_rework
+            .as_ref()
+            .filter(|_| self.merged_early(url))
+    }
+
+    /// The spans a Rework from done left out of the run's time: from when the run was done to that Rework.
+    fn done_spans(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.rework_history
+            .iter()
+            .filter_map(|rework| Some((rework.done_at?, rework.at)))
+    }
+
+    /// Whether the run was active at `ts`, the only time token usage, pauses, idle gaps and attention count.
+    ///
+    /// A run is active from its first Timeline mark to `finished_at`, except while it was done before a Rework took
+    /// it back up (ADR-0044).
+    pub(crate) fn active_at(&self, ts: u64) -> bool {
+        self.timeline.first().is_some_and(|first| first.at <= ts)
+            && self.finished_at.is_none_or(|end| ts <= end)
+            && !self.done_spans().any(|(done, back)| done < ts && ts < back)
+    }
+
+    /// When each stretch of the run's active time starts: its first Timeline mark, then each Rework from done.
+    pub(crate) fn active_starts(&self) -> impl Iterator<Item = u64> + '_ {
+        self.timeline
+            .first()
+            .map(|first| first.at)
+            .into_iter()
+            .chain(self.done_spans().map(|(_, back)| back))
+    }
+
+    /// Whether the run was done for a while between `from` and `to`, so that stretch was not all active time.
+    pub(crate) fn done_between(&self, from: u64, to: u64) -> bool {
+        self.done_spans()
+            .any(|(done, back)| from <= done && back <= to)
     }
 }
 
@@ -446,6 +513,9 @@ pub(crate) struct Finding {
     /// When its state was last set to something other than open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) resolved_at: Option<u64>,
+    /// The pull request comment a `review` Finding came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) review_comment: Option<ReviewComment>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -821,7 +891,9 @@ fn repeated(flag: &str) -> String {
 pub(crate) fn parse_update(options: &[&str]) -> Result<UpdateRun, String> {
     let mut update = UpdateRun::default();
     let mut args = options.iter();
+    let mut last_flag = None;
     while let Some(flag) = args.next() {
+        let previous = last_flag.replace(*flag);
         let mut next_value = || {
             let value = args
                 .next()
@@ -879,6 +951,11 @@ pub(crate) fn parse_update(options: &[&str]) -> Result<UpdateRun, String> {
             }
             "--finding" | "--finding-status" => {
                 update.findings.parse_option(flag, &mut next_value)?;
+                continue;
+            }
+            "--review-comment" => {
+                let link = next_value()?;
+                update.findings.parse_review_comment(previous, link)?;
                 continue;
             }
             _ => {}
@@ -994,4 +1071,4 @@ pub(crate) fn save_records<T: Serialize>(path: &Path, records: &[T]) -> io::Resu
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -59,6 +59,7 @@ impl Fixture {
             worktree: Some(self.wt.display().to_string()),
             branch: Some("feature".into()),
             pr: Some(PR.into()),
+            pr_merged_early: false,
         }
     }
 
@@ -321,6 +322,21 @@ fn discard_removes_a_run_whose_pull_request_was_closed() {
     let fx = Fixture::new();
     push_feature(&fx);
     discard(&fx, &fx.recorded(), &fx.host_in(PrState::Closed), false).unwrap();
+    assert!(!fx.wt.exists());
+    assert!(!fx.branch_exists());
+}
+
+#[test]
+fn a_pull_request_that_merged_during_a_rework_is_not_the_runs_merge_but_discard_removes_it() {
+    let fx = Fixture::new();
+    let mut run = fx.recorded();
+    run.pr_merged_early = true;
+    let host = fx.host();
+    let message = refusal(fx.cleanup(&run, &host));
+    assert!(message.contains("merged during a Rework"), "{message}");
+    assert!(host.calls().is_empty());
+    fx.assert_untouched();
+    discard(&fx, &run, &fx.host(), true).unwrap();
     assert!(!fx.wt.exists());
     assert!(!fx.branch_exists());
 }

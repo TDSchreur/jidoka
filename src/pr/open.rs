@@ -2,17 +2,18 @@
 //! replaces its description.
 
 use crate::{
-    git::{Git, first_line, valid_branch_name},
+    git::{Git, first_line, is_ancestor, valid_branch_name},
     pr::host::{
         NewPr, OpenPr, Origin, PrHost, ToolProblem, check_origin, detect_host, push_problem,
     },
     pr::state::PrState,
-    pr::workspace::{PrReport, PrRun, RunReporter, Workspace, push_branch},
+    pr::workspace::{PrReport, PrRun, RunReporter, UnansweredComment, Workspace, push_branch},
     run::find::pull_request_key,
     run::inspect::shown,
+    run::{MAX_ANSWERS_PER_UPDATE, MAX_TEXT_BYTES, ReviewAnswer},
 };
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A title longer than this is rejected, which keeps it a short one-line heading.
 const MAX_TITLE_CHARS: usize = 256;
@@ -93,11 +94,34 @@ pub(crate) struct Opened {
     pub(crate) commit: String,
     /// Whether the run now records the pull request; `false` for a run that is not running.
     pub(crate) recorded: bool,
+    /// The review comments of fixed Findings this call answered or failed to answer, after the push.
+    pub(crate) review_replies: Vec<ReviewReply>,
+    /// Review comments of fixed Findings left for the next `pr open`, which answers at most
+    /// `MAX_ANSWERS_PER_UPDATE` per call so every posted reply is recorded.
+    pub(crate) review_replies_waiting: usize,
 }
 
-/// Pushes the run's branch and opens its pull request, or finds the open one and replaces its description
-/// (the title stays), and records its URL on the run. A run that records a pull request only updates that one,
-/// and stops before pushing when it is no longer open or does not come from origin's repository.
+/// What answering one Finding's review comment came to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ReviewReply {
+    /// The Finding, such as `F3`.
+    pub(crate) finding: String,
+    /// The link to the review comment.
+    pub(crate) review_comment: String,
+    /// Whether the reply is posted, by this call or an earlier one.
+    pub(crate) replied: bool,
+    /// Whether the comment is replied to and resolved.
+    pub(crate) answered: bool,
+    /// Why it was not answered.
+    pub(crate) error: Option<String>,
+}
+
+/// Pushes the run's branch and opens its pull request, or updates the open one, and records it on the run.
+///
+/// An open pull request gets the new description (the title stays). After the push the review comments of fixed
+/// Findings are answered. A run that records a pull request only updates that one, and stops before pushing when it
+/// is no longer open or does not come from origin's repository; one that merged during a Rework counts as not
+/// recorded, so a follow-up pull request replaces it.
 /// Nothing is pushed unless the checks pass and the host can see the repository. It never forces a push.
 pub(crate) fn open(
     run: &PrRun,
@@ -140,7 +164,9 @@ pub(crate) fn open(
 
     // Look for the pull request before pushing: it also shows whether the host's tool is signed in.
     let existing = host.find_open(dir, &origin, &branch)?;
-    let existing = match run.pr.as_deref() {
+    // A recorded pull request that merged during a Rework is over: the follow-up gets a pull request of its own.
+    let recorded = run.pr.as_deref().filter(|_| !run.pr_merged_early);
+    let existing = match recorded {
         Some(recorded) => Some(recorded_open(
             run, host, &origin, recorded, &branch, existing,
         )?),
@@ -158,28 +184,159 @@ pub(crate) fn open(
     }
     push_branch(git, dir, &branch).map_err(|error| push_problem(&origin, &branch, &error))?;
 
-    let found = match existing {
-        Some(found) => found,
+    let (found, created) = match existing {
+        Some(found) => (found, false),
         None => match host.create(dir, &origin, &new) {
-            Ok(url) => return finish(run, reporter, branch, base, commit, url, true),
+            Ok(url) => (OpenPr { url, base: None }, true),
             // Someone may have opened it between the look and now: use theirs.
             Err(problem) => match host.find_open(dir, &origin, &branch) {
-                Ok(Some(found)) => found,
+                Ok(Some(found)) => (found, false),
                 _ => return Err(problem),
             },
         },
     };
-    // An open pull request gets this description, so a pass after a Rework updates the one reviewers know.
-    host.update_body(&origin, &found.url, &options.body_file)
-        .map_err(|problem| {
-            ToolProblem(format!(
-                "The branch is pushed to the pull request at {}, but its description could not be replaced: {} Run the command again.",
-                shown(&found.url),
-                problem.0
-            ))
-        })?;
-    let base = found.base.unwrap_or(base);
-    finish(run, reporter, branch, base, commit, found.url, false)
+    if !created {
+        // An open pull request gets this description, so a pass after a Rework updates the one reviewers know.
+        host.update_body(&origin, &found.url, &options.body_file)
+            .map_err(|problem| {
+                ToolProblem(format!(
+                    "The branch is pushed to the pull request at {}, but its description could not be replaced: {} Run the command again.",
+                    shown(&found.url),
+                    problem.0
+                ))
+            })?;
+    }
+    let (review_replies, review_replies_waiting) =
+        answer_review_comments(run, host, git, dir, &commit);
+    finish(
+        run,
+        reporter,
+        Opened {
+            pull_request: found.url,
+            created,
+            branch,
+            base: found.base.unwrap_or(base),
+            commit,
+            recorded: run.running(),
+            review_replies,
+            review_replies_waiting,
+        },
+    )
+}
+
+/// Answers the review comment of each fixed Finding whose fix commit is in the pushed `head`.
+///
+/// A failure is kept as that Finding's outcome and never stops the others. Only a running run's comments are
+/// answered, since only it records the answers and an answer that is not recorded would be given again on the next
+/// `pr open`; for another run each such comment is reported as not answered, with why. For the same reason at most
+/// `MAX_ANSWERS_PER_UPDATE` comments are answered, the number one update records; it also returns how many wait.
+fn answer_review_comments(
+    run: &PrRun,
+    host: &dyn PrHost,
+    git: &dyn Git,
+    dir: &Path,
+    head: &str,
+) -> (Vec<ReviewReply>, usize) {
+    let fixed = run
+        .unanswered
+        .iter()
+        .filter(|comment| is_ancestor(git, dir, &comment.fix_commit, head));
+    if !run.running() {
+        let why = not_running(run);
+        let replies = fixed
+            .map(|comment| ReviewReply {
+                finding: comment.finding.clone(),
+                review_comment: comment.url.clone(),
+                replied: comment.replied,
+                answered: false,
+                error: Some(why.clone()),
+            })
+            .collect();
+        return (replies, 0);
+    }
+    let fixed: Vec<&UnansweredComment> = fixed.collect();
+    let waiting = fixed.len().saturating_sub(MAX_ANSWERS_PER_UPDATE);
+    let replies = fixed
+        .into_iter()
+        .take(MAX_ANSWERS_PER_UPDATE)
+        .map(|comment| answer(host, comment))
+        .collect();
+    (replies, waiting)
+}
+
+/// Why a run that is not running answers no review comment, and what the user can do instead.
+///
+/// A blocked run is resumed and `pr open` run again; a done run cannot be resumed, so the user answers by hand.
+fn not_running(run: &PrRun) -> String {
+    let advice = match run.status.as_str() {
+        "done" => {
+            "A done run cannot be resumed, so reply to the comment and resolve it on the pull request yourself."
+        }
+        _ => "Resume it and run `jidoka pr open` again.",
+    };
+    format!(
+        "run {} is {}, and only a running run records the answer. {advice}",
+        shown(&run.id),
+        shown(&run.status)
+    )
+}
+
+/// Replies to one review comment, unless an earlier `pr open` did, then resolves it.
+fn answer(host: &dyn PrHost, comment: &UnansweredComment) -> ReviewReply {
+    let reply = if comment.replied {
+        Ok(())
+    } else {
+        host.reply_to_review_comment(&comment.url, &reply_to(comment))
+    };
+    let replied = reply.is_ok();
+    let error = reply
+        .and_then(|()| host.resolve_review_comment(&comment.url))
+        .err()
+        .map(|problem| cut(&problem.0, MAX_TEXT_BYTES));
+    ReviewReply {
+        finding: comment.finding.clone(),
+        review_comment: comment.url.clone(),
+        replied,
+        answered: error.is_none(),
+        error,
+    }
+}
+
+/// The one-line answer to a fixed Finding's review comment: `Fixed in <short sha>: <Finding text>`.
+///
+/// The Finding's text can repeat a review comment, which anyone may write, so it is a code span: mentions, links
+/// and bot commands in it do nothing.
+fn reply_to(comment: &UnansweredComment) -> String {
+    let short: String = comment.fix_commit.chars().take(7).collect();
+    let text = comment
+        .text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("Fixed in {short}: {}", code_span(&text))
+}
+
+/// `text` as one Markdown code span, fenced by more backticks than it holds in a row.
+///
+/// A text that starts or ends with a backtick is padded with a space, which Markdown strips again.
+fn code_span(text: &str) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest + 1);
+    let pad = if text.starts_with('`') || text.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
+    format!("{fence}{pad}{text}{pad}{fence}")
+}
+
+/// `text` cut to at most `limit` bytes, at a character boundary.
+fn cut(text: &str, limit: usize) -> String {
+    let mut end = text.len().min(limit);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_string()
 }
 
 /// The pull request the run records, with its base, when it is still open from `branch` in origin's repository,
@@ -230,39 +387,29 @@ fn recorded_open(
     )))
 }
 
-/// Records the pull request on a running run and returns the result.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "seven inputs describing the opened PR; an Opened-like struct would collapse these"
-)]
-fn finish(
-    run: &PrRun,
-    reporter: &dyn RunReporter,
-    branch: String,
-    base: String,
-    commit: String,
-    pull_request: String,
-    created: bool,
-) -> Result<Opened, ToolProblem> {
+/// Records the pull request and the review answers on a running run and returns the result.
+fn finish(run: &PrRun, reporter: &dyn RunReporter, opened: Opened) -> Result<Opened, ToolProblem> {
     if run.running() {
         let report = PrReport::Opened {
-            pull_request: pull_request.clone(),
+            pull_request: opened.pull_request.clone(),
+            answers: opened
+                .review_replies
+                .iter()
+                .map(|reply| ReviewAnswer {
+                    id: reply.finding.clone(),
+                    replied: reply.replied,
+                    error: reply.error.clone(),
+                })
+                .collect(),
         };
         reporter.report(&run.id, &report).map_err(|error| {
             ToolProblem(format!(
                 "The pull request is open at {}, but the run could not be updated: {error}. Run the command again; it finds the pull request and records it.",
-                shown(&pull_request)
+                shown(&opened.pull_request)
             ))
         })?;
     }
-    Ok(Opened {
-        pull_request,
-        created,
-        branch,
-        base,
-        commit,
-        recorded: run.running(),
-    })
+    Ok(opened)
 }
 
 /// The result as text.
@@ -285,6 +432,37 @@ pub(crate) fn render(opened: &Opened, run: &PrRun) -> String {
             shown(&run.status),
             shown(&run.id),
             shown(&opened.pull_request)
+        ));
+    }
+    for reply in opened.review_replies.iter().filter(|reply| reply.answered) {
+        text.push_str(&format!(
+            "  Answered the review comment of {}: {}\n",
+            shown(&reply.finding),
+            shown(&reply.review_comment)
+        ));
+    }
+    text
+}
+
+/// One warning line for each review comment that could not be answered, and one for those left for later.
+fn warnings(opened: &Opened) -> String {
+    let mut text: String = opened
+        .review_replies
+        .iter()
+        .filter_map(|reply| {
+            let error = reply.error.as_deref()?;
+            Some(format!(
+                "Warning: the review comment of {} ({}) was not answered: {} Run `jidoka pr open` again to retry.\n",
+                shown(&reply.finding),
+                shown(&reply.review_comment),
+                shown(error)
+            ))
+        })
+        .collect();
+    if opened.review_replies_waiting > 0 {
+        text.push_str(&format!(
+            "Warning: {} more fixed review comments were not answered, since one `jidoka pr open` answers at most {MAX_ANSWERS_PER_UPDATE}. Run `jidoka pr open` again to answer them.\n",
+            opened.review_replies_waiting
         ));
     }
     text
@@ -326,11 +504,10 @@ impl crate::cli::Command for OpenCommand {
         (_, parsed): &Self::Options,
         (opened, info): Self::Outcome,
     ) -> Result<crate::cli::Output, Box<dyn std::error::Error>> {
-        Ok(crate::cli::Output::json_or_text(
-            parsed.json,
-            &opened,
-            || render(&opened, &info),
-        )?)
+        let mut output =
+            crate::cli::Output::json_or_text(parsed.json, &opened, || render(&opened, &info))?;
+        output.stderr = warnings(&opened);
+        Ok(output)
     }
 }
 

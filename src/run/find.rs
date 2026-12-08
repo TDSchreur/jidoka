@@ -1,8 +1,8 @@
-//! `jidoka run find --pr <url>`: names the unfinished run that recorded a pull request.
+//! `jidoka run find --pr <url>`: names the run that recorded a pull request and still owns it.
 
 use crate::cli::{Output, usage_error};
 use crate::run::inspect::{shown, status_name};
-use crate::run::{Run, RunStatus, Stage};
+use crate::run::{Mode, Run, RunStatus, Stage};
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 
@@ -16,6 +16,8 @@ pub(crate) struct Owner {
     title: String,
     stage: Stage,
     status: RunStatus,
+    /// `None` when the run recorded no mode; serialized as `null`.
+    mode: Option<Mode>,
 }
 
 /// What `run find --json` prints: `found` tells a found run from none.
@@ -58,34 +60,45 @@ impl crate::cli::Command for FindCommand {
         };
         Ok(Output::json_or_text(json, &found, || match &owner {
             Some(owner) => format!(
-                "Run {} owns this pull request: stage {}, status {}\n  {}\n",
+                "Run {} owns this pull request: stage {}, status {}, mode {}\n  {}\n",
                 owner.id,
                 owner.stage.name(),
                 status_name(owner.status),
+                owner.mode.map_or("not recorded", Mode::name),
                 shown(&owner.title)
             ),
-            None => "No unfinished run recorded this pull request.\n".to_string(),
+            None => "No run owns this pull request.\n".to_string(),
         })?)
     }
 }
 
-/// The unfinished run that recorded pull request `url`; the most recently updated one when several did.
+/// The run that recorded pull request `url` and still owns it (ADR-0044).
+///
+/// That is an unfinished run, or a done one that still holds its pull request. An unfinished run wins over a done
+/// one; otherwise the most recently updated one. The pull request's cached state is not read: the caller knows it is
+/// open.
 fn owner(runs: Vec<Run>, url: &str) -> Option<Owner> {
     let wanted = pull_request_key(url);
     runs.into_iter()
-        .filter(|run| run.status != RunStatus::Done)
+        .filter(owns_its_pull_request)
         .filter(|run| {
             run.pr
                 .as_deref()
                 .is_some_and(|pr| pull_request_key(pr) == wanted)
         })
-        .max_by_key(|run| run.updated_at)
+        .max_by_key(|run| (run.status != RunStatus::Done, run.updated_at))
         .map(|run| Owner {
             id: run.id,
             title: run.title,
             stage: run.stage,
             status: run.status,
+            mode: run.mode,
         })
+}
+
+/// Whether a run still owns the pull request it recorded: it is unfinished, or done and still holding it.
+fn owns_its_pull_request(run: &Run) -> bool {
+    run.status != RunStatus::Done || run.released_pull_request().is_none()
 }
 
 /// The parts of a pull request URL that name the pull request, so two spellings of one compare equal.

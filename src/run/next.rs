@@ -434,6 +434,12 @@ pub(crate) fn build(run: &Run, git: &dyn Git) -> Result<Next, String> {
             });
             moves.extend(rework_move(run, mode));
         }
+        Err(reason) if takes_late_review(run) => {
+            note = Some(format!(
+                "{reason}, but its pull request can still take review follow-ups: record them as Findings and start a Rework, as \"After the run is done\" in the instructions says"
+            ));
+            moves.extend(rework_move(run, mode));
+        }
         Err(reason) => note = Some(reason),
     }
     let (selection, checks_unavailable) = match &assessment.reviews {
@@ -487,8 +493,14 @@ pub(crate) fn build(run: &Run, git: &dyn Git) -> Result<Next, String> {
     })
 }
 
+/// Whether `run` is done but its pull request can still take review follow-ups, which continue the run (ADR-0044).
+fn takes_late_review(run: &Run) -> bool {
+    run.status == RunStatus::Done && run.check_takes_late_review().is_ok()
+}
+
 fn stage_instructions(run: &Run, mode: Mode, selection: Option<&reviews::Selection>) -> String {
-    if run.status == RunStatus::Done {
+    // A done run gets the Finish instructions only while a review follow-up can still continue it.
+    if run.status == RunStatus::Done && !takes_late_review(run) {
         return String::new();
     }
     let mut stage_instructions = instructions(

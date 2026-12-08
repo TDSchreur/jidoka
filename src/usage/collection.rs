@@ -211,7 +211,7 @@ pub(crate) fn collect(
                     at,
                     signal @ (crate::usage::attention::Signal::Requested
                     | crate::usage::attention::Signal::Finished),
-                )) if *at >= first.at
+                )) if target.active_at(*at)
                     && *at <= now
                     && (*signal != crate::usage::attention::Signal::Requested
                         || !claimed.iter().any(|other| {
@@ -225,11 +225,7 @@ pub(crate) fn collect(
                             .is_none_or(|updated| *at >= updated))
                     && tracked
                         .iter()
-                        .filter(|run| {
-                            session.belongs_to(run)
-                                && run.timeline.first().is_some_and(|mark| mark.at <= *at)
-                                && run.finished_at.is_none_or(|end| *at <= end)
-                        })
+                        .filter(|run| session.belongs_to(run) && run.active_at(*at))
                         .count()
                         == 1 =>
                 {

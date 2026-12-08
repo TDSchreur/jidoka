@@ -150,6 +150,8 @@ fn run_of(project: &Project) -> PrRun {
         base_commit: None,
         pr_state: None,
         pr: None,
+        unanswered: Vec::new(),
+        pr_merged_early: false,
     }
 }
 
@@ -379,6 +381,18 @@ fn a_merged_or_closed_pull_request_is_refused_without_a_commit_or_push() {
             "git was not asked anything"
         );
     }
+}
+
+#[test]
+fn a_pull_request_that_merged_during_a_rework_does_not_stop_the_follow_up_from_taking_the_base() {
+    let project = Project::new();
+    project.base_moves("b.txt", "b changed\n");
+    let mut run = run_of(&project);
+    run.pr = Some("https://github.com/o/r/pull/6".into());
+    run.pr_merged_early = true;
+    run.pr_state = Some(PrState::Merged);
+    let synced = sync(&run, &options(), &TestGit::default(), &FakeApi::default()).unwrap();
+    assert_eq!(synced.outcome, Outcome::Pushed);
 }
 
 #[test]

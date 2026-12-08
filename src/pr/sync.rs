@@ -104,7 +104,10 @@ pub(crate) fn sync(
     reporter: &dyn RunReporter,
 ) -> Result<Synced, ToolProblem> {
     let problem = |text: String| ToolProblem(text);
-    if let Some(state @ (PrState::Merged | PrState::Closed)) = run.pr_state {
+    // A recorded pull request that merged during a Rework is over; the branch still takes the base for its follow-up.
+    if let (false, Some(state @ (PrState::Merged | PrState::Closed))) =
+        (run.pr_merged_early, run.pr_state)
+    {
         let hint = if state == PrState::Merged {
             format!(" Run `jidoka run cleanup {}`.", run.id)
         } else {

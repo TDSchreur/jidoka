@@ -323,6 +323,111 @@ fn finish_records_findings_also_while_blocked_and_closes_them_without_fixed() {
     );
 }
 
+/// The pull request of the run `finish_with_pull_request` starts, and a review comment on it.
+const RUN_PR: &str = "https://github.com/o/r/pull/7";
+const RUN_PR_COMMENT: &str = "https://github.com/o/r/pull/7#discussion_r11";
+
+/// A Full run in Finish with `RUN_PR` recorded, and the review Finding of `RUN_PR_COMMENT` as F1.
+fn finish_with_pull_request(store: &RunStore) -> String {
+    let id = new_run(store, "task").id;
+    let setup = parse_update(&[
+        "--mode",
+        "jidoka-full",
+        "--worktree",
+        "/work/wt",
+        "--pr",
+        RUN_PR,
+    ]);
+    store.update_with(&id, setup.unwrap(), &FixedGit).unwrap();
+    advance_to(store, &id, Stage::Finish);
+    let finding = parse_update(&[
+        "--finding",
+        "review",
+        "-",
+        "Rename it",
+        "--review-comment",
+        RUN_PR_COMMENT,
+    ]);
+    store.update_with(&id, finding.unwrap(), &FixedGit).unwrap();
+    id
+}
+
+#[test]
+fn a_review_comment_is_recorded_once_whatever_its_spelling() {
+    let dir = TestDir::new();
+    let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
+    let id = finish_with_pull_request(&store);
+    let run = store.get(&id).unwrap().unwrap();
+    let recorded = run.findings[0].review_comment.as_ref().unwrap();
+    assert_eq!(
+        (
+            recorded.url.as_str(),
+            recorded.answered_at,
+            &recorded.answer_error
+        ),
+        (RUN_PR_COMMENT, None, &None)
+    );
+
+    let update = parse_update(&[
+        "--finding",
+        "review",
+        "a.rs:1",
+        "Same comment, other words",
+        "--review-comment",
+        "http://GitHub.com/o/r/pull/7/files#discussion_r11",
+        "--finding",
+        "user",
+        "-",
+        "Also log it",
+    ]);
+    let (run, notes) = store
+        .update_noting(&id, update.unwrap(), &FixedGit)
+        .unwrap()
+        .unwrap();
+    let ids: Vec<_> = run.findings.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, ["F1", "F2"]);
+    assert_eq!(run.findings[1].check, "user");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].starts_with("F1 already records review comment"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_review_comment_that_does_not_fit_is_refused_and_changes_nothing() {
+    let dir = TestDir::new();
+    let path = dir.0.path().join("runs.json");
+    let store = RunStore::open(&path).unwrap();
+    let id = finish_with_pull_request(&store);
+    let saved = std::fs::read(&path).unwrap();
+    let finding = |check: &'static str, link: &'static str| {
+        vec!["--finding", check, "-", "Bug", "--review-comment", link]
+    };
+    for (options, expected) in [
+        (
+            finding("code-review", RUN_PR_COMMENT),
+            "only for a Finding of check review",
+        ),
+        (finding("review", RUN_PR), "#pullrequestreview-<id>"),
+        (
+            finding("review", "https://github.com/o/r/pull/8#discussion_r1"),
+            "another pull request",
+        ),
+        (
+            vec!["--activity", "x", "--review-comment", RUN_PR_COMMENT],
+            "belongs to the --finding right before it",
+        ),
+    ] {
+        let error = parse_update(&options)
+            .map_err(io_invalid)
+            .and_then(|update| store.update_with(&id, update, &FixedGit))
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{options:?}: {error}");
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+    }
+}
+
 #[test]
 fn fast_refuses_findings_in_finish() {
     let dir = TestDir::new();
@@ -373,15 +478,18 @@ fn a_done_run_refuses_open_findings_but_takes_closing_outcomes_and_other_updates
     assert_eq!(done.status, RunStatus::Done);
 
     let saved = std::fs::read(&path).unwrap();
-    for options in [
-        ["--finding", "review", "-", "Late comment"].as_slice(),
-        &["--finding-status", "F2=open"],
+    for (options, expected) in [
+        (
+            ["--finding", "review", "-", "Late comment"].as_slice(),
+            "it has no pull request, so it can no longer start a Rework",
+        ),
+        (
+            &["--finding-status", "F2=open"],
+            "a done run reopens no Findings",
+        ),
     ] {
         let error = update(options).unwrap_err();
-        assert!(
-            error.to_string().contains("can no longer start a Rework"),
-            "{options:?}: {error}"
-        );
+        assert!(error.to_string().contains(expected), "{options:?}: {error}");
         assert_eq!(std::fs::read(&path).unwrap(), saved);
     }
     let closed = update(&[
@@ -394,6 +502,205 @@ fn a_done_run_refuses_open_findings_but_takes_closing_outcomes_and_other_updates
     .unwrap();
     assert_eq!(closed.findings[0].state, FindingState::Deferred);
     assert_eq!(closed.activity.as_deref(), Some("Worktree cleaned up"));
+}
+
+/// A run in `mode` with `pr` recorded, if any, that an override completed in Finish.
+fn done_in_finish(store: &RunStore, mode: &str, pr: Option<&str>) -> String {
+    let id = new_run(store, "task").id;
+    let mut setup = vec![
+        "--mode",
+        mode,
+        "--worktree",
+        "/work/wt",
+        "--summary",
+        "finish=Opened it",
+    ];
+    setup.extend(pr.map(|url| ["--pr", url]).into_iter().flatten());
+    store
+        .update_with(&id, parse_update(&setup).unwrap(), &FixedGit)
+        .unwrap();
+    advance_to(store, &id, Stage::Finish);
+    assert_eq!(force_advance(store, &id, None).status, RunStatus::Done);
+    id
+}
+
+#[test]
+fn a_done_run_with_an_open_pull_request_takes_a_review_finding_and_a_rework() {
+    for (to, options) in [
+        (Stage::Build, ["--finding", "F2=wording"].as_slice()),
+        (
+            Stage::Define,
+            &[
+                "--to",
+                "define",
+                "--finding",
+                "F2=behavior",
+                "--decision",
+                "User asked",
+            ],
+        ),
+    ] {
+        let dir = TestDir::new();
+        let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
+        let id = new_run(&store, "task").id;
+        let update = |options: &[&str]| {
+            let parsed = parse_update(options).map_err(io_invalid)?;
+            store.update_with(&id, parsed, &FixedGit)
+        };
+        let setup = [
+            "--mode",
+            "jidoka-balanced",
+            "--worktree",
+            "/work/wt",
+            "--pr",
+            RUN_PR,
+        ];
+        update(&[setup.as_slice(), &["--summary", "finish=Opened it"]].concat()).unwrap();
+        // A Rework from Check first, so the one from done shows the shared count.
+        advance_to(&store, &id, Stage::Check);
+        update(&["--finding", "code-review", "-", "Typo"]).unwrap();
+        let first = parse_lifecycle("rework", &["--finding", "F1=wording"]).unwrap();
+        store.transition_with(&id, first, &FixedGit).unwrap();
+        update(&["--finding-status", "F1=fixed"]).unwrap();
+        advance_to(&store, &id, Stage::Finish);
+        let finished_at = force_advance(&store, &id, None).finished_at.unwrap();
+
+        let error = update(&["--finding", "code-review", "-", "Late"]).unwrap_err();
+        assert!(
+            error.to_string().contains("only review and user Findings"),
+            "{error}"
+        );
+        update(&[
+            "--finding",
+            "review",
+            "-",
+            "Rename it",
+            "--review-comment",
+            RUN_PR_COMMENT,
+        ])
+        .unwrap();
+        let host = crate::pr::host::FakeHost::states(&[crate::pr::state::PrState::Open]);
+        let request = parse_lifecycle("rework", options).unwrap();
+        let reworked = store
+            .transition_live(&id, request, &FixedGit, &host)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(host.calls(), [format!("state {RUN_PR}")]);
+        assert_eq!(
+            (reworked.status, reworked.stage, reworked.rework),
+            (RunStatus::Running, to, Some(2))
+        );
+        assert!(reworked.completion.is_none() && reworked.finished_at.is_none());
+        let record = reworked.rework_history.last().unwrap();
+        assert_eq!(
+            (record.from, record.to, record.done_at),
+            (Stage::Finish, to, Some(finished_at))
+        );
+        // The earlier exit to done stays.
+        let exits: Vec<_> = reworked
+            .stage_exits
+            .iter()
+            .rev()
+            .take(2)
+            .map(|e| e.to)
+            .collect();
+        assert_eq!(exits, [Some(to), None]);
+    }
+}
+
+#[test]
+fn a_rework_from_done_is_refused_when_the_run_or_its_pull_request_cannot_take_it() {
+    use crate::pr::{host::FakeHost, state::PrState};
+    let dir = TestDir::new();
+    let path = dir.0.path().join("runs.json");
+    let store = RunStore::open(&path).unwrap();
+    let record_late_finding = |id: &str| {
+        let late = parse_update(&["--finding", "review", "-", "Rename it"]).unwrap();
+        store.update_with(id, late, &FixedGit).unwrap();
+    };
+    let merged = {
+        let id = new_run(&store, "task").id;
+        let setup = parse_update(&[
+            "--mode",
+            "jidoka-full",
+            "--worktree",
+            "/work/wt",
+            "--pr",
+            RUN_PR,
+        ]);
+        store.update_with(&id, setup.unwrap(), &FixedGit).unwrap();
+        advance_to(&store, &id, Stage::Finish);
+        store
+            .advance(&id, AdvanceMetadata::default(), |_| {
+                Ok(Exit::Merged { url: RUN_PR.into() })
+            })
+            .unwrap();
+        id
+    };
+    let cleaned_up = done_in_finish(&store, "jidoka-full", Some(RUN_PR));
+    store
+        .transition(
+            &cleaned_up,
+            LifecycleRequest::WorkspaceCleanedUp {
+                worktree: Some("/work/wt".into()),
+                branch: None,
+            },
+        )
+        .unwrap();
+    let open_pr = || {
+        let id = done_in_finish(&store, "jidoka-balanced", Some(RUN_PR));
+        record_late_finding(&id);
+        id
+    };
+    let cases = [
+        (
+            done_in_finish(&store, "jidoka-fast", Some(RUN_PR)),
+            FakeHost::states(&[PrState::Open]),
+            "jidoka-fast has no Rework",
+        ),
+        (
+            merged,
+            FakeHost::states(&[PrState::Open]),
+            "its pull request merged",
+        ),
+        (
+            cleaned_up,
+            FakeHost::states(&[PrState::Open]),
+            "its worktree was cleaned up",
+        ),
+        (
+            done_in_finish(&store, "jidoka-full", None),
+            FakeHost::states(&[PrState::Open]),
+            "it has no pull request",
+        ),
+        (
+            open_pr(),
+            FakeHost::states(&[PrState::Merged]),
+            "its pull request is merged",
+        ),
+        (
+            open_pr(),
+            FakeHost::states(&[PrState::Closed]),
+            "its pull request is closed",
+        ),
+        (
+            open_pr(),
+            FakeHost::new(vec![Err("gh: not signed in".into())]),
+            "Could not read the pull request https://github.com/o/r/pull/7: gh: not signed in",
+        ),
+    ];
+    for (id, host, expected) in cases {
+        let saved = std::fs::read(&path).unwrap();
+        let request = parse_lifecycle("rework", &["--finding", "F1=wording"]).unwrap();
+        let error = store
+            .transition_live(&id, request, &FixedGit, &host)
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{expected}: {error}");
+        assert_eq!(std::fs::read(&path).unwrap(), saved, "{expected}");
+        let run = store.get(&id).unwrap().unwrap();
+        assert_eq!(run.status, RunStatus::Done, "{expected}");
+    }
 }
 
 #[test]
@@ -832,14 +1139,14 @@ fn update_refuses_lifecycle_options_and_initialized_mode_changes() {
 }
 
 /// A stored run for the unit tests of the update field groups, which need a `Run` but no store.
-pub(super) fn sample_run() -> Run {
+pub(crate) fn sample_run() -> Run {
     let dir = TestDir::new();
     let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
     new_run(&store, "task")
 }
 
 /// An open Finding with id `id`, for unit tests that need recorded Findings.
-pub(super) fn finding(id: &str) -> Finding {
+pub(crate) fn finding(id: &str) -> Finding {
     Finding {
         id: id.into(),
         check: "security".into(),
@@ -852,6 +1159,7 @@ pub(super) fn finding(id: &str) -> Finding {
         fix_commit: None,
         at: 1,
         resolved_at: None,
+        review_comment: None,
     }
 }
 

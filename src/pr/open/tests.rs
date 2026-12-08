@@ -121,6 +121,7 @@ fn opened_report() -> (String, PrReport) {
         "100".to_string(),
         PrReport::Opened {
             pull_request: URL.into(),
+            answers: Vec::new(),
         },
     )
 }
@@ -134,6 +135,8 @@ fn run_of(project: &Project) -> PrRun {
         base_commit: None,
         pr_state: None,
         pr: None,
+        unanswered: Vec::new(),
+        pr_merged_early: false,
     }
 }
 
@@ -552,4 +555,273 @@ fn a_failed_push_login_shows_the_credential_helper_lines_before_fatal() {
         problem.0
     );
     assert!(problem.0.contains("credential.helper"), "{}", problem.0);
+}
+
+/// The review comment link of Finding `F<id>` on the pull request at `URL`.
+fn comment_link(id: u32) -> String {
+    format!("{URL}#discussion_r{id}")
+}
+
+/// A running run that records the pull request at `URL`, with fixed review Findings: F1 fixed in the pushed
+/// commit, F2 in a commit the branch does not have.
+fn reworked_run(project: &Project) -> PrRun {
+    let head = fixture::git(&project.wt, &["rev-parse", "HEAD"]).unwrap();
+    let mut run = run_of(project);
+    run.pr = Some(URL.into());
+    run.unanswered = vec![
+        UnansweredComment {
+            finding: "F1".into(),
+            text: "Rename the\nflag".into(),
+            fix_commit: head,
+            url: comment_link(1),
+            replied: false,
+        },
+        UnansweredComment {
+            finding: "F2".into(),
+            text: "Not pushed".into(),
+            fix_commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            url: comment_link(2),
+            replied: false,
+        },
+    ];
+    run
+}
+
+fn listed_host() -> FakeHost {
+    FakeHost::with_open(OpenPr {
+        url: URL.into(),
+        base: Some("develop".into()),
+    })
+}
+
+/// The single pull request report sent for run 100, with the review `answers`.
+fn answered_report(answers: Vec<ReviewAnswer>) -> [(String, PrReport); 1] {
+    [(
+        "100".to_string(),
+        PrReport::Opened {
+            pull_request: URL.into(),
+            answers,
+        },
+    )]
+}
+
+#[test]
+fn a_fixed_review_comment_is_answered_after_the_push_and_the_answer_recorded() {
+    let project = Project::new();
+    let run = reworked_run(&project);
+    let host = listed_host();
+    let api = FakeApi::default();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+
+    let short: String = opened.commit.chars().take(7).collect();
+    // The answer comes after the push and the new description; F2's fix is not in the pushed head.
+    assert_eq!(
+        project.remote_branch("feature"),
+        Some(opened.commit.clone())
+    );
+    assert_eq!(
+        host.calls(),
+        [
+            "find_open feature".to_string(),
+            "check_body".into(),
+            format!("update_body {URL}"),
+            format!(
+                "reply {}: Fixed in {short}: `Rename the flag`",
+                comment_link(1)
+            ),
+            format!("resolve {}", comment_link(1)),
+        ]
+    );
+    assert_eq!(
+        opened.review_replies,
+        [ReviewReply {
+            finding: "F1".into(),
+            review_comment: comment_link(1),
+            replied: true,
+            answered: true,
+            error: None,
+        }]
+    );
+    assert_eq!(
+        *api.updates.borrow(),
+        answered_report(vec![ReviewAnswer {
+            id: "F1".into(),
+            replied: true,
+            error: None,
+        }])
+    );
+    assert!(render(&opened, &run).contains(&format!(
+        "Answered the review comment of F1: {}",
+        comment_link(1)
+    )));
+    assert_eq!(warnings(&opened), "");
+}
+
+#[test]
+fn a_failed_reply_is_a_warning_and_recorded_without_failing_the_command() {
+    let project = Project::new();
+    let run = reworked_run(&project);
+    let host = listed_host().failing_replies("GitHub was down.");
+    let api = FakeApi::default();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+
+    assert_eq!(opened.review_replies.len(), 1);
+    assert!(!opened.review_replies[0].answered);
+    assert_eq!(
+        host_calls(&host, "resolve"),
+        0,
+        "a failed reply resolves nothing"
+    );
+    assert_eq!(
+        *api.updates.borrow(),
+        answered_report(vec![ReviewAnswer {
+            id: "F1".into(),
+            replied: false,
+            error: Some("GitHub was down.".into()),
+        }])
+    );
+    assert_eq!(
+        warnings(&opened),
+        format!(
+            "Warning: the review comment of F1 ({}) was not answered: GitHub was down. Run `jidoka pr open` again to retry.\n",
+            comment_link(1)
+        )
+    );
+}
+
+#[test]
+fn a_reply_whose_resolve_failed_is_recorded_and_not_posted_again() {
+    let project = Project::new();
+    let mut run = reworked_run(&project);
+    let host = listed_host().failing_resolves("GitHub was down.");
+    let api = FakeApi::default();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+    assert_eq!(
+        *api.updates.borrow(),
+        answered_report(vec![ReviewAnswer {
+            id: "F1".into(),
+            replied: true,
+            error: Some("GitHub was down.".into()),
+        }])
+    );
+    assert!(!opened.review_replies[0].answered);
+
+    // The next `pr open` finds the reply recorded and only resolves the comment.
+    run.unanswered[0].replied = true;
+    let host = listed_host();
+    let api = FakeApi::default();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+    assert_eq!(host_calls(&host, "reply"), 0);
+    assert_eq!(
+        host_calls(&host, &format!("resolve {}", comment_link(1))),
+        1
+    );
+    assert!(opened.review_replies[0].answered);
+}
+
+#[test]
+fn one_call_answers_at_most_one_update_of_review_comments_and_leaves_the_rest_for_the_next() {
+    let project = Project::new();
+    let mut run = reworked_run(&project);
+    let fixed = run.unanswered[0].clone();
+    run.unanswered = (1..=MAX_ANSWERS_PER_UPDATE + 1)
+        .map(|id| UnansweredComment {
+            finding: format!("F{id}"),
+            url: comment_link(u32::try_from(id).unwrap()),
+            ..fixed.clone()
+        })
+        .collect();
+    let host = listed_host();
+    let api = FakeApi::default();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+
+    // Every reply posted is in the one update, which the run accepts.
+    assert_eq!(host_calls(&host, "reply"), MAX_ANSWERS_PER_UPDATE);
+    let updates = api.updates.borrow();
+    let [(_, PrReport::Opened { answers, .. })] = updates.as_slice() else {
+        panic!("one pull request report: {updates:?}");
+    };
+    assert_eq!(answers.len(), MAX_ANSWERS_PER_UPDATE);
+    assert_eq!(opened.review_replies_waiting, 1);
+    assert!(
+        warnings(&opened).contains("1 more fixed review comments were not answered"),
+        "{}",
+        warnings(&opened)
+    );
+}
+
+#[test]
+fn a_run_that_is_not_running_answers_no_review_comment_and_says_why() {
+    let project = Project::new();
+    let mut run = reworked_run(&project);
+    run.status = "blocked".into();
+    let host = listed_host();
+    let api = FakeApi::default();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+    assert_eq!(host_calls(&host, "reply"), 0);
+    assert_eq!(host_calls(&host, "resolve"), 0);
+    assert!(api.updates.borrow().is_empty());
+    // Only F1's fix is pushed, so only it is named.
+    assert_eq!(opened.review_replies.len(), 1);
+    let warning = warnings(&opened);
+    assert!(
+        warning.contains("review comment of F1")
+            && warning.contains("not answered: run 100 is blocked")
+            && warning.contains("Resume it"),
+        "{warning}"
+    );
+
+    // A done run cannot be resumed, so the user is told to answer the comment by hand instead.
+    run.status = "done".into();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+    assert_eq!(host_calls(&host, "reply"), 0);
+    let warning = warnings(&opened);
+    assert!(
+        warning.contains("run 100 is done")
+            && warning.contains("yourself")
+            && !warning.contains("Resume it"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn the_finding_text_in_a_reply_is_a_code_span_so_mentions_and_commands_do_nothing() {
+    let comment = |text: &str| UnansweredComment {
+        finding: "F1".into(),
+        text: text.into(),
+        fix_commit: "abc1234def".into(),
+        url: comment_link(1),
+        replied: false,
+    };
+    assert_eq!(
+        reply_to(&comment("Ping @org/team and run /deploy")),
+        "Fixed in abc1234: `Ping @org/team and run /deploy`"
+    );
+    // Backticks in the text never close the span early.
+    assert_eq!(
+        reply_to(&comment("Use `x` or ``y`` here")),
+        "Fixed in abc1234: ```Use `x` or ``y`` here```"
+    );
+    assert_eq!(
+        reply_to(&comment("`flag`")),
+        "Fixed in abc1234: `` `flag` ``"
+    );
+}
+
+#[test]
+fn a_pull_request_that_merged_during_a_rework_is_replaced_by_a_follow_up() {
+    let project = Project::new();
+    let mut run = run_of(&project);
+    run.pr = Some("https://github.com/o/r/pull/6".into());
+    run.pr_merged_early = true;
+    let host = FakeHost::opening(URL);
+    let api = FakeApi::default();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+
+    assert_eq!(opened.pull_request, URL);
+    assert!(opened.created);
+    // The merged pull request is neither asked about nor updated; the run records the new one.
+    assert_eq!(host_calls(&host, "recorded"), 0);
+    assert_eq!(host_calls(&host, "update_body"), 0);
+    assert_eq!(*api.updates.borrow(), [opened_report()]);
 }

@@ -7,12 +7,13 @@
 
 use super::{
     Adapter, Head, Host, LOG_BYTES, LOG_LINES, MAX_BASE_LOOKUPS, MAX_LOGS, NewPr, OpenPr, Origin,
-    RecordedPr, ToolError, ToolOutput, ToolProblem, Tools, encode_segment, excerpt,
+    RecordedPr, ToolError, ToolOutput, ToolProblem, Tools, encode_segment, excerpt, unsupported,
     watch::Snapshot,
 };
 use crate::{
     pr::state::PrState,
     pr::wait::{BaseResult, BaseState, CheckResult, Failure},
+    run::Comment,
 };
 use serde_json::Value;
 use std::{
@@ -196,6 +197,31 @@ impl Adapter for Azure {
     ) -> Result<(), ToolProblem> {
         update_body(tools, &AzurePr::parse(url)?, body_file)
     }
+
+    fn reply(
+        &self,
+        tools: &dyn Tools,
+        pull_request: &str,
+        comment: &Comment,
+        reply: &str,
+    ) -> Result<(), ToolProblem> {
+        let Comment::AzureThread { thread, comment } = *comment else {
+            return Err(unsupported());
+        };
+        AzurePr::parse(pull_request)?.reply_in_thread(tools, thread, comment, reply)
+    }
+
+    fn resolve(
+        &self,
+        tools: &dyn Tools,
+        pull_request: &str,
+        comment: &Comment,
+    ) -> Result<(), ToolProblem> {
+        let Comment::AzureThread { thread, .. } = *comment else {
+            return Err(unsupported());
+        };
+        AzurePr::parse(pull_request)?.resolve_thread(tools, thread)
+    }
 }
 
 /// Looks up how failed builds' pipelines fare on the target branch.
@@ -282,7 +308,7 @@ impl<'a> Build<'a> {
         let start = format!("startLine={start_line}");
         let end = format!("endLine={line_count}");
         // Azure serves task logs as plain text. The Azure CLI writes that response to a new file.
-        let dir = log_directory().ok()?;
+        let dir = private_directory().ok()?;
         let path = dir.path().join("task.log");
         let destination = path.to_str()?;
         check_text("log file path", destination, cfg!(windows)).ok()?;
@@ -329,6 +355,8 @@ impl<'a> Build<'a> {
                 &definition,
                 "--branch",
                 target,
+                "--status",
+                "completed",
                 "--query-order",
                 "QueueTimeDesc",
                 "--top",
@@ -386,12 +414,12 @@ impl<'a> Build<'a> {
     }
 }
 
-/// Creates a temporary directory for the Azure CLI to write the downloaded task log.
-fn log_directory() -> std::io::Result<tempfile::TempDir> {
+/// Creates a temporary directory for a file the Azure CLI writes (a downloaded task log) or reads (a request body).
+fn private_directory() -> std::io::Result<tempfile::TempDir> {
     #[cfg(unix)]
     {
         use std::{fs::Permissions, os::unix::fs::PermissionsExt};
-        // Build logs can contain private information. Only the directory owner needs access.
+        // Build logs and review replies can contain private information. Only the directory owner needs access.
         tempfile::Builder::new()
             .permissions(Permissions::from_mode(0o700))
             .tempdir()
@@ -1210,8 +1238,14 @@ impl AzurePr {
                 "false",
             ],
         )?;
-        if data["repository"]["name"].as_str() != Some(self.repository.as_str())
-            || data["repository"]["project"]["name"].as_str() != Some(self.project.as_str())
+        // Azure ignores letter case in these names, and a review comment link names them in lower case.
+        let same = |value: &Value, name: &str| {
+            value
+                .as_str()
+                .is_some_and(|value| value.to_lowercase() == name.to_lowercase())
+        };
+        if !same(&data["repository"]["name"], &self.repository)
+            || !same(&data["repository"]["project"]["name"], &self.project)
             || data["pullRequestId"].as_u64() != self.id.parse::<u64>().ok()
         {
             return Err(ToolProblem(
@@ -1342,6 +1376,114 @@ impl AzurePr {
         }
         Ok(head.to_string())
     }
+    /// Replies `reply` to comment `comment` in thread `thread`. The body goes to `az` in a file, so the reply is
+    /// never an argument.
+    fn reply_in_thread(
+        &self,
+        tools: &dyn Tools,
+        thread: u64,
+        comment: u64,
+        reply: &str,
+    ) -> Result<(), ToolProblem> {
+        let replied = self.send_to_thread(
+            tools,
+            thread,
+            "pullRequestThreadComments",
+            "POST",
+            &serde_json::json!({"content": reply, "parentCommentId": comment, "commentType": 1}),
+        )?;
+        if replied["id"].as_u64().is_none() {
+            return Err(ToolProblem(
+                "Azure did not confirm the reply in the review thread.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Sets the status of thread `thread` to `fixed`.
+    fn resolve_thread(&self, tools: &dyn Tools, thread: u64) -> Result<(), ToolProblem> {
+        let updated = self.send_to_thread(
+            tools,
+            thread,
+            "pullRequestThreads",
+            "PATCH",
+            &serde_json::json!({"status": "fixed"}),
+        )?;
+        if updated["status"].as_str() != Some("fixed") {
+            return Err(ToolProblem(
+                "The reply is in the review thread, but Azure did not confirm its status fixed."
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Sends `body` to resource `resource` of thread `thread` and returns Azure's answer.
+    ///
+    /// The request uses `--http-method method`, and the body goes through a file in a private temporary directory.
+    fn send_to_thread(
+        &self,
+        tools: &dyn Tools,
+        thread: u64,
+        resource: &str,
+        method: &str,
+        body: &Value,
+    ) -> Result<Value, ToolProblem> {
+        let data = self.fetch(tools)?;
+        // Azure's own spelling of the project, since the URL may name it in another letter case.
+        let project = required(&data["repository"]["project"]["name"], "project name")?;
+        let repository = required(&data["repository"]["id"], "target repository ID")?;
+        if !repository
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            return Err(ToolProblem(
+                "Azure response has no valid target repository ID.".into(),
+            ));
+        }
+        let dir = private_directory().map_err(|error| {
+            ToolProblem(format!(
+                "A temporary file for the reply could not be created: {error}"
+            ))
+        })?;
+        let path = dir.path().join(format!("{resource}.json"));
+        std::fs::write(&path, body.to_string()).map_err(|error| {
+            ToolProblem(format!(
+                "The reply could not be written to a temporary file: {error}"
+            ))
+        })?;
+        let in_file = path.to_string_lossy();
+        check_text("temporary file path", &in_file, cfg!(windows))?;
+        az_json(
+            tools,
+            &[
+                "devops",
+                "invoke",
+                "--organization",
+                &self.org,
+                "--area",
+                "git",
+                "--resource",
+                resource,
+                "--route-parameters",
+                &format!("project={project}"),
+                &format!("repositoryId={repository}"),
+                &format!("pullRequestId={}", self.id),
+                &format!("threadId={thread}"),
+                "--http-method",
+                method,
+                "--in-file",
+                &in_file,
+                "--api-version",
+                "7.1",
+                "--output",
+                "json",
+                "--detect",
+                "false",
+            ],
+        )
+    }
+
     /// The `value` list of a pull request resource read with `az devops invoke`.
     fn invoke(
         &self,
@@ -1544,6 +1686,12 @@ fn az_parsed(args: &[&str], result: Result<ToolOutput, ToolError>) -> Result<Val
         ["repos", "ref", "list", ..] => "read the source branch",
         ["pipelines", "runs", "show", ..] => "read the policy build",
         ["pipelines", "runs", "list", ..] => "read the pipeline runs on the base branch",
+        ["devops", "invoke", ..] if args.contains(&"pullRequestThreadComments") => {
+            "reply to the review comment"
+        }
+        ["devops", "invoke", ..] if args.contains(&"pullRequestThreads") => {
+            "resolve the review thread"
+        }
         ["devops", "invoke", ..] => "read pull request checks",
         _ => "read Azure DevOps",
     };

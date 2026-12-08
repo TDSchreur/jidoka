@@ -82,7 +82,8 @@ impl AdvanceRequest {
 
     /// Advances run `id` in `store`, forced or once the exit gates pass.
     ///
-    /// The request's metadata is saved with the Stage exit; leaving Finish also needs passing CI.
+    /// The request's metadata is saved with the Stage exit; leaving Finish also needs an open pull request at
+    /// the worktree HEAD with passing CI, unless the CI outcome is skipped.
     ///
     /// # Errors
     ///
@@ -107,7 +108,10 @@ impl AdvanceRequest {
         let seen = Cell::new(None);
         let advanced = store.advance(id, metadata, |run| match overridden {
             Some(reason) if force => Ok(Exit::Override { reason }),
-            Some(reason) if skip_ci => super::exit_with(run, git, super::CiCheck::Skip(&reason)),
+            Some(reason) if skip_ci => {
+                let reason = &reason;
+                super::exit_with(run, git, super::CiCheck::Skip { host, reason })
+            }
             _ => super::accepted_exit(run, git, host, &seen),
         });
         // A refused advance leaves the run unchanged, so the verdict the gate saw is recorded here.

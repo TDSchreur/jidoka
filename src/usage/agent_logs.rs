@@ -399,16 +399,11 @@ pub(crate) struct LogRead {
     pub(crate) truncated: bool,
 }
 
-/// Whether two runs were active at the same time.
+/// Whether two runs were active at the same time: then one of them starts a stretch of its active time while
+/// the other is active.
 pub(crate) fn overlaps(a: &Run, b: &Run) -> bool {
-    let window = |run: &Run| {
-        (
-            run.timeline.first().map_or(u64::MAX, |m| m.at),
-            run.finished_at.unwrap_or(u64::MAX),
-        )
-    };
-    let ((a_start, a_end), (b_start, b_end)) = (window(a), window(b));
-    a_start <= b_end && b_start <= a_end
+    a.active_starts().any(|start| b.active_at(start))
+        || b.active_starts().any(|start| a.active_at(start))
 }
 
 /// The runs whose sessions one reading looks for, and since when: the target and the runs that overlap its

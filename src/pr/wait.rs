@@ -334,10 +334,15 @@ pub(crate) trait WaitRecorder: crate::pr::state::PrStateRecorder {
 /// While it waits, a running run's activity follows the
 /// wait; when the pull request turns out not to be open, the run follows what happened to it. A problem
 /// recording either is shown through `progress` and does not end the wait.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the wait reads the host and the worktree and reports through the recorder, clock and progress, each faked in tests"
+)]
 pub(crate) fn wait(
     run: &crate::run::Run,
     options: &Options,
     host: &dyn crate::pr::host::PrHost,
+    git: &dyn crate::git::Git,
     recorder: &dyn WaitRecorder,
     clock: &dyn Clock,
     progress: &mut dyn FnMut(&str),
@@ -372,10 +377,30 @@ pub(crate) fn wait(
     if waited.outcome == Outcome::NotOpen {
         // The wait only reports that the pull request is gone; the run follows what happened to it.
         let checked_at = crate::run::updated_now().map_err(|error| error.to_string())?;
-        let followed = match crate::pr::state::apply(recorder, id, url, waited.state, checked_at) {
-            Ok(changed) => crate::pr::state::describe(waited.state, changed)
-                .trim_end_matches('\n')
-                .to_owned(),
+        let merged = waited.state == PrState::Merged;
+        let worktree = if merged {
+            crate::pr::state::worktree_in_merge(run, &waited.head, git)
+        } else {
+            crate::pr::state::WorktreeInMerge::Contained
+        };
+        let applied = crate::pr::state::apply(
+            recorder,
+            id,
+            url,
+            waited.state,
+            worktree.clone(),
+            checked_at,
+        );
+        let followed = match applied {
+            Ok(changed) => {
+                let left_out = (changed && merged)
+                    .then(|| crate::pr::state::rework_left_out(run, &worktree))
+                    .flatten()
+                    .map(|(_, reason)| reason);
+                crate::pr::state::describe(waited.state, changed, left_out.as_deref())
+                    .trim_end_matches('\n')
+                    .to_owned()
+            }
             Err(error) => format!("The run could not be updated: {error}"),
         };
         (progress.borrow_mut())(&followed);
@@ -412,6 +437,7 @@ impl crate::cli::Command for WaitCommand {
             &run,
             &options,
             &crate::pr::host::real_hosts(),
+            &crate::git::RealGit,
             &crate::client::ServerApi,
             &RealClock(Instant::now()),
             &mut |text| eprintln!("{text}"),
