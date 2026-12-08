@@ -6,8 +6,8 @@ use crate::usage::{
     session_attribution::Mark,
     token_usage::Usage,
 };
-pub(crate) use findings::ReviewAnswer;
 use findings::{FindingsContext, FindingsUpdate};
+pub(crate) use findings::{MAX_ANSWERS_PER_UPDATE, ReviewAnswer};
 use model_routing::RoutingUpdate;
 use reports::ReportsUpdate;
 use serde::{Deserialize, Serialize};

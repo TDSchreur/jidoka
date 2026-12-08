@@ -14,6 +14,8 @@ const USER_FINDING_CHECK: &str = "user";
 
 /// Findings one update may record; matches `MAX_REPORTS_PER_UPDATE`.
 const MAX_FINDINGS_PER_UPDATE: usize = 100;
+/// Review answers one update may record, as many as Findings, so `pr open` answers at most this many per call.
+pub(crate) const MAX_ANSWERS_PER_UPDATE: usize = MAX_FINDINGS_PER_UPDATE;
 /// Findings a run may hold in total, so a long run cannot grow its record without bound, like its reports.
 const MAX_FINDINGS_PER_RUN: usize = 1000;
 
@@ -221,9 +223,9 @@ impl FindingsUpdate {
                 CommentLink::parse(link)?;
             }
         }
-        if self.answers.len() > MAX_FINDINGS_PER_UPDATE {
+        if self.answers.len() > MAX_ANSWERS_PER_UPDATE {
             return Err(format!(
-                "At most {MAX_FINDINGS_PER_UPDATE} review answers can be recorded at once"
+                "At most {MAX_ANSWERS_PER_UPDATE} review answers can be recorded at once"
             ));
         }
         for answer in &self.answers {

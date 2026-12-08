@@ -720,6 +720,37 @@ fn a_reply_whose_resolve_failed_is_recorded_and_not_posted_again() {
 }
 
 #[test]
+fn one_call_answers_at_most_one_update_of_review_comments_and_leaves_the_rest_for_the_next() {
+    let project = Project::new();
+    let mut run = reworked_run(&project);
+    let fixed = run.unanswered[0].clone();
+    run.unanswered = (1..=MAX_ANSWERS_PER_UPDATE + 1)
+        .map(|id| UnansweredComment {
+            finding: format!("F{id}"),
+            url: comment_link(u32::try_from(id).unwrap()),
+            ..fixed.clone()
+        })
+        .collect();
+    let host = listed_host();
+    let api = FakeApi::default();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+
+    // Every reply posted is in the one update, which the run accepts.
+    assert_eq!(host_calls(&host, "reply"), MAX_ANSWERS_PER_UPDATE);
+    let updates = api.updates.borrow();
+    let [(_, PrReport::Opened { answers, .. })] = updates.as_slice() else {
+        panic!("one pull request report: {updates:?}");
+    };
+    assert_eq!(answers.len(), MAX_ANSWERS_PER_UPDATE);
+    assert_eq!(opened.review_replies_waiting, 1);
+    assert!(
+        warnings(&opened).contains("1 more fixed review comments were not answered"),
+        "{}",
+        warnings(&opened)
+    );
+}
+
+#[test]
 fn a_run_that_is_not_running_answers_no_review_comment_and_says_why() {
     let project = Project::new();
     let mut run = reworked_run(&project);

@@ -10,7 +10,7 @@ use crate::{
     pr::workspace::{PrReport, PrRun, RunReporter, UnansweredComment, Workspace, push_branch},
     run::find::pull_request_key,
     run::inspect::shown,
-    run::{MAX_TEXT_BYTES, ReviewAnswer},
+    run::{MAX_ANSWERS_PER_UPDATE, MAX_TEXT_BYTES, ReviewAnswer},
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -96,6 +96,9 @@ pub(crate) struct Opened {
     pub(crate) recorded: bool,
     /// The review comments of fixed Findings this call answered or failed to answer, after the push.
     pub(crate) review_replies: Vec<ReviewReply>,
+    /// Review comments of fixed Findings left for the next `pr open`, which answers at most
+    /// `MAX_ANSWERS_PER_UPDATE` per call so every posted reply is recorded.
+    pub(crate) review_replies_waiting: usize,
 }
 
 /// What answering one Finding's review comment came to.
@@ -203,7 +206,8 @@ pub(crate) fn open(
                 ))
             })?;
     }
-    let review_replies = answer_review_comments(run, host, git, dir, &commit);
+    let (review_replies, review_replies_waiting) =
+        answer_review_comments(run, host, git, dir, &commit);
     finish(
         run,
         reporter,
@@ -215,6 +219,7 @@ pub(crate) fn open(
             commit,
             recorded: run.running(),
             review_replies,
+            review_replies_waiting,
         },
     )
 }
@@ -223,21 +228,22 @@ pub(crate) fn open(
 ///
 /// A failure is kept as that Finding's outcome and never stops the others. Only a running run's comments are
 /// answered, since only it records the answers and an answer that is not recorded would be given again on the next
-/// `pr open`; for another run each such comment is reported as not answered, with why.
+/// `pr open`; for another run each such comment is reported as not answered, with why. For the same reason at most
+/// `MAX_ANSWERS_PER_UPDATE` comments are answered, the number one update records; it also returns how many wait.
 fn answer_review_comments(
     run: &PrRun,
     host: &dyn PrHost,
     git: &dyn Git,
     dir: &Path,
     head: &str,
-) -> Vec<ReviewReply> {
+) -> (Vec<ReviewReply>, usize) {
     let fixed = run
         .unanswered
         .iter()
         .filter(|comment| is_ancestor(git, dir, &comment.fix_commit, head));
     if !run.running() {
         let why = not_running(run);
-        return fixed
+        let replies = fixed
             .map(|comment| ReviewReply {
                 finding: comment.finding.clone(),
                 review_comment: comment.url.clone(),
@@ -246,8 +252,16 @@ fn answer_review_comments(
                 error: Some(why.clone()),
             })
             .collect();
+        return (replies, 0);
     }
-    fixed.map(|comment| answer(host, comment)).collect()
+    let fixed: Vec<&UnansweredComment> = fixed.collect();
+    let waiting = fixed.len().saturating_sub(MAX_ANSWERS_PER_UPDATE);
+    let replies = fixed
+        .into_iter()
+        .take(MAX_ANSWERS_PER_UPDATE)
+        .map(|comment| answer(host, comment))
+        .collect();
+    (replies, waiting)
 }
 
 /// Why a run that is not running answers no review comment, and what the user can do instead.
@@ -430,9 +444,9 @@ pub(crate) fn render(opened: &Opened, run: &PrRun) -> String {
     text
 }
 
-/// One warning line for each review comment that could not be answered.
+/// One warning line for each review comment that could not be answered, and one for those left for later.
 fn warnings(opened: &Opened) -> String {
-    opened
+    let mut text: String = opened
         .review_replies
         .iter()
         .filter_map(|reply| {
@@ -444,7 +458,14 @@ fn warnings(opened: &Opened) -> String {
                 shown(error)
             ))
         })
-        .collect()
+        .collect();
+    if opened.review_replies_waiting > 0 {
+        text.push_str(&format!(
+            "Warning: {} more fixed review comments were not answered, since one `jidoka pr open` answers at most {MAX_ANSWERS_PER_UPDATE}. Run `jidoka pr open` again to answer them.\n",
+            opened.review_replies_waiting
+        ));
+    }
+    text
 }
 
 /// `jidoka pr open <run-id> --title <title> --body-file <path>`: opens the run's pull request.
