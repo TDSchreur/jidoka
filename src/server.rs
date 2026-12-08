@@ -462,14 +462,23 @@ fn update_run(
     update: Json<UpdateRun>,
     store: &State<RunStore>,
     collector: &State<Collector>,
-) -> Result<Json<Run>, (HttpStatus, String)> {
+) -> Result<Json<Updated>, (HttpStatus, String)> {
     client_run_id(id)?;
-    let updated = store
-        .update(id, update.into_inner())
+    let (run, notes) = store
+        .update_noting(id, update.into_inner(), &crate::git::ReadOnlyGit)
         .map_err(run_update_error)?
         .ok_or((HttpStatus::NotFound, "Not found".into()))?;
-    collector.after_update(store, &updated.id);
-    Ok(Json(updated))
+    collector.after_update(store, &run.id);
+    Ok(Json(Updated { run, notes }))
+}
+
+/// What a run update answers: the run, and a note for each part of the update it left out.
+#[derive(Serialize)]
+struct Updated {
+    #[serde(flatten)]
+    run: Run,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
 }
 
 fn client_run_id(id: &str) -> Result<(), (HttpStatus, String)> {

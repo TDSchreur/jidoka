@@ -136,7 +136,8 @@ pub(crate) struct UpdateCommand;
 
 impl Command for UpdateCommand {
     type Options = (String, Vec<String>);
-    type Outcome = ();
+    /// The server's notes on what the update left out.
+    type Outcome = Vec<String>;
 
     fn parse(words: &[&str]) -> Result<Self::Options, Box<dyn Error>> {
         let (id, options) = split_first(words);
@@ -146,14 +147,18 @@ impl Command for UpdateCommand {
         ))
     }
 
-    fn run((id, options): &Self::Options) -> Result<(), Box<dyn Error>> {
+    fn run((id, options): &Self::Options) -> Result<Vec<String>, Box<dyn Error>> {
         let options = run::begin::with_sessions(options);
         let options: Vec<&str> = options.iter().map(String::as_str).collect();
         Ok(client::report(id, &options)?)
     }
 
-    fn render((id, _): &Self::Options, (): ()) -> Result<Output, Box<dyn Error>> {
-        Ok(Output::text(format!("Updated run {id}\n")))
+    fn render((id, _): &Self::Options, notes: Vec<String>) -> Result<Output, Box<dyn Error>> {
+        let mut text = format!("Updated run {id}\n");
+        for note in notes {
+            text.push_str(&format!("  {note}\n"));
+        }
+        Ok(Output::text(text))
     }
 }
 

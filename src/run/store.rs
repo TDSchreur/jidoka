@@ -324,19 +324,32 @@ impl RunStore {
         }
     }
 
-    /// Applies an update to a copy first, so an inconsistent update changes nothing, and
-    /// restores the stored record when saving fails.
+    /// [`Self::update_noting`] with a git that reads nothing, without the notes.
+    #[cfg(test)]
     pub(crate) fn update(&self, id: &str, update: UpdateRun) -> io::Result<Option<Run>> {
         self.update_with(id, update, &crate::git::ReadOnlyGit)
     }
 
-    /// Like [`update`](Self::update), reading commits for findings through `git`.
+    /// [`Self::update_noting`] without the notes.
+    #[cfg(test)]
     pub(crate) fn update_with(
         &self,
         id: &str,
         update: UpdateRun,
         git: &dyn crate::git::Git,
     ) -> io::Result<Option<Run>> {
+        Ok(self.update_noting(id, update, git)?.map(|(run, _)| run))
+    }
+
+    /// Applies an update to a copy first, so an inconsistent update changes nothing, and restores the stored record
+    /// when saving fails. Reads commits for Findings through `git`, and returns a note for each part the update left
+    /// out, such as a Finding whose review comment is already recorded.
+    pub(crate) fn update_noting(
+        &self,
+        id: &str,
+        update: UpdateRun,
+        git: &dyn crate::git::Git,
+    ) -> io::Result<Option<(Run, Vec<String>)>> {
         self.apply_update(id, update, git, UpdateSource::Report)
     }
 
@@ -346,9 +359,10 @@ impl RunStore {
         update: UpdateRun,
         git: &dyn crate::git::Git,
         source: UpdateSource,
-    ) -> io::Result<Option<Run>> {
+    ) -> io::Result<Option<(Run, Vec<String>)>> {
         update.validate().map_err(io_invalid)?;
-        self.change(id, Stamp::Agent, |next, updated_at| {
+        let mut notes = Vec::new();
+        let changed = self.change(id, Stamp::Agent, |next, updated_at| {
             if matches!(source, UpdateSource::WorkspaceReady) {
                 if next.status == RunStatus::Done || next.worktree.is_some() {
                     return Err(io_invalid(
@@ -382,7 +396,7 @@ impl RunStore {
             update.base_commit.map_hex().apply(&mut next.base_commit);
             update.spec.apply(&mut next.spec);
             update.pr.apply(&mut next.pr);
-            update
+            notes = update
                 .findings
                 .apply(
                     next,
@@ -411,7 +425,8 @@ impl RunStore {
             // Where the work is now, for attributing token usage.
             mark(next, updated_at, started_with);
             Ok(Edit::Save)
-        })
+        })?;
+        Ok(changed.map(|run| (run, notes)))
     }
 
     /// Applies an explicit lifecycle request under the store lock.
@@ -431,7 +446,8 @@ impl RunStore {
         git: &dyn crate::git::Git,
     ) -> io::Result<Option<Run>> {
         if let LifecycleRequest::WorkspaceReady { update } = request {
-            return self.apply_update(id, *update, git, UpdateSource::WorkspaceReady);
+            let updated = self.apply_update(id, *update, git, UpdateSource::WorkspaceReady)?;
+            return Ok(updated.map(|(run, _)| run));
         }
         self.change(id, Stamp::Agent, |run, now| {
             match request {

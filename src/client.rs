@@ -48,20 +48,27 @@ pub(crate) fn prepare_update(
     Ok(parse_update(options)?)
 }
 
-/// Sends an already built update for run `id` to the Jidoka server at `server`.
+/// Sends an already built update for run `id` to the Jidoka server at `server`, and returns the server's notes on
+/// what it left out, such as a review comment that is already a Finding.
 pub(crate) fn send_update(
     server: &str,
     token_file: &Path,
     id: &str,
     update: &UpdateRun,
-) -> Result<(), Box<dyn std::error::Error>> {
-    api_post(
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    /// The part of the answer the CLI shows; the run itself is not needed.
+    #[derive(serde::Deserialize)]
+    struct Updated {
+        #[serde(default)]
+        notes: Vec<String>,
+    }
+    let answer = api_post(
         server,
         token_file,
         &format!("/api/runs/{id}"),
         &serde_json::to_vec(update)?,
     )?;
-    Ok(())
+    Ok(serde_json::from_slice::<Updated>(&answer)?.notes)
 }
 
 /// What answers on a dashboard port.
@@ -285,13 +292,13 @@ pub(crate) fn get_run(id: &str) -> Result<Run, Box<dyn std::error::Error>> {
 /// Reports a run update to the running dashboard.
 ///
 /// A bad id or option is refused before the dashboard is looked for.
-pub(crate) fn report(id: &str, options: &[&str]) -> Result<(), String> {
+pub(crate) fn report(id: &str, options: &[&str]) -> Result<Vec<String>, String> {
     let update = prepare_update(id, options).map_err(|e| e.to_string())?;
     send_run_update(id, &update)
 }
 
 /// Sends an update that was already checked to the running dashboard.
-pub(crate) fn send_run_update(id: &str, update: &UpdateRun) -> Result<(), String> {
+pub(crate) fn send_run_update(id: &str, update: &UpdateRun) -> Result<Vec<String>, String> {
     let token_file = token_file().map_err(|e| e.to_string())?;
     send_update(&address()?, &token_file, id, update).map_err(|e| e.to_string())
 }
@@ -384,7 +391,7 @@ impl crate::pr::workspace::RunReporter for ServerApi {
         check_run_id(id).map_err(|error| error.to_string())?;
         let update = report.update();
         update.validate()?;
-        send_run_update(id, &update)
+        send_run_update(id, &update).map(|_| ())
     }
 }
 
@@ -403,7 +410,7 @@ impl crate::pr::state::PrStateRecorder for ServerApi {
 
 impl crate::pr::wait::WaitRecorder for ServerApi {
     fn activity(&self, id: &str, text: &str) -> Result<(), String> {
-        report(id, &["--activity", text])
+        report(id, &["--activity", text]).map(|_| ())
     }
 
     fn ci_outcome(

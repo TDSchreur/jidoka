@@ -367,6 +367,7 @@ body:has(.confirm[open]) { overflow: hidden; }
 .finding code { font-family: var(--font-mono); font-size: var(--text-xs); }
 .finding-text { font-size: var(--text-s); line-height: var(--leading-s); }
 .finding-outcome { font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-muted); }
+.finding-comment { font-size: var(--text-xs); line-height: var(--leading-xs); }
 .skills { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin: var(--space-3) 0 0; padding: 0; list-style: none; }
 .skill { padding: 0 var(--space-3); border: var(--stroke-thin) solid var(--color-rule); border-radius: var(--radius-s); font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-muted); }
 .reports { margin: var(--space-3) 0 0; padding: 0; list-style: none; font-size: var(--text-xs); line-height: var(--leading-xs); }

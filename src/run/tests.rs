@@ -323,6 +323,111 @@ fn finish_records_findings_also_while_blocked_and_closes_them_without_fixed() {
     );
 }
 
+/// The pull request of the run `finish_with_pull_request` starts, and a review comment on it.
+const RUN_PR: &str = "https://github.com/o/r/pull/7";
+const RUN_PR_COMMENT: &str = "https://github.com/o/r/pull/7#discussion_r11";
+
+/// A Full run in Finish with `RUN_PR` recorded, and the review Finding of `RUN_PR_COMMENT` as F1.
+fn finish_with_pull_request(store: &RunStore) -> String {
+    let id = new_run(store, "task").id;
+    let setup = parse_update(&[
+        "--mode",
+        "jidoka-full",
+        "--worktree",
+        "/work/wt",
+        "--pr",
+        RUN_PR,
+    ]);
+    store.update_with(&id, setup.unwrap(), &FixedGit).unwrap();
+    advance_to(store, &id, Stage::Finish);
+    let finding = parse_update(&[
+        "--finding",
+        "review",
+        "-",
+        "Rename it",
+        "--review-comment",
+        RUN_PR_COMMENT,
+    ]);
+    store.update_with(&id, finding.unwrap(), &FixedGit).unwrap();
+    id
+}
+
+#[test]
+fn a_review_comment_is_recorded_once_whatever_its_spelling() {
+    let dir = TestDir::new();
+    let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
+    let id = finish_with_pull_request(&store);
+    let run = store.get(&id).unwrap().unwrap();
+    let recorded = run.findings[0].review_comment.as_ref().unwrap();
+    assert_eq!(
+        (
+            recorded.url.as_str(),
+            recorded.answered_at,
+            &recorded.answer_error
+        ),
+        (RUN_PR_COMMENT, None, &None)
+    );
+
+    let update = parse_update(&[
+        "--finding",
+        "review",
+        "a.rs:1",
+        "Same comment, other words",
+        "--review-comment",
+        "http://GitHub.com/o/r/pull/7/files#discussion_r11",
+        "--finding",
+        "user",
+        "-",
+        "Also log it",
+    ]);
+    let (run, notes) = store
+        .update_noting(&id, update.unwrap(), &FixedGit)
+        .unwrap()
+        .unwrap();
+    let ids: Vec<_> = run.findings.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, ["F1", "F2"]);
+    assert_eq!(run.findings[1].check, "user");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].starts_with("F1 already records review comment"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_review_comment_that_does_not_fit_is_refused_and_changes_nothing() {
+    let dir = TestDir::new();
+    let path = dir.0.path().join("runs.json");
+    let store = RunStore::open(&path).unwrap();
+    let id = finish_with_pull_request(&store);
+    let saved = std::fs::read(&path).unwrap();
+    let finding = |check: &'static str, link: &'static str| {
+        vec!["--finding", check, "-", "Bug", "--review-comment", link]
+    };
+    for (options, expected) in [
+        (
+            finding("code-review", RUN_PR_COMMENT),
+            "only for a Finding of check review",
+        ),
+        (finding("review", RUN_PR), "#pullrequestreview-<id>"),
+        (
+            finding("review", "https://github.com/o/r/pull/8#discussion_r1"),
+            "another pull request",
+        ),
+        (
+            vec!["--activity", "x", "--review-comment", RUN_PR_COMMENT],
+            "belongs to the --finding right before it",
+        ),
+    ] {
+        let error = parse_update(&options)
+            .map_err(io_invalid)
+            .and_then(|update| store.update_with(&id, update, &FixedGit))
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{options:?}: {error}");
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+    }
+}
+
 #[test]
 fn fast_refuses_findings_in_finish() {
     let dir = TestDir::new();
@@ -852,6 +957,7 @@ pub(super) fn finding(id: &str) -> Finding {
         fix_commit: None,
         at: 1,
         resolved_at: None,
+        review_comment: None,
     }
 }
 

@@ -206,7 +206,8 @@ fn inspect_leaves_an_ungrouped_run_without_a_group() {
 #[cfg(debug_assertions)]
 const REWORKED_RUN: &str = r#"{"id":"7","title":"Reworked","gates":[],"project":"p","stage":"define","status":"running","rework":2,
 "findings":[{"id":"F1","check":"code-review","text":"Old problem","reviewed_commit":"aaa1111","rework":1,"state":"fixed","fix_commit":"bbb2222","at":1},
-{"id":"F2","check":"review","text":"Reviewer asked for CSV","reviewed_commit":"ccc3333","rework":2,"state":"open","at":2}],
+{"id":"F2","check":"review","text":"Reviewer asked for CSV","reviewed_commit":"ccc3333","rework":2,"state":"open","at":2,
+"review_comment":{"url":"https://github.com/o/r/pull/7#discussion_r11","answered_at":null,"answer_error":null}}],
 "rework_history":[{"number":1,"at":1,"finding":"F1","classification":"wording"},
 {"number":2,"at":3,"from":"finish","to":"define","head":"ccc3333","findings":[{"id":"F2","classification":"behavior"}],"classification":"behavior","decision":"User wants CSV"}]}"#;
 
@@ -219,6 +220,7 @@ fn inspect_shows_each_rework_origin_destination_head_and_finding_source() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     for expected in [
         "  F2 open  from review: Reviewer asked for CSV\n",
+        "    review comment https://github.com/o/r/pull/7#discussion_r11\n",
         "Reworks\n  1  from check to build, wording: F1\n",
         "  2  from finish to define at ccc3333, behavior: F2=behavior\n    decision: User wants CSV\n",
     ] {
@@ -247,4 +249,9 @@ fn inspect_shows_each_rework_origin_destination_head_and_finding_source() {
         (&"finish".into(), &"define".into(), &"ccc3333".into())
     );
     assert_eq!(json["findings"][1]["check"], "review");
+    assert_eq!(
+        json["findings"][1]["review_comment"]["url"],
+        "https://github.com/o/r/pull/7#discussion_r11"
+    );
+    assert!(json["findings"][0].get("review_comment").is_none());
 }

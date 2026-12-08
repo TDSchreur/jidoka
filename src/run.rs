@@ -23,8 +23,10 @@ use tickets::TicketsUpdate;
 
 mod findings;
 mod lifecycle;
+mod review_comment;
 use lifecycle::FindingClassification;
 pub(crate) use lifecycle::{ClassifiedFinding, LifecycleRequest, LifecycleSource, parse_lifecycle};
+pub(crate) use review_comment::ReviewComment;
 mod model_routing;
 mod reports;
 mod stage_exit;
@@ -446,6 +448,9 @@ pub(crate) struct Finding {
     /// When its state was last set to something other than open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) resolved_at: Option<u64>,
+    /// The pull request comment a `review` Finding came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) review_comment: Option<ReviewComment>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -821,7 +826,9 @@ fn repeated(flag: &str) -> String {
 pub(crate) fn parse_update(options: &[&str]) -> Result<UpdateRun, String> {
     let mut update = UpdateRun::default();
     let mut args = options.iter();
+    let mut last_flag = None;
     while let Some(flag) = args.next() {
+        let previous = last_flag.replace(*flag);
         let mut next_value = || {
             let value = args
                 .next()
@@ -879,6 +886,11 @@ pub(crate) fn parse_update(options: &[&str]) -> Result<UpdateRun, String> {
             }
             "--finding" | "--finding-status" => {
                 update.findings.parse_option(flag, &mut next_value)?;
+                continue;
+            }
+            "--review-comment" => {
+                let link = next_value()?;
+                update.findings.parse_review_comment(previous, link)?;
                 continue;
             }
             _ => {}

@@ -1,5 +1,7 @@
 //! The Findings part of a `jidoka run update`: new Findings and outcomes for recorded ones.
 
+use super::find::pull_request_key;
+use super::review_comment::{CommentLink, ReviewComment};
 use super::{Finding, FindingState, MAX_TEXT_BYTES, Mode, Run, RunStatus, Stage, check_text};
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +22,7 @@ macro_rules! help {
     () => {
         concat!(
             "  --finding <check> <location|-> <text> (repeat; in Check, in Finish of jidoka-full and jidoka-balanced, or in Build during a Rework, never on a done run; records an issue as an open Finding, F1, F2, ...; check review is for pull request or human review and user for a direct request from the user)\n",
+            "  --review-comment <link> (right after a --finding of check review: the pull request comment it came from; a comment already recorded on the run is skipped and the Finding that has it named)\n",
             "  --finding-status <id>=<open|fixed|dismissed|deferred>[:<reason>] (repeat; dismissed and deferred need a reason; fixed also in Build during a Rework but never in Finish; open never on a done run)\n"
         )
     };
@@ -60,6 +63,9 @@ pub(crate) struct NewFinding {
     #[serde(default)]
     pub(crate) location: Option<String>,
     pub(crate) text: String,
+    /// The link to the pull request comment a `review` Finding came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) review_comment: Option<String>,
 }
 
 /// A new outcome for a recorded finding.
@@ -111,6 +117,7 @@ impl FindingsUpdate {
                 check: check.to_string(),
                 location: (location != "-").then(|| location.to_string()),
                 text: text.to_string(),
+                review_comment: None,
             });
             return Ok(());
         }
@@ -137,6 +144,21 @@ impl FindingsUpdate {
         Ok(())
     }
 
+    /// Reads `--review-comment <link>`, which belongs to the `--finding` given right before it (`previous`).
+    pub(super) fn parse_review_comment(
+        &mut self,
+        previous: Option<&str>,
+        link: &str,
+    ) -> Result<(), String> {
+        let finding = self
+            .new
+            .last_mut()
+            .filter(|_| previous == Some("--finding"))
+            .ok_or("--review-comment belongs to the --finding right before it: give it right after that Finding's text")?;
+        finding.review_comment = Some(link.to_string());
+        Ok(())
+    }
+
     /// Checks the limits, check names, texts and outcome reasons before anything is applied.
     pub(super) fn validate(&self) -> Result<(), String> {
         if self.new.len() > MAX_FINDINGS_PER_UPDATE {
@@ -156,6 +178,16 @@ impl FindingsUpdate {
             check_text("Finding text", &finding.text, MAX_TEXT_BYTES)?;
             if let Some(location) = &finding.location {
                 check_text("Finding location", location, MAX_TEXT_BYTES)?;
+            }
+            if let Some(link) = &finding.review_comment {
+                if finding.check != REVIEW_FINDING_CHECK {
+                    return Err(format!(
+                        "--review-comment is only for a Finding of check {REVIEW_FINDING_CHECK}, not {:?}",
+                        finding.check
+                    ));
+                }
+                check_text("Review comment", link, MAX_TEXT_BYTES)?;
+                CommentLink::parse(link)?;
             }
         }
         for status in &self.statuses {
@@ -213,10 +245,12 @@ impl FindingsUpdate {
         Ok(())
     }
 
-    /// Records the new Findings and applies the outcomes.
-    pub(super) fn apply(self, run: &mut Run, ctx: &FindingsContext) -> Result<(), String> {
+    /// Records the new Findings and applies the outcomes. Returns a note for each new Finding left out because
+    /// its review comment is already recorded on the run.
+    pub(super) fn apply(self, run: &mut Run, ctx: &FindingsContext) -> Result<Vec<String>, String> {
         let FindingsContext { stage, at, git } = *ctx;
         let head = |run: &Run| run.worktree_head(git);
+        let mut notes = Vec::new();
         if !self.new.is_empty() {
             if run.status == RunStatus::Done {
                 return Err(format!(
@@ -237,6 +271,9 @@ impl FindingsUpdate {
                     "A run can hold at most {MAX_FINDINGS_PER_RUN} findings"
                 ));
             }
+            for link in self.new.iter().filter_map(|f| f.review_comment.as_deref()) {
+                check_own_pull_request(run, link)?;
+            }
             let reviewed_commit = head(run)?;
             let mut number = run
                 .findings
@@ -245,6 +282,18 @@ impl FindingsUpdate {
                 .max()
                 .unwrap_or(0);
             for finding in self.new {
+                let review_comment = match finding.review_comment {
+                    Some(url) => {
+                        if let Some(known) = finding_with_comment(run, &url) {
+                            notes.push(format!(
+                                "{known} already records review comment {url}, so it was not recorded again"
+                            ));
+                            continue;
+                        }
+                        Some(ReviewComment::new(url))
+                    }
+                    None => None,
+                };
                 number += 1;
                 run.findings.push(Finding {
                     id: format!("F{number}"),
@@ -262,11 +311,12 @@ impl FindingsUpdate {
                     fix_commit: None,
                     at,
                     resolved_at: None,
+                    review_comment,
                 });
             }
         }
         if self.statuses.is_empty() {
-            return Ok(());
+            return Ok(notes);
         }
         Self::check_outcomes(&self.statuses, run, stage)?;
         let fix_commit = if self
@@ -293,8 +343,35 @@ impl FindingsUpdate {
                 None
             };
         }
-        Ok(())
+        Ok(notes)
     }
+}
+
+/// Refuses a review comment of another pull request than the run's, or on a run without one.
+fn check_own_pull_request(run: &Run, link: &str) -> Result<(), String> {
+    let comment = CommentLink::parse(link)?;
+    let pr = run.pr.as_deref().ok_or_else(|| {
+        format!("Review comment {link} cannot be recorded: the run has no pull request recorded")
+    })?;
+    if pull_request_key(pr) != comment.pull_request {
+        return Err(format!(
+            "Review comment {link} is on another pull request than the run's {pr}"
+        ));
+    }
+    Ok(())
+}
+
+/// The id of the recorded Finding whose review comment is the one `link` names.
+fn finding_with_comment<'a>(run: &'a Run, link: &str) -> Option<&'a str> {
+    let wanted = CommentLink::parse(link).ok()?;
+    run.findings
+        .iter()
+        .find(|finding| {
+            finding.review_comment.as_ref().is_some_and(|comment| {
+                CommentLink::parse(&comment.url).is_ok_and(|known| known == wanted)
+            })
+        })
+        .map(|finding| finding.id.as_str())
 }
 
 #[cfg(test)]
@@ -328,7 +405,7 @@ mod tests {
         parse_update(options)?.findings.validate()
     }
 
-    fn apply(update: FindingsUpdate, run: &mut Run, stage: Stage) -> Result<(), String> {
+    fn apply(update: FindingsUpdate, run: &mut Run, stage: Stage) -> Result<Vec<String>, String> {
         update.apply(
             run,
             &FindingsContext {
@@ -378,6 +455,7 @@ mod tests {
                     check: "security".into(),
                     location: None,
                     text: "Leak".into(),
+                    review_comment: None,
                 })
                 .collect(),
             statuses: Vec::new(),

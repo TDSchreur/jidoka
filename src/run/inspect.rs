@@ -677,6 +677,21 @@ pub(crate) fn render(run: &Run) -> String {
                     .map_or_else(String::new, |l| format!(" [{}]", shown(l))),
                 shown(&finding.reviewed_commit),
             ));
+            if let Some(comment) = &finding.review_comment {
+                let answered = comment.answered_at.map_or_else(String::new, |at| {
+                    format!(", answered {}", timestamps::format(at))
+                });
+                let failed = comment
+                    .answer_error
+                    .as_deref()
+                    .map_or_else(String::new, |error| {
+                        format!(", answer failed: {}", shown(error))
+                    });
+                out.push_str(&format!(
+                    "    review comment {}{answered}{failed}\n",
+                    shown(&comment.url)
+                ));
+            }
         }
     }
     render_reworks(run, &mut out);
