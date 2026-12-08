@@ -43,11 +43,7 @@ fn require_open_at(
     head: &str,
     commit: &str,
 ) -> Result<(), String> {
-    let merged_early = run
-        .merged_during_rework
-        .as_ref()
-        .is_some_and(|merged| run.pr.as_deref() == Some(merged.url.as_str()));
-    let hint = if merged_early {
+    let hint = if run.recorded_pr_merged_early().is_some() {
         format!(
             "it merged during a Rework without its fixes, so open a follow-up pull request with `jidoka pr open {}`",
             run.id

@@ -27,9 +27,9 @@ pub(crate) struct PrRun {
     pub(crate) pr: Option<String>,
     /// The review comments of fixed Findings that are not answered yet. `pr open` answers them after its push.
     pub(crate) unanswered: Vec<UnansweredComment>,
-    /// The URL of a recorded pull request that merged during a Rework without its fixes. `pr open` treats it as
-    /// absent and opens a follow-up pull request (ADR-0044).
-    pub(crate) merged_during_rework: Option<String>,
+    /// Whether the recorded pull request merged during a Rework without its fixes. `pr open` treats it as absent
+    /// and opens a follow-up pull request (ADR-0044).
+    pub(crate) pr_merged_early: bool,
 }
 
 /// The review comment of a fixed Finding that Jidoka has not answered yet.
@@ -60,10 +60,7 @@ impl PrRun {
             base_commit: run.base_commit.clone(),
             pr_state: run.pr_status.as_ref().map(|status| status.state),
             pr: run.pr.clone(),
-            merged_during_rework: run
-                .merged_during_rework
-                .as_ref()
-                .map(|merged| merged.url.clone()),
+            pr_merged_early: run.recorded_pr_merged_early().is_some(),
             unanswered: run
                 .findings
                 .iter()

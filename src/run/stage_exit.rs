@@ -535,8 +535,9 @@ impl Run {
         })
     }
 
-    /// Refuses a Rework to `to` that the run cannot start now: the mode, Stage and status, the Rework
-    /// limit, the included Findings and the decision. Returns the Rework's number and classification.
+    /// Refuses a Rework to `to` that the run cannot start now, or returns its number and classification.
+    ///
+    /// It checks the mode, Stage and status, the Rework limit, the included Findings and the decision.
     /// Callers run it before reading the worktree, so a refused Rework never needs git. A Rework from done
     /// also needs its pull request open, which callers read live from the host after this check.
     pub(crate) fn check_rework(
@@ -660,36 +661,44 @@ impl Run {
         Ok(())
     }
 
-    /// Refuses review follow-ups on a done run that can no longer take them (ADR-0044). New `review` and `user`
-    /// Findings and a Rework need `jidoka-full` or `jidoka-balanced`, a run completed in Finish by CI, a skipped CI
-    /// check or an override (not by a merge), its worktree kept and a pull request recorded. A Rework also needs the
-    /// pull request open, read live, which this does not check.
+    /// Refuses review follow-ups on a done run that can no longer take them (ADR-0044).
+    ///
+    /// New `review` and `user` Findings and a Rework need `jidoka-full` or `jidoka-balanced`, a done run that still
+    /// holds its pull request (see [`Self::released_pull_request`]) and a pull request recorded. A Rework also needs
+    /// the pull request open, read live, which this does not check.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the done run takes no review follow-up, and that the follow-up needs a new run.
     pub(crate) fn check_takes_late_review(&self) -> Result<(), String> {
-        let why = match (self.mode, &self.completion) {
-            (None, _) => "it has no recorded mode",
-            (Some(Mode::Fast), _) => "jidoka-fast has no Rework",
-            (_, Some(Completion::Merged { .. })) => "its pull request merged",
-            (
-                _,
-                Some(
-                    Completion::Ci { .. }
-                    | Completion::CiSkipped { .. }
-                    | Completion::Override { .. },
-                ),
-            ) if self.stage == Stage::Finish => {
-                if self.workspace_removed || self.worktree.is_none() {
-                    "its worktree was cleaned up"
-                } else if self.pr.is_none() {
-                    "it has no pull request"
-                } else {
-                    return Ok(());
-                }
-            }
-            _ => "it was discarded",
+        let why = match self.mode {
+            None => Some("it has no recorded mode"),
+            Some(Mode::Fast) => Some("jidoka-fast has no Rework"),
+            Some(Mode::Full | Mode::Balanced) => self
+                .released_pull_request()
+                .or_else(|| self.pr.is_none().then_some("it has no pull request")),
         };
-        Err(format!(
-            "The run is done and {why}, so it can no longer start a Rework; start a new run for the follow-up"
-        ))
+        match why {
+            None => Ok(()),
+            Some(why) => Err(format!(
+                "The run is done and {why}, so it can no longer start a Rework; start a new run for the follow-up"
+            )),
+        }
+    }
+
+    /// Why a done run no longer holds its pull request, or `None` while it still does (ADR-0044).
+    ///
+    /// A done run holds it when it was completed in Finish by CI, a skipped CI check or an override, not by a merge,
+    /// and kept its worktree, so a late review comment can still go to it.
+    pub(crate) fn released_pull_request(&self) -> Option<&'static str> {
+        match &self.completion {
+            Some(Completion::Merged { .. }) => Some("its pull request merged"),
+            Some(
+                Completion::Ci { .. } | Completion::CiSkipped { .. } | Completion::Override { .. },
+            ) if self.stage == Stage::Finish => (self.workspace_removed || self.worktree.is_none())
+                .then_some("its worktree was cleaned up"),
+            _ => Some("it was discarded"),
+        }
     }
 
     /// Completes Finish with evidence, retaining the summary or supplying one for a merge.

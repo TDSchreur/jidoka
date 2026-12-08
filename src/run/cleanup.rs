@@ -21,8 +21,8 @@ pub(crate) struct Recorded {
     pub(crate) worktree: Option<String>,
     pub(crate) branch: Option<String>,
     pub(crate) pr: Option<String>,
-    /// The URL of a recorded pull request that merged during a Rework without its fixes (ADR-0044).
-    pub(crate) merged_during_rework: Option<String>,
+    /// Whether the recorded pull request merged during a Rework without its fixes (ADR-0044).
+    pub(crate) pr_merged_early: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +103,7 @@ pub(crate) fn cleanup(
             branch: Step::NotRecorded,
         });
     }
-    if mode == Mode::Merged && run.pr.is_some() && run.pr == run.merged_during_rework {
+    if mode == Mode::Merged && run.pr_merged_early {
         return refuse(
             "The pull request merged during a Rework without its fixes, so it does not show that the run's work is merged. Nothing was removed. Resume the run to open a follow-up pull request, or use `--discard` to remove the worktree and branch.",
         );
@@ -455,11 +455,11 @@ impl crate::cli::Command for CleanupCommand {
         let previously_discarded = run.activity.as_deref() == Some(DISCARDED_WORKSPACE);
         let recorded = Recorded {
             id: id.clone(),
+            pr_merged_early: run.recorded_pr_merged_early().is_some(),
             repository: run.repository,
             worktree: run.worktree,
             branch: run.branch,
             pr: run.pr,
-            merged_during_rework: run.merged_during_rework.map(|merged| merged.url),
         };
         let cwd = std::env::current_dir()?;
         let cleaned = cleanup(

@@ -270,6 +270,39 @@ fn a_summary_counts_attached_pull_requests_and_only_matching_statuses() {
 }
 
 #[test]
+fn a_pull_request_that_merged_during_a_rework_clears_no_dependency_and_is_not_counted_merged() {
+    let fx = fixture();
+    let id = fx.run();
+    let group = fx.group(&[&id]);
+    fx.open_pr(&id, "https://example.com/pr/1");
+    fx.runs
+        .set_pr_status(&id, merged("https://example.com/pr/1"))
+        .unwrap();
+    let mut run = fx
+        .runs
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|run| run.id == id)
+        .unwrap();
+    assert!(pr_condition(Some(&run)).0);
+    run.merged_during_rework = Some(crate::run::MergedDuringRework {
+        url: "https://example.com/pr/1".into(),
+        rework: 1,
+    });
+    assert_eq!(
+        pr_condition(Some(&run)),
+        (
+            false,
+            "merged during a Rework, without its fixes".to_string(),
+            Some(5)
+        )
+    );
+    let view = GroupView::new(&group, &[run]);
+    assert_eq!(view.summary, "0 of 1 attached PRs merged");
+}
+
+#[test]
 fn a_run_given_twice_is_refused_and_nothing_is_saved() {
     let fx = fixture();
     let run = fx.run();

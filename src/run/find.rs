@@ -2,7 +2,7 @@
 
 use crate::cli::{Output, usage_error};
 use crate::run::inspect::{shown, status_name};
-use crate::run::{Completion, Mode, Run, RunStatus, Stage};
+use crate::run::{Mode, Run, RunStatus, Stage};
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 
@@ -72,9 +72,11 @@ impl crate::cli::Command for FindCommand {
     }
 }
 
-/// The run that recorded pull request `url` and still owns it: an unfinished run, or a done one that was not
-/// completed by a merge and kept its worktree (ADR-0044). An unfinished run wins over a done one; otherwise the
-/// most recently updated one. The pull request's cached state is not read: the caller knows it is open.
+/// The run that recorded pull request `url` and still owns it (ADR-0044).
+///
+/// That is an unfinished run, or a done one that still holds its pull request. An unfinished run wins over a done
+/// one; otherwise the most recently updated one. The pull request's cached state is not read: the caller knows it is
+/// open.
 fn owner(runs: Vec<Run>, url: &str) -> Option<Owner> {
     let wanted = pull_request_key(url);
     runs.into_iter()
@@ -94,17 +96,9 @@ fn owner(runs: Vec<Run>, url: &str) -> Option<Owner> {
         })
 }
 
-/// Whether a run still owns the pull request it recorded: it is unfinished, or done by CI, a skipped CI check or
-/// an override with its worktree kept, so a late review comment can still go to it.
+/// Whether a run still owns the pull request it recorded: it is unfinished, or done and still holding it.
 fn owns_its_pull_request(run: &Run) -> bool {
-    if run.status != RunStatus::Done {
-        return true;
-    }
-    let completed_before_merge = matches!(
-        run.completion,
-        Some(Completion::Ci { .. } | Completion::CiSkipped { .. } | Completion::Override { .. })
-    );
-    completed_before_merge && run.worktree.is_some() && !run.workspace_removed
+    run.status != RunStatus::Done || run.released_pull_request().is_none()
 }
 
 /// The parts of a pull request URL that name the pull request, so two spellings of one compare equal.

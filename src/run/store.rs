@@ -342,9 +342,15 @@ impl RunStore {
         Ok(self.update_noting(id, update, git)?.map(|(run, _)| run))
     }
 
-    /// Applies an update to a copy first, so an inconsistent update changes nothing, and restores the stored record
-    /// when saving fails. Reads commits for Findings through `git`, and returns a note for each part the update left
-    /// out, such as a Finding whose review comment is already recorded.
+    /// Applies an update and returns a note for each part it left out, such as an already recorded review comment.
+    ///
+    /// The update is applied to a copy first, so an inconsistent update changes nothing, and the stored record is
+    /// restored when saving fails. Commits for Findings are read through `git`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-input error when the update is inconsistent with the run, and the store's error when the
+    /// runs cannot be read or saved.
     pub(crate) fn update_noting(
         &self,
         id: &str,
@@ -453,8 +459,15 @@ impl RunStore {
         self.transition_live(id, request, git, &host)
     }
 
-    /// Applies an explicit lifecycle request under the store lock, reading the worktree through `git`. A Rework from
-    /// done first reads the run's pull request through `host`, before the store is locked, and needs it open.
+    /// Applies an explicit lifecycle request under the store lock, reading the worktree through `git`.
+    ///
+    /// A Rework from done first reads the run's pull request through `host`, before the store is locked, and needs
+    /// it open.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-input error when the run refuses the request, including a Rework from done whose pull
+    /// request is not open or cannot be read, and the store's error when the runs cannot be read or saved.
     pub(crate) fn transition_live(
         &self,
         id: &str,
@@ -553,9 +566,10 @@ impl RunStore {
         })
     }
 
-    /// For a Rework from done, the run's pull request, read live through `host` and found open or a draft
-    /// (ADR-0044); `None` when the run is not done. A Rework the run refuses anyway is refused before the host is
-    /// asked, and one whose pull request cannot be read is refused with the host's message.
+    /// For a Rework from done, the run's pull request, read live through `host` and found open (ADR-0044).
+    ///
+    /// A draft counts as open. `None` when the run is not done. A Rework the run refuses anyway is refused before
+    /// the host is asked, and one whose pull request cannot be read is refused with the host's message.
     fn open_pr_of_done_run(
         &self,
         id: &str,

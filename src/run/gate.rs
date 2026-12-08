@@ -75,8 +75,9 @@ enum CiCheck<'a> {
         host: &'a dyn PrHost,
         seen: &'a Cell<Option<CiSeen>>,
     },
-    /// Skip only the CI outcome, for the given reason; the pull request's state and head are still checked,
-    /// and every other gate still applies.
+    /// Skip only the CI outcome, for the given reason.
+    ///
+    /// The pull request's state and head are still checked, and every other gate still applies.
     Skip {
         host: &'a dyn PrHost,
         reason: &'a str,

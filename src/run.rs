@@ -290,6 +290,23 @@ impl Run {
         summaries::check_done(self)
     }
 
+    /// Whether the pull request at `url` merged during a Rework without its fixes (ADR-0044).
+    ///
+    /// Such a merge never completes the run. Two spellings of one pull request compare equal.
+    pub(crate) fn merged_early(&self, url: &str) -> bool {
+        self.merged_during_rework.as_ref().is_some_and(|merged| {
+            find::pull_request_key(&merged.url) == find::pull_request_key(url)
+        })
+    }
+
+    /// The early merge of the recorded pull request, when the run still records the one that merged during a Rework.
+    pub(crate) fn recorded_pr_merged_early(&self) -> Option<&MergedDuringRework> {
+        let url = self.pr.as_deref()?;
+        self.merged_during_rework
+            .as_ref()
+            .filter(|_| self.merged_early(url))
+    }
+
     /// The spans a Rework from done left out of the run's time: from when the run was done to that Rework.
     fn done_spans(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
         self.rework_history
@@ -297,8 +314,10 @@ impl Run {
             .filter_map(|rework| Some((rework.done_at?, rework.at)))
     }
 
-    /// Whether the run was active at `ts`: from its first Timeline mark to `finished_at`, except while it was done
-    /// before a Rework took it back up (ADR-0044). Token usage, pauses, idle gaps and attention count only this time.
+    /// Whether the run was active at `ts`, the only time token usage, pauses, idle gaps and attention count.
+    ///
+    /// A run is active from its first Timeline mark to `finished_at`, except while it was done before a Rework took
+    /// it back up (ADR-0044).
     pub(crate) fn active_at(&self, ts: u64) -> bool {
         self.timeline.first().is_some_and(|first| first.at <= ts)
             && self.finished_at.is_none_or(|end| ts <= end)

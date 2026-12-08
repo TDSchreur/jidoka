@@ -48,8 +48,9 @@ pub(crate) fn prepare_update(
     Ok(parse_update(options)?)
 }
 
-/// Sends an already built update for run `id` to the Jidoka server at `server`, and returns the server's notes on
-/// what it left out, such as a review comment that is already a Finding.
+/// Sends an already built update for run `id` to the Jidoka server at `server`.
+///
+/// Returns the server's notes on what it left out, such as a review comment that is already a Finding.
 pub(crate) fn send_update(
     server: &str,
     token_file: &Path,

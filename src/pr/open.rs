@@ -110,11 +110,12 @@ pub(crate) struct ReviewReply {
     pub(crate) error: Option<String>,
 }
 
-/// Pushes the run's branch and opens its pull request, or finds the open one and replaces its description
-/// (the title stays), answers the review comments of fixed Findings, and records its URL on the run. A run that
-/// records a pull request only updates that one, and stops before pushing when it is no longer open or does not
-/// come from origin's repository; one that merged during a Rework counts as not recorded, so a follow-up pull
-/// request replaces it.
+/// Pushes the run's branch and opens its pull request, or updates the open one, and records it on the run.
+///
+/// An open pull request gets the new description (the title stays). After the push the review comments of fixed
+/// Findings are answered. A run that records a pull request only updates that one, and stops before pushing when it
+/// is no longer open or does not come from origin's repository; one that merged during a Rework counts as not
+/// recorded, so a follow-up pull request replaces it.
 /// Nothing is pushed unless the checks pass and the host can see the repository. It never forces a push.
 pub(crate) fn open(
     run: &PrRun,
@@ -158,10 +159,7 @@ pub(crate) fn open(
     // Look for the pull request before pushing: it also shows whether the host's tool is signed in.
     let existing = host.find_open(dir, &origin, &branch)?;
     // A recorded pull request that merged during a Rework is over: the follow-up gets a pull request of its own.
-    let recorded = run
-        .pr
-        .as_deref()
-        .filter(|url| run.merged_during_rework.as_deref() != Some(*url));
+    let recorded = run.pr.as_deref().filter(|_| !run.pr_merged_early);
     let existing = match recorded {
         Some(recorded) => Some(recorded_open(
             run, host, &origin, recorded, &branch, existing,

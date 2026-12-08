@@ -490,6 +490,52 @@ fn a_merge_in_finish_after_a_rework_completes_the_run_only_with_the_worktree_hea
 }
 
 #[test]
+fn a_merged_head_the_worktree_lacks_is_fetched_before_it_is_compared() {
+    use crate::git::fixture::{TestGit, real_path, run_git};
+    let root = tempfile::TempDir::new().unwrap();
+    let root = real_path(root.path());
+    let origin = root.join("origin.git");
+    let (wt, other) = (root.join("wt"), root.join("other"));
+    for dir in [&origin, &wt] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    run_git(&origin, &["init", "-q", "--bare", "-b", "feature"]);
+    run_git(&wt, &["init", "-q", "-b", "feature"]);
+    run_git(&wt, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    run_git(&wt, &["commit", "-q", "--allow-empty", "-m", "rework"]);
+    run_git(&wt, &["push", "-q", "origin", "feature"]);
+    // The host updated the branch with its base before the merge: a commit only origin has.
+    run_git(
+        &root,
+        &[
+            "clone",
+            "-q",
+            origin.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    run_git(
+        &other,
+        &["commit", "-q", "--allow-empty", "-m", "update branch"],
+    );
+    run_git(&other, &["push", "-q", "origin", "feature"]);
+    let updated = run_git(&other, &["rev-parse", "HEAD"]);
+
+    let (_dir, store) = store();
+    let mut run = reworked_run(&store, Stage::Finish);
+    run.worktree = Some(wt.display().to_string());
+    let git = TestGit::default();
+    assert!(!worktree_unmerged(&run, &updated, &git));
+    assert!(
+        git.commands
+            .borrow()
+            .iter()
+            .any(|command| command.iter().any(|arg| arg == "fetch")),
+        "the merged head was fetched"
+    );
+}
+
+#[test]
 fn the_merged_head_is_compared_with_the_worktree_head_only_after_a_rework_from_finish() {
     use crate::git::fixture::{TestGit, run_git};
     let repo = tempfile::TempDir::new().unwrap();

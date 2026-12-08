@@ -306,6 +306,36 @@ fn finish_includes_the_pull_request_procedure_and_a_done_run_has_no_instructions
 }
 
 #[test]
+fn a_done_run_whose_pull_request_can_take_follow_ups_gets_finish_and_its_rework() {
+    let mut done = run(Mode::Balanced, Stage::Finish, None);
+    done.status = RunStatus::Done;
+    done.pr = Some("https://github.com/o/r/pull/7".into());
+    done.completion = Some(crate::run::Completion::Override {
+        reason: "CI unreadable".into(),
+    });
+    let next = build(&done).unwrap();
+    assert!(next.instructions.contains("After the run is done"));
+    assert!(next.note.unwrap().contains("review follow-ups"));
+    assert!(next.moves.is_empty(), "no Finding is open yet");
+
+    done.findings = vec![crate::run::tests::finding("F1")];
+    let kinds: Vec<_> = build(&done)
+        .unwrap()
+        .moves
+        .iter()
+        .map(|m| (m.kind, m.to))
+        .collect();
+    assert_eq!(kinds, [("rework", Some(Stage::Build))]);
+
+    // A merge ends that: the run has no route back.
+    done.completion = Some(crate::run::Completion::Merged {
+        url: "https://github.com/o/r/pull/7".into(),
+    });
+    let next = build(&done).unwrap();
+    assert!(next.instructions.is_empty() && next.moves.is_empty());
+}
+
+#[test]
 fn rework_notes_appear_only_in_the_pass_a_rework_led_into() {
     const DEFINE: &str = "This Define pass follows a Rework";
     const AFTER_DEFINE: &str = "This Build follows a Rework that went back to Define";

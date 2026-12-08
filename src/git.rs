@@ -98,6 +98,23 @@ pub(crate) fn valid_branch_name(name: &str) -> bool {
             .any(|c| c.is_control() || c.is_whitespace() || "~^:?*[\\".contains(c))
 }
 
+/// The lengths of a full or abbreviated commit id. Git abbreviates to 4 digits at least, and SHA-256 ids have 64.
+const COMMIT_ID_LENGTH: std::ops::RangeInclusive<usize> = 4..=64;
+
+/// Whether `text` is a full or abbreviated commit id: 4 to 64 hexadecimal digits.
+pub(crate) fn is_commit_id(text: &str) -> bool {
+    COMMIT_ID_LENGTH.contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Whether `commit` is `head` or one of its ancestors in the repository at `dir`.
+///
+/// A value that is not a commit id is never handed to git, and a question git cannot answer counts as no.
+pub(crate) fn is_ancestor(git: &dyn Git, dir: &Path, commit: &str, head: &str) -> bool {
+    is_commit_id(commit)
+        && is_commit_id(head)
+        && git.status(dir, &["merge-base", "--is-ancestor", commit, head]) == Ok(0)
+}
+
 /// A worktree as `git worktree list --porcelain` prints it.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Worktree {

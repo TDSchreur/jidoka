@@ -100,9 +100,14 @@ impl Run {
         self.set_block(reason, source, at)
     }
 
-    /// Blocks a running or blocked run whose pull request at `url` merged during Rework `rework`, so without its
-    /// fixes, and records that merge (ADR-0044). The reason replaces an earlier block's; the user chooses between a
+    /// Blocks a run whose pull request at `url` merged during Rework `rework`, and records that merge (ADR-0044).
+    ///
+    /// The merge lacks the Rework's fixes. The reason replaces an earlier block's; the user chooses between a
     /// follow-up pull request and discarding the run.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the run is done, so it cannot be blocked.
     pub(crate) fn block_merged_during_rework(
         &mut self,
         url: &str,

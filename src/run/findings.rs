@@ -56,6 +56,11 @@ fn ensure_finish_takes_findings(run: &Run) -> Result<(), String> {
     }
 }
 
+/// The Rework an update in `stage` works in when that is Build during a Rework; Findings it records belong to it.
+fn build_rework(run: &Run, stage: Stage) -> Option<u32> {
+    run.rework.filter(|_| stage == Stage::Build)
+}
+
 /// A finding as submitted by an update.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -164,6 +169,10 @@ impl FindingsUpdate {
     }
 
     /// Reads `--review-comment <link>`, which belongs to the `--finding` given right before it (`previous`).
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the option right before it was not a `--finding`.
     pub(super) fn parse_review_comment(
         &mut self,
         previous: Option<&str>,
@@ -242,10 +251,9 @@ impl FindingsUpdate {
 
     /// Refuses outcomes the run's stage and status do not allow, before any is applied.
     fn check_outcomes(statuses: &[FindingStatus], run: &Run, stage: Stage) -> Result<(), String> {
-        let reworking = stage == Stage::Build && run.rework.is_some();
         if stage == Stage::Finish {
             ensure_finish_takes_findings(run)?;
-        } else if stage != Stage::Check && !reworking {
+        } else if stage != Stage::Check && build_rework(run, stage).is_none() {
             return Err(format!(
                 "Finding outcomes are set in Check or Finish, or in Build during a Rework; the run is in {}",
                 stage.name()
@@ -290,10 +298,9 @@ impl FindingsUpdate {
                 ));
             }
         }
-        let late_rework_finding = stage == Stage::Build && run.rework.is_some();
         if stage == Stage::Finish {
             ensure_finish_takes_findings(run)?;
-        } else if stage != Stage::Check && !late_rework_finding {
+        } else if stage != Stage::Check && build_rework(run, stage).is_none() {
             return Err(format!(
                 "Findings are recorded in Check or Finish, or in Build during a Rework; the run is in {}",
                 stage.name()
@@ -319,7 +326,7 @@ impl FindingsUpdate {
         record_answers(run, &self.answers, at)?;
         if !self.new.is_empty() {
             self.check_new(run, stage)?;
-            let late_rework_finding = stage == Stage::Build && run.rework.is_some();
+            let rework = build_rework(run, stage);
             let reviewed_commit = head(run)?;
             let mut number = run
                 .findings
@@ -347,11 +354,7 @@ impl FindingsUpdate {
                     location: finding.location,
                     text: finding.text,
                     reviewed_commit: reviewed_commit.clone(),
-                    rework: if late_rework_finding {
-                        run.rework
-                    } else {
-                        None
-                    },
+                    rework,
                     state: FindingState::Open,
                     reason: None,
                     fix_commit: None,
