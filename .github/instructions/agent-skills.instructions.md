@@ -11,7 +11,7 @@ applyTo: 'skills/**,.agents/skills/**'
 - Keep judgement and one-off steps in the skill. When the skill would have the agent repeat the same deterministic step in every run or pass on Jidoka's own state, consider a `jidoka` command for it instead; see "Development principles" in `AGENTS.md`. Calls to `gh`, `az` or `git` stay in the skill.
 - Preserve user intent and existing permission boundaries. Make dependencies and expected outputs clear.
 - Skills bundled by `jidoka install` (listed in `build.rs`) are used on any project. Do not name this repository's scripts, branches, tools or conventions in them; keep those in `AGENTS.md`, the README or `.github/instructions/`. A test in `src/install.rs` enforces this.
-- Keep the frontmatter valid YAML: quote a `description` that contains `: ` or ` #` (Copilot CLI refuses to load the skill otherwise). `cargo test --test agent_config` parses it.
+- Keep the frontmatter valid YAML: quote a `description` that contains `: ` (Copilot CLI refuses to load the skill otherwise) or ` #` (it starts a comment and silently cuts the description). `cargo test --test agent_config` catches the first, not the second.
 - Validate frontmatter and check that referenced files exist. Treat copied upstream skills as third-party code; preserve their attribution and license.
 
 ## Changing a skill
