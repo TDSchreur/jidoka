@@ -75,11 +75,15 @@ enum CiCheck<'a> {
         host: &'a dyn PrHost,
         seen: &'a Cell<Option<CiSeen>>,
     },
-    /// Skip only the CI gate, for the given reason; every other gate still applies.
-    Skip(&'a str),
+    /// Skip only the CI outcome, for the given reason; the pull request's state and head are still checked,
+    /// and every other gate still applies.
+    Skip {
+        host: &'a dyn PrHost,
+        reason: &'a str,
+    },
 }
 
-/// [`accepted_exit`] with the CI gate either checked live or skipped.
+/// [`accepted_exit`] with the CI outcome either checked live or skipped.
 fn exit_with(run: &Run, git: &dyn Git, ci_check: CiCheck) -> Result<Exit, String> {
     let LocalAssessment {
         transition,
@@ -106,25 +110,25 @@ fn exit_with(run: &Run, git: &dyn Git, ci_check: CiCheck) -> Result<Exit, String
     }
 
     let has_ci_gate = transition.gates.contains(&Gate::CiPassed);
-    if let CiCheck::Skip(reason) = ci_check {
+    let ci_failure = |reason: String| {
+        format!(
+            "Cannot advance:\n{}",
+            gate_failure(run, Gate::CiPassed, &reason)
+        )
+    };
+    if let CiCheck::Skip { host, reason } = ci_check {
         if !has_ci_gate {
             return Err("--skip-ci only applies when leaving Finish".into());
         }
         return Ok(Exit::CiSkipped {
             gates,
             skipped_checks: skipped_snapshot_of(reviews),
-            head: run.worktree_head(git)?,
+            head: ci::open_at_head(run, git, host).map_err(ci_failure)?,
             reason: reason.to_owned(),
         });
     }
     let ci = if let (true, CiCheck::Live { host, seen }) = (has_ci_gate, ci_check) {
-        let ci = ci::ci_passed(run, git, host, seen).map_err(|reason| {
-            format!(
-                "Cannot advance:\n{}",
-                gate_failure(run, Gate::CiPassed, &reason)
-            )
-        })?;
-        Some(ci)
+        Some(ci::ci_passed(run, git, host, seen).map_err(ci_failure)?)
     } else {
         None
     };

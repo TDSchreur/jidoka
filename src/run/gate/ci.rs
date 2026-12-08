@@ -1,4 +1,4 @@
-//! CI evaluation: the live check of the pull request's CI that lets a run leave Finish.
+//! CI evaluation: the live check of the pull request and its CI that lets a run leave Finish.
 
 use super::require;
 use crate::{
@@ -14,6 +14,55 @@ use std::{
 
 /// Allow the existing 90-second CI discovery grace period, including a final poll.
 const CI_TIMEOUT: Duration = Duration::from_secs(95);
+
+/// Reads the pull request once, without its CI, and returns the worktree HEAD it is open at.
+///
+/// This is what remains of [`ci_passed`] when the CI outcome is skipped.
+///
+/// # Errors
+///
+/// Returns why the pull request is not open at the worktree HEAD, or that it cannot be read, in which case
+/// only a forced advance can leave Finish.
+pub(super) fn open_at_head(run: &Run, git: &dyn Git, host: &dyn PrHost) -> Result<String, String> {
+    let url = run.pr.as_deref().ok_or("No pull request is recorded")?;
+    let commit = run.worktree_head(git)?;
+    let head = host.head(url).map_err(|error| {
+        format!(
+            "Could not read the pull request: {}; to leave Finish without it, use `jidoka run advance {} --force --reason \"<text>\"`",
+            error.0, run.id
+        )
+    })?;
+    require_open_at(run, head.state, &head.commit, &commit)?;
+    require_unchanged_head(run, git, &commit)?;
+    Ok(commit)
+}
+
+fn require_open_at(
+    run: &Run,
+    state: pr::state::PrState,
+    head: &str,
+    commit: &str,
+) -> Result<(), String> {
+    require(
+        state == pr::state::PrState::Open,
+        &format!(
+            "Pull request is {}; if it merged, run `jidoka run sync {}` to reconcile the run",
+            state.label(),
+            run.id
+        ),
+    )?;
+    require(
+        head == commit,
+        "The pull request head does not match the worktree HEAD",
+    )
+}
+
+fn require_unchanged_head(run: &Run, git: &dyn Git, commit: &str) -> Result<(), String> {
+    require(
+        run.worktree_head(git)? == commit,
+        "The worktree HEAD changed while checking CI; try again",
+    )
+}
 
 /// Watches the pull request's CI on the worktree HEAD until it has one outcome.
 ///
@@ -39,27 +88,13 @@ pub(super) fn ci_passed(
         .watch(url, &options, &clock, &mut |_| {}, &mut |_| {})
         .map_err(|error| format!("Could not check CI: {}", error.0))?;
     seen.set(Some((result.head.clone(), result.outcome)));
-    require(
-        result.state == pr::state::PrState::Open,
-        &format!(
-            "Pull request is {}; if it merged, run `jidoka run sync {}` to reconcile the run",
-            result.state.label(),
-            run.id
-        ),
-    )?;
-    require(
-        result.head == commit,
-        "The pull request head does not match the worktree HEAD",
-    )?;
+    require_open_at(run, result.state, &result.head, &commit)?;
     let outcome = match result.outcome {
         pr::wait::Outcome::Passed => CiOutcome::Passed,
         pr::wait::Outcome::NoCi => CiOutcome::NoCi,
         other => return Err(format!("CI outcome is {other:?}")),
     };
-    require(
-        run.worktree_head(git)? == commit,
-        "The worktree HEAD changed while checking CI; try again",
-    )?;
+    require_unchanged_head(run, git, &commit)?;
     Ok(CiEvidence {
         head: commit,
         outcome,

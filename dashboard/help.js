@@ -208,7 +208,9 @@ function Stages({ reworkCap }) {
         <${Code}>review<//> or <${Code}>user<//>. The agent starts a Rework for it, or closes it as dismissed or deferred, and the
         Run cannot finish while a finding is open. After the Rework the agent updates the description of the open pull
         request instead of opening a new one. The agent
-        records a Finish summary and advances once CI passes on the matching pull request head or confirms there is no CI. If the
+        records a Finish summary and advances once CI passes on the matching pull request head or confirms there is no CI. When
+        CI cannot be read, or every remaining failure also fails on the base branch, it can skip only the CI result with 
+        <${Code}>jidoka run advance ${'<id>'} --skip-ci --reason<//>; the pull request must still be open on the matching head. If the
         failure cannot be fixed, such as an infrastructure problem or a missing permission, the Run is blocked with that
         reason.
       </p>
