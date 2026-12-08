@@ -666,6 +666,265 @@ fn both_hosts_replace_the_description_of_an_open_pull_request_and_keep_its_title
     assert!(problem.is_err_and(|problem| problem.0.contains("at most 4000")));
 }
 
+/// A script for answering a review comment: `print` gives each call's output, or the error output of a call that
+/// fails. The JSON body `az` reads from `--in-file` is kept in `bodies`, as the file is gone after the call.
+fn answering(
+    print: impl Fn(&str) -> Result<String, String> + 'static,
+) -> (Script, std::rc::Rc<RefCell<Vec<Value>>>) {
+    let bodies = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let kept = bodies.clone();
+    let script = Script {
+        answer: Box::new(move |call, args| {
+            if let Some(at) = args.iter().position(|arg| *arg == "--in-file") {
+                let text = std::fs::read_to_string(args[at + 1]).unwrap();
+                kept.borrow_mut().push(serde_json::from_str(&text).unwrap());
+            }
+            Ok(match print(call) {
+                Ok(stdout) => success(stdout),
+                Err(stderr) => ToolOutput {
+                    code: Some(1),
+                    stdout: String::new(),
+                    stderr,
+                },
+            })
+        }),
+        calls: RefCell::new(Vec::new()),
+    };
+    (script, bodies)
+}
+
+const REPLY: &str = "Fixed in abc1234: Rename it";
+
+/// GitHub's review threads: `T1` holds comment 5 on the first page, `T2` comments 10 and 11 on the second. Replies
+/// succeed unless `reply_fails`.
+fn github_threads(reply_fails: bool) -> Script {
+    answering(move |call| {
+        if call.contains("reviewThreads") {
+            let (thread, comments, next) = if call.contains("cursor=c1") {
+                ("T2", json!([{"databaseId": 10}, {"databaseId": 11}]), false)
+            } else {
+                ("T1", json!([{"databaseId": 5}]), true)
+            };
+            return Ok(
+                json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
+                    "pageInfo": {"hasNextPage": next, "endCursor": "c1"},
+                    "nodes": [{"id": thread, "comments": {"nodes": comments}}]
+                }}}}})
+                .to_string(),
+            );
+        }
+        if call.contains("addPullRequestReviewThreadReply") {
+            if reply_fails {
+                return Err("GraphQL: Resource not accessible by integration".into());
+            }
+            return Ok(
+                json!({"data": {"addPullRequestReviewThreadReply": {"comment": {"id": "C1"}}}})
+                    .to_string(),
+            );
+        }
+        if call.contains("resolveReviewThread") {
+            return Ok(
+                json!({"data": {"resolveReviewThread": {"thread": {"isResolved": true}}}})
+                    .to_string(),
+            );
+        }
+        Ok("{}".into())
+    })
+    .0
+}
+
+#[test]
+fn github_replies_in_the_review_thread_of_a_comment_and_resolves_it_on_its_own() {
+    let tools = github_threads(false);
+    let link = "https://github.com/o/r/pull/7/files#discussion_r11";
+    assert_eq!(
+        Hosts::new(&tools).reply_to_review_comment(link, REPLY),
+        Ok(())
+    );
+    let calls = tools.calls.take();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(
+        calls
+            .iter()
+            .all(|call| call.starts_with("gh api --hostname github.com graphql "))
+    );
+    assert!(
+        calls[1].contains("cursor=c1"),
+        "the thread is on the second page: {}",
+        calls[1]
+    );
+    assert!(
+        calls[2].contains("addPullRequestReviewThreadReply"),
+        "{}",
+        calls[2]
+    );
+    assert!(
+        calls[2].contains(" -f thread=T2 -f body=Fixed in abc1234: Rename it"),
+        "{}",
+        calls[2]
+    );
+
+    // Resolving is a step of its own, so a retry after a failed resolve does not reply again.
+    assert_eq!(Hosts::new(&tools).resolve_review_comment(link), Ok(()));
+    let calls = tools.calls.take();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(calls[2].contains("resolveReviewThread"), "{}", calls[2]);
+    assert!(calls[2].ends_with(" -f thread=T2"), "{}", calls[2]);
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.contains("addPullRequestReviewThreadReply"))
+    );
+
+    let tools = github_threads(true);
+    let problem = Hosts::new(&tools)
+        .reply_to_review_comment(link, REPLY)
+        .unwrap_err();
+    assert!(problem.0.contains("Resource not accessible"), "{problem:?}");
+}
+
+#[test]
+fn github_answers_a_conversation_comment_or_review_body_with_a_linking_comment_and_resolves_nothing()
+ {
+    for link in [
+        "https://github.com/o/r/pull/7#issuecomment-12",
+        "https://github.com/o/r/pull/7#pullrequestreview-13",
+    ] {
+        let tools = Script::printing(json!({"id": 99}).to_string());
+        assert_eq!(
+            Hosts::new(&tools).reply_to_review_comment(link, REPLY),
+            Ok(())
+        );
+        assert_eq!(Hosts::new(&tools).resolve_review_comment(link), Ok(()));
+        assert_eq!(
+            *tools.calls.borrow(),
+            [format!(
+                "gh api --hostname github.com --method POST repos/o/r/issues/7/comments -f body={REPLY} (in reply to {link})"
+            )]
+        );
+    }
+}
+
+/// Azure answers the pull request, then the reply (unless `reply_fails`) and the thread's new status.
+fn azure_thread(reply_fails: bool) -> (Script, std::rc::Rc<RefCell<Vec<Value>>>) {
+    answering(move |call| {
+        if call.starts_with("az repos pr show") {
+            return Ok(json!({
+                "pullRequestId": 535,
+                "repository": {"id": "11111111-2222-3333-4444-555555555555", "name": "Repo", "project": {"name": "Proj"}}
+            })
+            .to_string());
+        }
+        if call.contains("--resource pullRequestThreadComments ") {
+            if reply_fails {
+                return Err("ERROR: forbidden".into());
+            }
+            return Ok(json!({"id": 3}).to_string());
+        }
+        Ok(json!({"id": 5, "status": "fixed"}).to_string())
+    })
+}
+
+#[test]
+fn azure_replies_to_the_thread_of_a_comment_and_sets_it_fixed_on_its_own() {
+    let (tools, bodies) = azure_thread(false);
+    let link = format!("{AZURE_PR}?discussionId=5&commentId=2");
+    let route = "--route-parameters project=Proj repositoryId=11111111-2222-3333-4444-555555555555 pullRequestId=535 threadId=5";
+    assert_eq!(
+        Hosts::new(&tools).reply_to_review_comment(&link, REPLY),
+        Ok(())
+    );
+    let calls = tools.calls.take();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(
+        calls[1].contains("--resource pullRequestThreadComments"),
+        "{}",
+        calls[1]
+    );
+    assert!(
+        calls[1].contains(&format!("{route} --http-method POST --in-file ")),
+        "{}",
+        calls[1]
+    );
+    assert!(
+        !calls.iter().any(|call| call.contains(REPLY)),
+        "the reply is never an argument"
+    );
+
+    assert_eq!(Hosts::new(&tools).resolve_review_comment(&link), Ok(()));
+    let calls = tools.calls.take();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(
+        calls[1].contains("--resource pullRequestThreads"),
+        "{}",
+        calls[1]
+    );
+    assert!(
+        calls[1].contains(&format!("{route} --http-method PATCH --in-file ")),
+        "{}",
+        calls[1]
+    );
+    assert_eq!(
+        *bodies.borrow(),
+        [
+            json!({"content": REPLY, "parentCommentId": 2, "commentType": 1}),
+            json!({"status": "fixed"})
+        ]
+    );
+
+    let (tools, _) = azure_thread(true);
+    let problem = Hosts::new(&tools)
+        .reply_to_review_comment(&link, REPLY)
+        .unwrap_err();
+    assert!(
+        problem.0.contains("could not reply to the review comment"),
+        "{problem:?}"
+    );
+}
+
+#[test]
+fn a_comment_link_in_another_spelling_is_answered_on_its_canonical_pull_request() {
+    let tools = github_threads(false);
+    let link = "https://www.GitHub.com/%6F/R/PULL/7/files#discussion_r11";
+    assert_eq!(
+        Hosts::new(&tools).reply_to_review_comment(link, REPLY),
+        Ok(())
+    );
+    assert_eq!(Hosts::new(&tools).resolve_review_comment(link), Ok(()));
+    let calls = tools.calls.take();
+    assert!(
+        calls[0].contains(" -f owner=o -f repo=r -F number=7"),
+        "{}",
+        calls[0]
+    );
+
+    let tools = Script::printing(json!({"id": 99}).to_string());
+    let link = "https://github.com/O/r/PULL/7#issuecomment-12";
+    assert_eq!(
+        Hosts::new(&tools).reply_to_review_comment(link, REPLY),
+        Ok(())
+    );
+    assert!(
+        tools.calls.borrow()[0]
+            .ends_with("(in reply to https://github.com/o/r/pull/7#issuecomment-12)"),
+        "{:?}",
+        tools.calls.borrow()
+    );
+
+    let (tools, _) = azure_thread(false);
+    let legacy = "https://org.visualstudio.com/DefaultCollection/Proj/_git/Repo/pullrequest/535?discussionId=5&commentId=2";
+    assert_eq!(
+        Hosts::new(&tools).reply_to_review_comment(legacy, REPLY),
+        Ok(())
+    );
+    assert_eq!(Hosts::new(&tools).resolve_review_comment(legacy), Ok(()));
+    assert!(
+        tools.calls.borrow()[0].contains("https://dev.azure.com/org"),
+        "{:?}",
+        tools.calls.borrow()
+    );
+}
+
 /// The snapshot a watch reads from the host of `case`, and the calls it made.
 fn snapshot(
     case: &Case,
@@ -1803,7 +2062,12 @@ fn failed_azure_watch_tools() -> Script {
                     "succeeded"
                 };
                 assert!(call.contains("--branch refs/heads/develop "), "{call}");
-                success(json!([{"result": result}]).to_string())
+                // Without the status filter Azure returns the newest run, which has no result yet.
+                if call.contains("--status completed ") {
+                    success(json!([{"result": result}]).to_string())
+                } else {
+                    success(json!([{"status": "inProgress"}]).to_string())
+                }
             } else if call.starts_with("az pipelines runs show") {
                 let result = if call.contains("--id 46 ") {
                     "canceled"

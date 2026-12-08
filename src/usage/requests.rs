@@ -4,7 +4,7 @@ use crate::{
     run::Run,
     run::inspect::shown,
     usage::{
-        agent_logs::{ReadLimits, Roots},
+        agent_logs::{Note, ReadLimits, Roots},
         request_logs::{Category, Request, request_of},
         session_attribution::{self, Attributed, LeadIn, Missing},
         stats::{number, table_with},
@@ -95,6 +95,25 @@ const WORKSPACE_LEAD_IN: LeadIn = LeadIn {
     applies: |response| request_of(response).category == Category::Workspace,
 };
 
+/// The texts of the reading's `notes` that are about this run, each once.
+///
+/// A note about another run's session is not this run's: a run that claims sessions keeps the scan-wide
+/// notes and those of the claimed ones; a run that claims none keeps those of its `recorded` sessions.
+fn run_notes(notes: &[Note], claimed: &[&str], recorded: &[String]) -> Vec<String> {
+    let mut texts = Vec::new();
+    for note in notes {
+        let wanted = match &note.session {
+            Some(id) if claimed.is_empty() => recorded.contains(id),
+            Some(id) => claimed.contains(&id.as_str()),
+            None => !claimed.is_empty(),
+        };
+        if wanted && !texts.contains(&note.text) {
+            texts.push(note.text.clone());
+        }
+    }
+    texts
+}
+
 /// The requests of `target` from the agents' session logs. `runs` holds every run, so a request that two
 /// runs working at the same time could both claim is in neither. Never fails: whatever cannot be read
 /// becomes a note.
@@ -127,20 +146,8 @@ pub(crate) fn analyze(
         }
     };
     let read = &scan.read;
-    // A note about another run's session is not this run's: keep the scan-wide ones and the claimed ones,
-    // or, when the run claims nothing, only those about a session recorded on it.
-    let claimed = scan.claimed();
-    let claims_nothing = scan.missing().is_some();
-    for note in &read.notes {
-        let wanted = match &note.session {
-            Some(id) if claims_nothing => target.sessions.contains(id),
-            Some(id) => claimed.iter().any(|s| s.id == *id),
-            None => !claims_nothing,
-        };
-        if wanted && !result.notes.contains(&note.text) {
-            result.notes.push(note.text.clone());
-        }
-    }
+    let claimed: Vec<&str> = scan.claimed().iter().map(|s| s.id.as_str()).collect();
+    result.notes = run_notes(&read.notes, &claimed, &target.sessions);
     if read.timed_out {
         result
             .notes

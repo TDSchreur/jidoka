@@ -981,7 +981,9 @@ impl Git for BrokenGit {
 #[test]
 fn skipping_ci_keeps_the_other_gates_and_records_the_reason() {
     let git = FakeGit(RefCell::new("abc1234".into()));
-    let skip = |run: &Run| exit_with(run, &git, CiCheck::Skip("CI service down"));
+    // CI is red, so only a skip that never reads it can pass.
+    let open = host().with_ci(Outcome::Failed);
+    let skip = |run: &Run| skip_ci(run, &git, &open);
 
     let mut run = run(Stage::Finish);
     run.summaries.insert(Stage::Finish, "  ".into());
@@ -1012,8 +1014,41 @@ fn skipping_ci_keeps_the_other_gates_and_records_the_reason() {
         GateStatus::Bypassed
     );
 
+    assert_eq!(open.calls(), ["head https://github.com/o/r/pull/7"]);
+
     // Only Finish has a CI check to skip.
     assert!(skip(&self::run(Stage::Build)).is_err());
+}
+
+fn skip_ci(run: &Run, git: &dyn Git, host: &dyn PrHost) -> Result<Exit, String> {
+    let reason = "CI service down";
+    exit_with(run, git, CiCheck::Skip { host, reason })
+}
+
+#[test]
+fn skipping_ci_still_checks_the_pull_request_state_and_head() {
+    let git = FakeGit(RefCell::new("abc1234".into()));
+    for (host, expected) in [
+        (
+            FakeHost::states(&[pr::state::PrState::Merged]),
+            "jidoka run sync 1",
+        ),
+        (
+            FakeHost::states(&[pr::state::PrState::Closed]),
+            "Pull request is closed",
+        ),
+        (
+            host_at(pr::state::PrState::Open, "def5678"),
+            "does not match the worktree HEAD",
+        ),
+        (
+            FakeHost::new(vec![Err("host unavailable".into())]),
+            "jidoka run advance 1 --force --reason",
+        ),
+    ] {
+        let error = skip_ci(&run(Stage::Finish), &git, &host).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
 }
 
 #[test]

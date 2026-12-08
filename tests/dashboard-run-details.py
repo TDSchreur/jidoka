@@ -106,7 +106,7 @@ FOUND = {
     "timeline": [{"stage": "build", "at": AT}, {"stage": "check", "at": AT + 1000}, {"stage": "build", "rework": 1, "at": AT + 2000}, {"stage": "check", "at": AT + 3000}],
     "findings": [
         finding("F1", "fixed", 1, AT + 1500, fix_commit="1234567890abc"),
-        finding("F2", "open", 1, AT + 1600),
+        finding("F2", "open", 1, AT + 1600, check="review", review_comment={"url": "https://github.com/o/r/pull/7#discussion_r11", "answered_at": None, "answer_error": None}),
         finding("F3", "dismissed", None, AT + 3500, reason="Not reachable"),
         finding("F4", "deferred", None, AT + 3600, reason="Later ticket"),
         finding("F5", "dismissed", None, AT + 1700, reason="Fine as is", resolved_at=AT + 3700),
@@ -286,7 +286,8 @@ const dialog = await openRun('run-found');
 const lists = [...dialog.querySelectorAll('.route ul.findings')].map((ul) => ({label: ul.getAttribute('aria-label'), items: [...ul.children].map(text), prev: text(ul.previousElementSibling)}));
 const hole = getComputedStyle(dialog.querySelector('.finding.open .finding-hole'));
 const overflow = [...dialog.querySelectorAll('.finding')].every((f) => f.scrollWidth <= f.clientWidth + 1);
-return {chip, deferred: text(shippedRow), lists, hole: hole.borderTopColor, overflow, codes: [...dialog.querySelectorAll('.finding code')].map(text)};
+const comments = [...dialog.querySelectorAll('.finding-comment a')].map((a) => [a.getAttribute('aria-label'), a.getAttribute('href'), text(a)]);
+return {chip, deferred: text(shippedRow), lists, hole: hole.borderTopColor, overflow, codes: [...dialog.querySelectorAll('.finding code')].map(text), comments};
 """
         r = drive(body, runs=[FOUND, FOUND_SHIPPED])
         self.assertEqual(r["chip"], "Rework 1/3 · 1 open")
@@ -306,6 +307,9 @@ return {chip, deferred: text(shippedRow), lists, hole: hole.borderTopColor, over
         self.assertIn("Dismissed: Fine as is", r["lists"][4]["items"][0])
         self.assertTrue(r["overflow"])
         self.assertIn("1234567", r["codes"])
+        link = ["Review comment for F2", "https://github.com/o/r/pull/7#discussion_r11", "Review comment"]
+        self.assertTrue(r["comments"])
+        self.assertTrue(all(c == link for c in r["comments"]), r["comments"])
 
     def test_completion_reason_and_pr_state_are_independent(self):
         completed = [

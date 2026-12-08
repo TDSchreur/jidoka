@@ -15,6 +15,7 @@ use crate::{
     pr::state::PrState,
     pr::wait::{BaseResult, CheckResult, Clock, Failure, Options, Waited},
     run::inspect::shown,
+    run::{Comment, CommentLink},
 };
 use std::{io, path::Path, process::Command};
 
@@ -176,6 +177,28 @@ pub(crate) trait PrHost {
     /// Returns a problem when origin's host is unknown or the host does not update the pull request.
     fn update_body(&self, origin: &Origin, url: &str, body_file: &Path) -> Result<(), ToolProblem>;
 
+    /// Replies `reply`, one line, to the review comment at `link`.
+    ///
+    /// A GitHub review thread comment or an Azure DevOps thread gets the reply in its thread. A GitHub conversation
+    /// comment or review body has no thread, so it gets one pull request comment that links it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a problem when `link` is not a link to one comment of a supported pull request, or the host does
+    /// not take the reply.
+    fn reply_to_review_comment(&self, link: &str, reply: &str) -> Result<(), ToolProblem>;
+
+    /// Resolves the review comment at `link` after its reply.
+    ///
+    /// A GitHub review thread is resolved and an Azure DevOps thread gets the status `fixed`. A GitHub conversation
+    /// comment or review body cannot be resolved, so nothing is asked of the host.
+    ///
+    /// # Errors
+    ///
+    /// Returns a problem when `link` is not a link to one comment of a supported pull request, or the host does
+    /// not resolve it.
+    fn resolve_review_comment(&self, link: &str) -> Result<(), ToolProblem>;
+
     /// Watches the checks of the pull request at `url` until they have ended.
     ///
     /// The checks are those of its current head commit. Returns the CI outcome with the state the pull
@@ -282,6 +305,23 @@ trait Adapter {
         tools: &dyn Tools,
         url: &str,
         body_file: &Path,
+    ) -> Result<(), ToolProblem>;
+
+    /// Replies `reply` to `comment` on the pull request at the canonical URL `pull_request`.
+    fn reply(
+        &self,
+        tools: &dyn Tools,
+        pull_request: &str,
+        comment: &Comment,
+        reply: &str,
+    ) -> Result<(), ToolProblem>;
+
+    /// Resolves `comment` on the pull request at the canonical URL `pull_request`.
+    fn resolve(
+        &self,
+        tools: &dyn Tools,
+        pull_request: &str,
+        comment: &Comment,
     ) -> Result<(), ToolProblem>;
 
     /// The failed checks of a failed watch of the pull request at `url`.
@@ -427,6 +467,18 @@ impl<T: Tools> PrHost for Hosts<T> {
         Self::origin_adapter(origin)?.update_body(&self.tools, url, body_file)
     }
 
+    fn reply_to_review_comment(&self, link: &str, reply: &str) -> Result<(), ToolProblem> {
+        let link = CommentLink::parse(link).map_err(ToolProblem)?;
+        let pull_request = canonical_pull_request(&link);
+        Self::adapter(&pull_request)?.reply(&self.tools, &pull_request, &link.comment, reply)
+    }
+
+    fn resolve_review_comment(&self, link: &str) -> Result<(), ToolProblem> {
+        let link = CommentLink::parse(link).map_err(ToolProblem)?;
+        let pull_request = canonical_pull_request(&link);
+        Self::adapter(&pull_request)?.resolve(&self.tools, &pull_request, &link.comment)
+    }
+
     fn watch(
         &self,
         url: &str,
@@ -442,6 +494,17 @@ impl<T: Tools> PrHost for Hosts<T> {
         };
         watch::watch(&pr, options, clock, activity, progress)
     }
+}
+
+/// The pull request of a review comment link as one `https://` URL, whatever spelling the link used.
+///
+/// The link names it by the decoded, lower-case parts of its URL, so `/PULL/7`, a percent-escaped owner and a
+/// legacy `visualstudio.com` link all lead to the URL an adapter reads.
+fn canonical_pull_request(link: &CommentLink) -> String {
+    let mut parts = link.pull_request.iter();
+    let host = parts.next().map(String::as_str).unwrap_or_default();
+    let path: Vec<String> = parts.map(|part| encode_segment(part)).collect();
+    format!("https://{host}/{}", path.join("/"))
 }
 
 fn unsupported() -> ToolProblem {
@@ -637,6 +700,10 @@ pub(crate) struct FakeHost {
     ci: crate::pr::wait::Outcome,
     /// The base of a pull request `recorded` reads, and whether it comes from origin's repository.
     recorded_as: (String, bool),
+    /// What `reply_to_review_comment` gives: nothing, or its problem.
+    replied: Result<(), String>,
+    /// What `resolve_review_comment` gives: nothing, or its problem.
+    resolved: Result<(), String>,
     calls: std::sync::Mutex<Vec<String>>,
 }
 
@@ -651,6 +718,8 @@ impl FakeHost {
             created: Err("The fake host opens no pull request.".into()),
             ci: crate::pr::wait::Outcome::Passed,
             recorded_as: ("develop".into(), true),
+            replied: Ok(()),
+            resolved: Ok(()),
             calls: std::sync::Mutex::new(Vec::new()),
         }
     }
@@ -706,13 +775,30 @@ impl FakeHost {
         }
     }
 
+    /// `reply_to_review_comment` fails with `problem`.
+    pub(crate) fn failing_replies(self, problem: &str) -> Self {
+        Self {
+            replied: Err(problem.into()),
+            ..self
+        }
+    }
+
+    /// `resolve_review_comment` fails with `problem`.
+    pub(crate) fn failing_resolves(self, problem: &str) -> Self {
+        Self {
+            resolved: Err(problem.into()),
+            ..self
+        }
+    }
+
     /// `watch` gives an open pull request the CI outcome `ci` instead of `passed`.
     pub(crate) fn with_ci(self, ci: crate::pr::wait::Outcome) -> Self {
         Self { ci, ..self }
     }
 
     /// The calls so far, as `state <url>`, `head <url>`, `recorded <url>`, `watch <url>`, `find_open <branch>`,
-    /// `check_new <branch>`, `create <branch> into <base>: <title>`, `check_body` or `update_body <url>`.
+    /// `check_new <branch>`, `create <branch> into <base>: <title>`, `check_body`, `update_body <url>`,
+    /// `reply <link>: <reply>` or `resolve <link>`.
     pub(crate) fn calls(&self) -> Vec<String> {
         self.calls
             .lock()
@@ -805,6 +891,16 @@ impl PrHost for FakeHost {
     ) -> Result<(), ToolProblem> {
         self.record(format!("update_body {url}"));
         Ok(())
+    }
+
+    fn reply_to_review_comment(&self, link: &str, reply: &str) -> Result<(), ToolProblem> {
+        self.record(format!("reply {link}: {reply}"));
+        self.replied.clone().map_err(ToolProblem)
+    }
+
+    fn resolve_review_comment(&self, link: &str) -> Result<(), ToolProblem> {
+        self.record(format!("resolve {link}"));
+        self.resolved.clone().map_err(ToolProblem)
     }
 
     /// Answers at once with the next answer's state and commit: `not-open` for a merged or closed pull

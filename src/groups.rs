@@ -607,8 +607,10 @@ pub(crate) struct MilestoneView {
     pub(crate) runs: Vec<String>,
 }
 
-/// Where the pull request of `run` stands as a prerequisite. Only a state read for the run's current URL
-/// counts, so a previous pull request's merge never clears its replacement.
+/// Where the pull request of `run` stands as a prerequisite.
+///
+/// Only a state read for the run's current URL counts, so a previous pull request's merge never clears its
+/// replacement. A merge during a Rework lacks the Rework's fixes, so it clears nothing (ADR-0044).
 fn pr_condition(run: Option<&Run>) -> (bool, String, Option<u64>) {
     let Some(run) = run else {
         return (false, "run missing".to_string(), None);
@@ -619,6 +621,13 @@ fn pr_condition(run: Option<&Run>) -> (bool, String, Option<u64>) {
     let Some(status) = run.pr_status.as_ref().filter(|status| &status.url == url) else {
         return (false, "unchecked".to_string(), None);
     };
+    if run.recorded_pr_merged_early().is_some() {
+        return (
+            false,
+            "merged during a Rework, without its fixes".to_string(),
+            Some(status.checked_at),
+        );
+    }
     let state = match status.state {
         crate::pr::state::PrState::Merged => "merged".to_string(),
         crate::pr::state::PrState::Open => "open".to_string(),
@@ -730,14 +739,11 @@ impl GroupView {
             .map(|id| member_view(group, runs, id))
             .collect();
         let attached = members.iter().filter(|member| member.pr.is_some()).count();
-        let merged = members
+        // A member's pull request counts as merged when it would clear a dependency on it.
+        let merged = group
+            .runs
             .iter()
-            .filter(|member| {
-                member
-                    .pr_status
-                    .as_ref()
-                    .is_some_and(|status| status.state == crate::pr::state::PrState::Merged)
-            })
+            .filter(|id| pr_condition(runs.iter().find(|run| &run.id == *id)).0)
             .count();
         let milestones: Vec<MilestoneView> = group
             .milestones

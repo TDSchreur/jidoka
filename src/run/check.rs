@@ -1,7 +1,7 @@
 //! `jidoka run check`: compares what a run records with the repository, without changing anything.
 
 use crate::{
-    git::{Git, first_line},
+    git::{Git, first_line, is_commit_id},
     run::{Run, Stage, TicketStatus, inspect::shown},
 };
 use serde::Serialize;
@@ -183,16 +183,6 @@ fn git_error(error: &str) -> String {
 
 fn display(path: &Path) -> String {
     shown(&path.display().to_string())
-}
-
-/// The lengths of a commit id that `is_commit_id` accepts when checking a run.
-/// Git abbreviates to 4 digits at least, and SHA-256 ids have 64. Looser than `run`'s `BASE_COMMIT_LENGTH`, which
-/// bounds what an update may set.
-const ACCEPTED_COMMIT_ID_LENGTH: std::ops::RangeInclusive<usize> = 4..=64;
-
-/// A full or abbreviated commit id: 4 to 64 hexadecimal digits.
-fn is_commit_id(text: &str) -> bool {
-    ACCEPTED_COMMIT_ID_LENGTH.contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The common git directory of the repository that `dir` belongs to.

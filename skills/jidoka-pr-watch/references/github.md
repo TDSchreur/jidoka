@@ -45,7 +45,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
 gh api graphql -F query=@threads.graphql -f owner=<owner> -f name=<name> -F number=<number>
 ```
 
-Page with `-f after=<endCursor>` while `hasNextPage` is true. Keep threads with `isResolved: false`. `comments(last: 50)` returns the newest comments, so the last node is always the latest comment, even on a longer thread; an `author.__typename` of `Bot` marks a bot. Each comment's `url` links to that one comment and is its key for a Finding on a run that owns the pull request.
+Page with `-f after=<endCursor>` while `hasNextPage` is true. Keep threads with `isResolved: false`. `comments(last: 50)` returns the newest comments, so the last node is always the latest comment, even on a longer thread; an `author.__typename` of `Bot` marks a bot. Each comment's `url` (ending in `#discussion_r<id>`) links to that one comment and is its `--review-comment` link for a Finding on a run that owns the pull request.
 
 Reply to a thread (body in `reply.md`), saving the mutation as `reply.graphql`:
 
@@ -78,10 +78,11 @@ gh api graphql -F query=@resolve.graphql -f thread=<thread-id>
 ## Conversation comments and review bodies
 
 ```sh
-gh pr view <number> --json comments,reviews
+gh pr view <number> --json comments
+gh api repos/<owner>/<name>/pulls/<number>/reviews --paginate
 ```
 
-`comments` are the top-level conversation; `reviews` carry each review's `body` and `state`. Ignore reviews with an empty body: their content is in the review threads above. Neither can be resolved. A conversation comment's key for a Finding is its `url`; a review has no link of its own, so its key is the pull request's web URL followed by ` review <id>`, using the review's `id`. Answer one with:
+`comments` are the top-level conversation; each review carries its `body`, `state`, `user.login` and `submitted_at`. Ignore reviews with an empty body: their content is in the review threads above. Neither can be resolved. A conversation comment's `url` (ending in `#issuecomment-<id>`) is its `--review-comment` link for a Finding, and so is a review's `html_url` (ending in `#pullrequestreview-<id>`). Answer one with:
 
 ```sh
 gh pr comment <number> --body-file reply.md

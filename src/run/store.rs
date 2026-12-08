@@ -197,6 +197,7 @@ impl RunStore {
             agent_homes: new.agent_homes,
             usage: None,
             pr_status: None,
+            merged_during_rework: None,
             model_routing: new.model_routing,
         };
         let mut run = run;
@@ -324,19 +325,38 @@ impl RunStore {
         }
     }
 
-    /// Applies an update to a copy first, so an inconsistent update changes nothing, and
-    /// restores the stored record when saving fails.
+    /// [`Self::update_noting`] with a git that reads nothing, without the notes.
+    #[cfg(test)]
     pub(crate) fn update(&self, id: &str, update: UpdateRun) -> io::Result<Option<Run>> {
         self.update_with(id, update, &crate::git::ReadOnlyGit)
     }
 
-    /// Like [`update`](Self::update), reading commits for findings through `git`.
+    /// [`Self::update_noting`] without the notes.
+    #[cfg(test)]
     pub(crate) fn update_with(
         &self,
         id: &str,
         update: UpdateRun,
         git: &dyn crate::git::Git,
     ) -> io::Result<Option<Run>> {
+        Ok(self.update_noting(id, update, git)?.map(|(run, _)| run))
+    }
+
+    /// Applies an update and returns a note for each part it left out, such as an already recorded review comment.
+    ///
+    /// The update is applied to a copy first, so an inconsistent update changes nothing, and the stored record is
+    /// restored when saving fails. Commits for Findings are read through `git`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-input error when the update is inconsistent with the run, and the store's error when the
+    /// runs cannot be read or saved.
+    pub(crate) fn update_noting(
+        &self,
+        id: &str,
+        update: UpdateRun,
+        git: &dyn crate::git::Git,
+    ) -> io::Result<Option<(Run, Vec<String>)>> {
         self.apply_update(id, update, git, UpdateSource::Report)
     }
 
@@ -346,9 +366,10 @@ impl RunStore {
         update: UpdateRun,
         git: &dyn crate::git::Git,
         source: UpdateSource,
-    ) -> io::Result<Option<Run>> {
+    ) -> io::Result<Option<(Run, Vec<String>)>> {
         update.validate().map_err(io_invalid)?;
-        self.change(id, Stamp::Agent, |next, updated_at| {
+        let mut notes = Vec::new();
+        let changed = self.change(id, Stamp::Agent, |next, updated_at| {
             if matches!(source, UpdateSource::WorkspaceReady) {
                 if next.status == RunStatus::Done || next.worktree.is_some() {
                     return Err(io_invalid(
@@ -382,7 +403,7 @@ impl RunStore {
             update.base_commit.map_hex().apply(&mut next.base_commit);
             update.spec.apply(&mut next.spec);
             update.pr.apply(&mut next.pr);
-            update
+            notes = update
                 .findings
                 .apply(
                     next,
@@ -411,10 +432,12 @@ impl RunStore {
             // Where the work is now, for attributing token usage.
             mark(next, updated_at, started_with);
             Ok(Edit::Save)
-        })
+        })?;
+        Ok(changed.map(|run| (run, notes)))
     }
 
-    /// Applies an explicit lifecycle request under the store lock.
+    /// Applies an explicit lifecycle request under the store lock, with a host that a Rework from done cannot read.
+    #[cfg(test)]
     pub(crate) fn transition(
         &self,
         id: &str,
@@ -423,16 +446,47 @@ impl RunStore {
         self.transition_with(id, request, &crate::git::ReadOnlyGit)
     }
 
-    /// [`Self::transition`], reading the worktree through `git`.
+    /// [`Self::transition`], reading the worktree through `git`, with a host that a Rework from done cannot read.
+    #[cfg(test)]
     pub(crate) fn transition_with(
         &self,
         id: &str,
         request: LifecycleRequest,
         git: &dyn crate::git::Git,
     ) -> io::Result<Option<Run>> {
+        let host =
+            crate::pr::host::FakeHost::new(vec![Err("This test reads no pull request".into())]);
+        self.transition_live(id, request, git, &host)
+    }
+
+    /// Applies an explicit lifecycle request under the store lock, reading the worktree through `git`.
+    ///
+    /// A Rework from done first reads the run's pull request through `host`, before the store is locked, and needs
+    /// it open.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-input error when the run refuses the request, including a Rework from done whose pull
+    /// request is not open or cannot be read, and the store's error when the runs cannot be read or saved.
+    pub(crate) fn transition_live(
+        &self,
+        id: &str,
+        request: LifecycleRequest,
+        git: &dyn crate::git::Git,
+        host: &dyn crate::pr::host::PrHost,
+    ) -> io::Result<Option<Run>> {
         if let LifecycleRequest::WorkspaceReady { update } = request {
-            return self.apply_update(id, *update, git, UpdateSource::WorkspaceReady);
+            let updated = self.apply_update(id, *update, git, UpdateSource::WorkspaceReady)?;
+            return Ok(updated.map(|(run, _)| run));
         }
+        let open_pr = match &request {
+            LifecycleRequest::Rework {
+                findings,
+                decision,
+                to,
+            } => self.open_pr_of_done_run(id, findings, decision.as_deref(), *to, host)?,
+            _ => None,
+        };
         self.change(id, Stamp::Agent, |run, now| {
             match request {
                 LifecycleRequest::Block { reason } => {
@@ -440,6 +494,11 @@ impl RunStore {
                 }
                 LifecycleRequest::Resume { source } => {
                     run.resume(&source, LifecycleSource::Agent, now)
+                }
+                LifecycleRequest::Rework { .. }
+                    if run.status == RunStatus::Done && run.pr != open_pr =>
+                {
+                    Err("The run changed while its pull request was read; try again".into())
                 }
                 LifecycleRequest::Rework {
                     findings,
@@ -505,6 +564,48 @@ impl RunStore {
             mark(run, now, None);
             Ok(Edit::Save)
         })
+    }
+
+    /// For a Rework from done, the run's pull request, read live through `host` and found open (ADR-0044).
+    ///
+    /// A draft counts as open. `None` when the run is not done. A Rework the run refuses anyway is refused before
+    /// the host is asked, and one whose pull request cannot be read is refused with the host's message.
+    fn open_pr_of_done_run(
+        &self,
+        id: &str,
+        findings: &[ClassifiedFinding],
+        decision: Option<&str>,
+        to: Stage,
+        host: &dyn crate::pr::host::PrHost,
+    ) -> io::Result<Option<String>> {
+        let Some(snapshot) = self.get(id)? else {
+            return Ok(None);
+        };
+        if snapshot.status != RunStatus::Done {
+            return Ok(None);
+        }
+        snapshot
+            .check_rework(findings, decision, to)
+            .map_err(io_invalid)?;
+        let url = snapshot
+            .pr
+            .ok_or_else(|| io_invalid("The run has no pull request"))?;
+        let state = host.state(&url).map_err(|problem| {
+            io_invalid(format!(
+                "Could not read the pull request {url}: {}",
+                problem.0
+            ))
+        })?;
+        if !matches!(
+            state,
+            crate::pr::state::PrState::Open | crate::pr::state::PrState::Draft
+        ) {
+            return Err(io_invalid(format!(
+                "The run is done and its pull request is {}, so it can no longer start a Rework; start a new run for the follow-up",
+                state.label()
+            )));
+        }
+        Ok(Some(url))
     }
 
     /// Records the gate result `check` returns for a snapshot, merging independent concurrent gate results.
@@ -923,6 +1024,7 @@ mod tests {
                             state: PrState::Open,
                             reason: None,
                             checked_at: 7,
+                            worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
                         },
                     )
                     .unwrap();

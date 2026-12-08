@@ -6,7 +6,7 @@
 
 use crate::usage::{
     agent_logs::Response,
-    shell_commands::{command_words, segments, skip_git_options},
+    shell_commands::{command_words, program_name, segments, skip_git_options},
     token_usage::Tokens,
 };
 use serde::Serialize;
@@ -181,10 +181,7 @@ pub(crate) fn classify(commands: &[String], other_tool: bool, any_tool: bool) ->
 
 fn hit(segment: &str) -> Hit {
     let mut words = command_words(segment);
-    let Some(program) = words
-        .first()
-        .map(|word| word.rsplit('/').next().unwrap_or(word))
-    else {
+    let Some(program) = words.first().map(|word| program_name(word)) else {
         return Hit::Neutral;
     };
     if program == "git" {

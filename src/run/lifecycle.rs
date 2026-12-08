@@ -76,6 +76,20 @@ pub(crate) enum LifecycleRequest {
     },
 }
 
+/// Why a run is blocked when its pull request merged during Rework `rework`.
+pub(crate) fn merged_during_rework_reason(rework: u32) -> String {
+    format!(
+        "Pull request merged during Rework {rework}; its fixes are not in it. Choose a follow-up pull request or discard the run."
+    )
+}
+
+/// Why a run is blocked when its pull request merged after Rework `rework` at a head `commit` it could not fetch.
+pub(crate) fn merged_head_unfetched_reason(rework: u32, commit: &str) -> String {
+    format!(
+        "Pull request merged after Rework {rework}, but its merged head {commit} could not be fetched from origin, so it is unknown whether the fixes are in it. Check that commit, then choose a follow-up pull request or discard the run."
+    )
+}
+
 fn rework_destination() -> Stage {
     Stage::Build
 }
@@ -91,6 +105,33 @@ impl Run {
             return Err("Only a running run can be blocked".into());
         }
         self.set_block(reason, source, at)
+    }
+
+    /// Blocks a run whose pull request at `url` merged during Rework `rework`, and records that merge (ADR-0044).
+    ///
+    /// The merge lacks, or may lack, the Rework's fixes, as `reason` says. It replaces an earlier block's reason; the
+    /// user chooses between a follow-up pull request and discarding the run.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the run is done, so it cannot be blocked.
+    pub(crate) fn block_merged_during_rework(
+        &mut self,
+        url: &str,
+        rework: u32,
+        reason: &str,
+        at: u64,
+    ) -> Result<(), String> {
+        if !matches!(self.status, RunStatus::Running | RunStatus::Blocked) {
+            return Err("Only a running or blocked run can be blocked".into());
+        }
+        self.set_block(reason, LifecycleSource::PullRequest, at)?;
+        self.merged_during_rework = Some(super::MergedDuringRework {
+            url: url.to_owned(),
+            rework,
+        });
+        self.activity = None;
+        Ok(())
     }
 
     pub(crate) fn resume(

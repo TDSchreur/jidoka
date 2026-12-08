@@ -187,7 +187,11 @@ function Stages({ reworkCap }) {
         <${Code}>review<//> for pull request or human review and <${Code}>user<//> for your own request. When a finding changes
         the spec, <${Code}>jidoka run rework ${'<id>'} --to define<//> returns the Run to Define with your decision: the agent
         edits the spec, adds new tickets, and Build and Check run again. Open a Run to see its findings and their sources on the
-        Check, Finish and Rework entries. Reworks from Check and from Finish share one count. A Run gets at most ${reworkCap} Reworks; its row shows the current one as${' '}
+        Check, Finish and Rework entries. A done Run whose pull request is still open can take a late review comment the same way,
+        unless it was completed by a merge or its worktree was cleaned up; it then runs again. When the pull request merges during a
+        Rework, its fixes are not in it: the Run is blocked with that reason instead of done. Resume it for a follow-up pull request,
+        which <${Code}>jidoka pr open<//> opens from the branch, or discard it with${' '}
+        <${Code}>jidoka run cleanup ${'<id>'} --discard<//>. Reworks from Check, Finish and done share one count. A Run gets at most ${reworkCap} Reworks; its row shows the current one as${' '}
         <em>Rework 1/${reworkCap}</em>. Findings alone never block a Run: the agent fixes them within the
         ${reworkCap} Reworks. After the second Rework, findings that only change wording or documentation are fixed
         without asking, and the Run shows <em>Needs you</em> only for findings that would change behaviour. When
@@ -208,7 +212,9 @@ function Stages({ reworkCap }) {
         <${Code}>review<//> or <${Code}>user<//>. The agent starts a Rework for it, or closes it as dismissed or deferred, and the
         Run cannot finish while a finding is open. After the Rework the agent updates the description of the open pull
         request instead of opening a new one. The agent
-        records a Finish summary and advances once CI passes on the matching pull request head or confirms there is no CI. If the
+        records a Finish summary and advances once CI passes on the matching pull request head or confirms there is no CI. When
+        CI cannot be read, or every remaining failure also fails on the base branch, it can skip only the CI result with 
+        <${Code}>jidoka run advance ${'<id>'} --skip-ci --reason<//>; the pull request must still be open on the matching head. If the
         failure cannot be fixed, such as an infrastructure problem or a missing permission, the Run is blocked with that
         reason.
       </p>

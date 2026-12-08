@@ -342,6 +342,23 @@ fn a_too_large_log_of_another_runs_session_gets_no_note_here() {
 }
 
 #[test]
+fn a_run_that_claims_sessions_drops_other_notes_and_keeps_scan_wide_ones() {
+    let note = |session: Option<&str>, text: &str| Note {
+        session: session.map(str::to_string),
+        text: text.to_string(),
+    };
+    let notes = [
+        note(Some("own"), "own note"),
+        note(Some("other"), "other note"),
+        note(None, "scan-wide note"),
+    ];
+    assert_eq!(
+        run_notes(&notes, &["own"], &[]),
+        ["own note", "scan-wide note"]
+    );
+}
+
+#[test]
 fn requests_outside_the_run_are_not_counted() {
     let world = World::new();
     world.session(

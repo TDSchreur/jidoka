@@ -579,6 +579,14 @@ function FindingOutcome({ finding }) {
   return 'Open';
 }
 
+/** The pull request comment a Finding came from, as a link, when it has one. */
+function ReviewCommentLink({ finding }) {
+  const url = httpUrl(finding.review_comment?.url);
+  return url
+    ? html`<p class="finding-comment"><a href=${url.href} target="_blank" rel="noopener noreferrer" aria-label=${`Review comment for ${finding.id}`}>Review comment</a></p>`
+    : null;
+}
+
 /** Findings as defect tags: a hole whose look carries the state, the id, its source (the check) and location, the text, then the outcome.
  * Without `outcome` the list shows the Findings as raised: every hole is open. */
 function FindingList({ findings, label, outcome }) {
@@ -593,6 +601,7 @@ function FindingList({ findings, label, outcome }) {
             ${f.location ? html`<code class="finding-location">${f.location}</code>` : null}
           </p>
           <p class="finding-text">${f.text}</p>
+          <${ReviewCommentLink} finding=${f} />
           ${outcome ? html`<p class="finding-outcome"><${FindingOutcome} finding=${f} /></p>` : null}
         </div>
       </li>`,

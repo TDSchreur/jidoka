@@ -35,9 +35,9 @@ pub(crate) struct Mark {
 /// How far ahead of this machine's clock a log entry may be.
 pub(crate) const FUTURE_SLACK_MS: u64 = 60_000;
 
-/// The last mark at or before `ts`, when `ts` is inside the run's window.
+/// The last mark at or before `ts`, when the run was active at `ts`.
 pub(crate) fn mark_at(run: &Run, ts: u64) -> Option<&Mark> {
-    if run.finished_at.is_some_and(|end| ts > end) {
+    if !run.active_at(ts) {
         return None;
     }
     run.timeline.iter().rev().find(|mark| mark.at <= ts)

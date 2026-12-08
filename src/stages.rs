@@ -108,7 +108,10 @@ pub(crate) fn rework(
                 .into(),
         );
     }
-    ensure_running(status)?;
+    // A done run can be taken back up from Finish; the run itself checks whether it still can (ADR-0044).
+    if !(status == RunStatus::Done && stage == Stage::Finish) {
+        ensure_running(status)?;
+    }
     if !matches!(stage, Stage::Check | Stage::Finish) {
         return Err(format!(
             "Rework starts from check or finish, not {}",

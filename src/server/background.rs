@@ -137,7 +137,7 @@ pub(super) async fn sync_pr_now(
 ) -> Result<Option<(pr_state::PrStatus, PrResult)>, SyncFailure> {
     let read = rocket::tokio::task::spawn_blocking(move || {
         let now = crate::run::updated_now()?;
-        pr_state::sync_run(&store, tool.as_ref(), &id, now)
+        pr_state::sync_run(&store, tool.as_ref(), &crate::git::RealGit, &id, now)
     });
     match rocket::tokio::time::timeout(SYNC_TIMEOUT, read).await {
         Ok(Ok(Ok(synced))) => Ok(synced),
@@ -168,7 +168,9 @@ fn watch_pr_states(
         loop {
             let (store, tool) = (store.clone(), tool.clone());
             let joined = rocket::tokio::task::spawn_blocking(move || {
-                if let Err(error) = pr_state::refresh_live(&store, tool.as_ref()) {
+                if let Err(error) =
+                    pr_state::refresh_live(&store, tool.as_ref(), &crate::git::RealGit)
+                {
                     eprintln!("Pull request states were not stored: {error}");
                 }
             })

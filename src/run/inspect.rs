@@ -566,8 +566,13 @@ fn render_reworks(run: &Run, out: &mut String) {
             .head
             .as_deref()
             .map_or_else(String::new, |head| format!(" at {}", shown(head)));
+        let done = if record.done_at.is_some() {
+            " (done)"
+        } else {
+            ""
+        };
         out.push_str(&format!(
-            "  {}  from {} to {}{head}, {}: {}\n",
+            "  {}  from {}{done} to {}{head}, {}: {}\n",
             record.number,
             record.from.name(),
             record.to.name(),
@@ -615,6 +620,10 @@ pub(crate) fn render(run: &Run) -> String {
         .filter(|status| Some(&status.url) == run.pr.as_ref())
     {
         out.push_str(&field("PR state", Some(status.state.label())));
+    }
+    if let Some(merged) = run.recorded_pr_merged_early() {
+        let early = format!("during Rework {}, without its fixes", merged.rework);
+        out.push_str(&field("Merged early", Some(&early)));
     }
     let completion = match &run.completion {
         Some(Completion::Discarded) => Some("Workspace discarded".into()),
@@ -677,6 +686,21 @@ pub(crate) fn render(run: &Run) -> String {
                     .map_or_else(String::new, |l| format!(" [{}]", shown(l))),
                 shown(&finding.reviewed_commit),
             ));
+            if let Some(comment) = &finding.review_comment {
+                let answered = comment.answered_at.map_or_else(String::new, |at| {
+                    format!(", answered {}", timestamps::format(at))
+                });
+                let failed = comment
+                    .answer_error
+                    .as_deref()
+                    .map_or_else(String::new, |error| {
+                        format!(", answer failed: {}", shown(error))
+                    });
+                out.push_str(&format!(
+                    "    review comment {}{answered}{failed}\n",
+                    shown(&comment.url)
+                ));
+            }
         }
     }
     render_reworks(run, &mut out);
