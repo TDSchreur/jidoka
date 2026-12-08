@@ -66,13 +66,17 @@ impl Adapter for Snapshots {
         panic!("the watch reads snapshots only")
     }
 
-    fn answer(
+    fn reply(
         &self,
         _: &dyn Tools,
         _: &str,
         _: &crate::run::Comment,
         _: &str,
     ) -> Result<(), ToolProblem> {
+        panic!("the watch reads snapshots only")
+    }
+
+    fn resolve(&self, _: &dyn Tools, _: &str, _: &crate::run::Comment) -> Result<(), ToolProblem> {
         panic!("the watch reads snapshots only")
     }
 

@@ -177,15 +177,27 @@ pub(crate) trait PrHost {
     /// Returns a problem when origin's host is unknown or the host does not update the pull request.
     fn update_body(&self, origin: &Origin, url: &str, body_file: &Path) -> Result<(), ToolProblem>;
 
-    /// Answers the review comment at `link` with `reply`, one line. A GitHub review thread comment gets the reply in
-    /// its thread, which is then resolved; an Azure DevOps thread gets the reply and the status `fixed`. A GitHub
-    /// conversation comment or review body cannot be resolved, so it gets one pull request comment that links it.
+    /// Replies `reply`, one line, to the review comment at `link`.
+    ///
+    /// A GitHub review thread comment or an Azure DevOps thread gets the reply in its thread. A GitHub conversation
+    /// comment or review body has no thread, so it gets one pull request comment that links it.
     ///
     /// # Errors
     ///
     /// Returns a problem when `link` is not a link to one comment of a supported pull request, or the host does
-    /// not take the reply or the resolve.
-    fn answer_review_comment(&self, link: &str, reply: &str) -> Result<(), ToolProblem>;
+    /// not take the reply.
+    fn reply_to_review_comment(&self, link: &str, reply: &str) -> Result<(), ToolProblem>;
+
+    /// Resolves the review comment at `link` after its reply.
+    ///
+    /// A GitHub review thread is resolved and an Azure DevOps thread gets the status `fixed`. A GitHub conversation
+    /// comment or review body cannot be resolved, so nothing is asked of the host.
+    ///
+    /// # Errors
+    ///
+    /// Returns a problem when `link` is not a link to one comment of a supported pull request, or the host does
+    /// not resolve it.
+    fn resolve_review_comment(&self, link: &str) -> Result<(), ToolProblem>;
 
     /// Watches the checks of the pull request at `url` until they have ended.
     ///
@@ -295,14 +307,17 @@ trait Adapter {
         body_file: &Path,
     ) -> Result<(), ToolProblem>;
 
-    /// Answers `comment`, the comment the review comment link `link` names, with `reply`.
-    fn answer(
+    /// Replies `reply` to `comment`, the comment the review comment link `link` names.
+    fn reply(
         &self,
         tools: &dyn Tools,
         link: &str,
         comment: &Comment,
         reply: &str,
     ) -> Result<(), ToolProblem>;
+
+    /// Resolves `comment`, the comment the review comment link `link` names.
+    fn resolve(&self, tools: &dyn Tools, link: &str, comment: &Comment) -> Result<(), ToolProblem>;
 
     /// The failed checks of a failed watch of the pull request at `url`.
     ///
@@ -447,9 +462,14 @@ impl<T: Tools> PrHost for Hosts<T> {
         Self::origin_adapter(origin)?.update_body(&self.tools, url, body_file)
     }
 
-    fn answer_review_comment(&self, link: &str, reply: &str) -> Result<(), ToolProblem> {
+    fn reply_to_review_comment(&self, link: &str, reply: &str) -> Result<(), ToolProblem> {
         let comment = CommentLink::parse(link).map_err(ToolProblem)?;
-        Self::adapter(link)?.answer(&self.tools, link, &comment.comment, reply)
+        Self::adapter(link)?.reply(&self.tools, link, &comment.comment, reply)
+    }
+
+    fn resolve_review_comment(&self, link: &str) -> Result<(), ToolProblem> {
+        let comment = CommentLink::parse(link).map_err(ToolProblem)?;
+        Self::adapter(link)?.resolve(&self.tools, link, &comment.comment)
     }
 
     fn watch(
@@ -662,8 +682,10 @@ pub(crate) struct FakeHost {
     ci: crate::pr::wait::Outcome,
     /// The base of a pull request `recorded` reads, and whether it comes from origin's repository.
     recorded_as: (String, bool),
-    /// What `answer_review_comment` gives: nothing, or its problem.
-    answered: Result<(), String>,
+    /// What `reply_to_review_comment` gives: nothing, or its problem.
+    replied: Result<(), String>,
+    /// What `resolve_review_comment` gives: nothing, or its problem.
+    resolved: Result<(), String>,
     calls: std::sync::Mutex<Vec<String>>,
 }
 
@@ -678,7 +700,8 @@ impl FakeHost {
             created: Err("The fake host opens no pull request.".into()),
             ci: crate::pr::wait::Outcome::Passed,
             recorded_as: ("develop".into(), true),
-            answered: Ok(()),
+            replied: Ok(()),
+            resolved: Ok(()),
             calls: std::sync::Mutex::new(Vec::new()),
         }
     }
@@ -734,10 +757,18 @@ impl FakeHost {
         }
     }
 
-    /// `answer_review_comment` fails with `problem`.
-    pub(crate) fn failing_answers(self, problem: &str) -> Self {
+    /// `reply_to_review_comment` fails with `problem`.
+    pub(crate) fn failing_replies(self, problem: &str) -> Self {
         Self {
-            answered: Err(problem.into()),
+            replied: Err(problem.into()),
+            ..self
+        }
+    }
+
+    /// `resolve_review_comment` fails with `problem`.
+    pub(crate) fn failing_resolves(self, problem: &str) -> Self {
+        Self {
+            resolved: Err(problem.into()),
             ..self
         }
     }
@@ -748,8 +779,8 @@ impl FakeHost {
     }
 
     /// The calls so far, as `state <url>`, `head <url>`, `recorded <url>`, `watch <url>`, `find_open <branch>`,
-    /// `check_new <branch>`, `create <branch> into <base>: <title>`, `check_body`, `update_body <url>` or
-    /// `answer <link>: <reply>`.
+    /// `check_new <branch>`, `create <branch> into <base>: <title>`, `check_body`, `update_body <url>`,
+    /// `reply <link>: <reply>` or `resolve <link>`.
     pub(crate) fn calls(&self) -> Vec<String> {
         self.calls
             .lock()
@@ -844,9 +875,14 @@ impl PrHost for FakeHost {
         Ok(())
     }
 
-    fn answer_review_comment(&self, link: &str, reply: &str) -> Result<(), ToolProblem> {
-        self.record(format!("answer {link}: {reply}"));
-        self.answered.clone().map_err(ToolProblem)
+    fn reply_to_review_comment(&self, link: &str, reply: &str) -> Result<(), ToolProblem> {
+        self.record(format!("reply {link}: {reply}"));
+        self.replied.clone().map_err(ToolProblem)
+    }
+
+    fn resolve_review_comment(&self, link: &str) -> Result<(), ToolProblem> {
+        self.record(format!("resolve {link}"));
+        self.resolved.clone().map_err(ToolProblem)
     }
 
     /// Answers at once with the next answer's state and commit: `not-open` for a merged or closed pull

@@ -43,6 +43,8 @@ pub(crate) struct UnansweredComment {
     pub(crate) fix_commit: String,
     /// The link to the review comment.
     pub(crate) url: String,
+    /// Whether an earlier `pr open` posted the reply, so only resolving is left.
+    pub(crate) replied: bool,
 }
 
 impl PrRun {
@@ -75,6 +77,7 @@ impl PrRun {
                         text: finding.text.clone(),
                         fix_commit: finding.fix_commit.clone()?,
                         url: comment.url.clone(),
+                        replied: comment.replied_at.is_some(),
                     })
                 })
                 .collect(),

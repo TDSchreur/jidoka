@@ -574,12 +574,14 @@ fn reworked_run(project: &Project) -> PrRun {
             text: "Rename the\nflag".into(),
             fix_commit: head,
             url: comment_link(1),
+            replied: false,
         },
         UnansweredComment {
             finding: "F2".into(),
             text: "Not pushed".into(),
             fix_commit: "0123456789abcdef0123456789abcdef01234567".into(),
             url: comment_link(2),
+            replied: false,
         },
     ];
     run
@@ -590,6 +592,17 @@ fn listed_host() -> FakeHost {
         url: URL.into(),
         base: Some("develop".into()),
     })
+}
+
+/// The single pull request report sent for run 100, with the review `answers`.
+fn answered_report(answers: Vec<ReviewAnswer>) -> [(String, PrReport); 1] {
+    [(
+        "100".to_string(),
+        PrReport::Opened {
+            pull_request: URL.into(),
+            answers,
+        },
+    )]
 }
 
 #[test]
@@ -613,9 +626,10 @@ fn a_fixed_review_comment_is_answered_after_the_push_and_the_answer_recorded() {
             "check_body".into(),
             format!("update_body {URL}"),
             format!(
-                "answer {}: Fixed in {short}: Rename the flag",
+                "reply {}: Fixed in {short}: `Rename the flag`",
                 comment_link(1)
             ),
+            format!("resolve {}", comment_link(1)),
         ]
     );
     assert_eq!(
@@ -623,23 +637,18 @@ fn a_fixed_review_comment_is_answered_after_the_push_and_the_answer_recorded() {
         [ReviewReply {
             finding: "F1".into(),
             review_comment: comment_link(1),
+            replied: true,
             answered: true,
             error: None,
         }]
     );
-    let answers = vec![ReviewAnswer {
-        id: "F1".into(),
-        error: None,
-    }];
     assert_eq!(
         *api.updates.borrow(),
-        [(
-            "100".to_string(),
-            PrReport::Opened {
-                pull_request: URL.into(),
-                answers,
-            }
-        )]
+        answered_report(vec![ReviewAnswer {
+            id: "F1".into(),
+            replied: true,
+            error: None,
+        }])
     );
     assert!(render(&opened, &run).contains(&format!(
         "Answered the review comment of F1: {}",
@@ -649,28 +658,27 @@ fn a_fixed_review_comment_is_answered_after_the_push_and_the_answer_recorded() {
 }
 
 #[test]
-fn a_failed_answer_is_a_warning_and_recorded_without_failing_the_command() {
+fn a_failed_reply_is_a_warning_and_recorded_without_failing_the_command() {
     let project = Project::new();
     let run = reworked_run(&project);
-    let host = listed_host().failing_answers("GitHub was down.");
+    let host = listed_host().failing_replies("GitHub was down.");
     let api = FakeApi::default();
     let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
 
     assert_eq!(opened.review_replies.len(), 1);
     assert!(!opened.review_replies[0].answered);
-    let answers = vec![ReviewAnswer {
-        id: "F1".into(),
-        error: Some("GitHub was down.".into()),
-    }];
+    assert_eq!(
+        host_calls(&host, "resolve"),
+        0,
+        "a failed reply resolves nothing"
+    );
     assert_eq!(
         *api.updates.borrow(),
-        [(
-            "100".to_string(),
-            PrReport::Opened {
-                pull_request: URL.into(),
-                answers,
-            }
-        )]
+        answered_report(vec![ReviewAnswer {
+            id: "F1".into(),
+            replied: false,
+            error: Some("GitHub was down.".into()),
+        }])
     );
     assert_eq!(
         warnings(&opened),
@@ -682,21 +690,78 @@ fn a_failed_answer_is_a_warning_and_recorded_without_failing_the_command() {
 }
 
 #[test]
-fn a_run_that_is_not_running_answers_no_review_comment() {
+fn a_reply_whose_resolve_failed_is_recorded_and_not_posted_again() {
+    let project = Project::new();
+    let mut run = reworked_run(&project);
+    let host = listed_host().failing_resolves("GitHub was down.");
+    let api = FakeApi::default();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+    assert_eq!(
+        *api.updates.borrow(),
+        answered_report(vec![ReviewAnswer {
+            id: "F1".into(),
+            replied: true,
+            error: Some("GitHub was down.".into()),
+        }])
+    );
+    assert!(!opened.review_replies[0].answered);
+
+    // The next `pr open` finds the reply recorded and only resolves the comment.
+    run.unanswered[0].replied = true;
+    let host = listed_host();
+    let api = FakeApi::default();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+    assert_eq!(host_calls(&host, "reply"), 0);
+    assert_eq!(
+        host_calls(&host, &format!("resolve {}", comment_link(1))),
+        1
+    );
+    assert!(opened.review_replies[0].answered);
+}
+
+#[test]
+fn a_run_that_is_not_running_answers_no_review_comment_and_says_why() {
     let project = Project::new();
     let mut run = reworked_run(&project);
     run.status = "blocked".into();
     let host = listed_host();
-    let opened = open(
-        &run,
-        &options(&project),
-        &host,
-        &FakeGit::default(),
-        &FakeApi::default(),
-    )
-    .unwrap();
-    assert!(opened.review_replies.is_empty());
-    assert_eq!(host_calls(&host, "answer"), 0);
+    let api = FakeApi::default();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+    assert_eq!(host_calls(&host, "reply"), 0);
+    assert_eq!(host_calls(&host, "resolve"), 0);
+    assert!(api.updates.borrow().is_empty());
+    // Only F1's fix is pushed, so only it is named.
+    assert_eq!(opened.review_replies.len(), 1);
+    let warning = warnings(&opened);
+    assert!(
+        warning.contains("review comment of F1")
+            && warning.contains("not answered: run 100 is blocked"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn the_finding_text_in_a_reply_is_a_code_span_so_mentions_and_commands_do_nothing() {
+    let comment = |text: &str| UnansweredComment {
+        finding: "F1".into(),
+        text: text.into(),
+        fix_commit: "abc1234def".into(),
+        url: comment_link(1),
+        replied: false,
+    };
+    assert_eq!(
+        reply_to(&comment("Ping @org/team and run /deploy")),
+        "Fixed in abc1234: `Ping @org/team and run /deploy`"
+    );
+    // Backticks in the text never close the span early.
+    assert_eq!(
+        reply_to(&comment("Use `x` or ``y`` here")),
+        "Fixed in abc1234: ```Use `x` or ``y`` here```"
+    );
+    assert_eq!(
+        reply_to(&comment("`flag`")),
+        "Fixed in abc1234: `` `flag` ``"
+    );
 }
 
 #[test]

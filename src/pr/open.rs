@@ -2,7 +2,7 @@
 //! replaces its description.
 
 use crate::{
-    git::{Git, first_line, valid_branch_name},
+    git::{Git, first_line, is_ancestor, valid_branch_name},
     pr::host::{
         NewPr, OpenPr, Origin, PrHost, ToolProblem, check_origin, detect_host, push_problem,
     },
@@ -105,6 +105,9 @@ pub(crate) struct ReviewReply {
     pub(crate) finding: String,
     /// The link to the review comment.
     pub(crate) review_comment: String,
+    /// Whether the reply is posted, by this call or an earlier one.
+    pub(crate) replied: bool,
+    /// Whether the comment is replied to and resolved.
     pub(crate) answered: bool,
     /// Why it was not answered.
     pub(crate) error: Option<String>,
@@ -216,10 +219,11 @@ pub(crate) fn open(
     )
 }
 
-/// Answers the review comment of each fixed Finding whose fix commit is in the pushed `head`, with
-/// `Fixed in <short sha>: <Finding text>`. A failure is kept as that Finding's outcome and never stops the others.
-/// Only a running run's comments are answered: only it records the answers, and a comment whose answer is not
-/// recorded would be answered again on the next `pr open`.
+/// Answers the review comment of each fixed Finding whose fix commit is in the pushed `head`.
+///
+/// A failure is kept as that Finding's outcome and never stops the others. Only a running run's comments are
+/// answered, since only it records the answers and an answer that is not recorded would be given again on the next
+/// `pr open`; for another run each such comment is reported as not answered, with why.
 fn answer_review_comments(
     run: &PrRun,
     host: &dyn PrHost,
@@ -227,28 +231,54 @@ fn answer_review_comments(
     dir: &Path,
     head: &str,
 ) -> Vec<ReviewReply> {
-    if !run.running() {
-        return Vec::new();
-    }
-    run.unanswered
+    let fixed = run
+        .unanswered
         .iter()
-        .filter(|comment| fixed_in(git, dir, &comment.fix_commit, head))
-        .map(|comment| {
-            let error = host
-                .answer_review_comment(&comment.url, &reply_to(comment))
-                .err()
-                .map(|problem| cut(&problem.0, MAX_TEXT_BYTES));
-            ReviewReply {
+        .filter(|comment| is_ancestor(git, dir, &comment.fix_commit, head));
+    if !run.running() {
+        let why = format!(
+            "run {} is {}, and only a running run records the answer. Resume it first.",
+            shown(&run.id),
+            shown(&run.status)
+        );
+        return fixed
+            .map(|comment| ReviewReply {
                 finding: comment.finding.clone(),
                 review_comment: comment.url.clone(),
-                answered: error.is_none(),
-                error,
-            }
-        })
-        .collect()
+                replied: comment.replied,
+                answered: false,
+                error: Some(why.clone()),
+            })
+            .collect();
+    }
+    fixed.map(|comment| answer(host, comment)).collect()
 }
 
-/// The one-line answer to a fixed Finding's review comment.
+/// Replies to one review comment, unless an earlier `pr open` did, then resolves it.
+fn answer(host: &dyn PrHost, comment: &UnansweredComment) -> ReviewReply {
+    let reply = if comment.replied {
+        Ok(())
+    } else {
+        host.reply_to_review_comment(&comment.url, &reply_to(comment))
+    };
+    let replied = reply.is_ok();
+    let error = reply
+        .and_then(|()| host.resolve_review_comment(&comment.url))
+        .err()
+        .map(|problem| cut(&problem.0, MAX_TEXT_BYTES));
+    ReviewReply {
+        finding: comment.finding.clone(),
+        review_comment: comment.url.clone(),
+        replied,
+        answered: error.is_none(),
+        error,
+    }
+}
+
+/// The one-line answer to a fixed Finding's review comment: `Fixed in <short sha>: <Finding text>`.
+///
+/// The Finding's text can repeat a review comment, which anyone may write, so it is a code span: mentions, links
+/// and bot commands in it do nothing.
 fn reply_to(comment: &UnansweredComment) -> String {
     let short: String = comment.fix_commit.chars().take(7).collect();
     let text = comment
@@ -256,14 +286,21 @@ fn reply_to(comment: &UnansweredComment) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    format!("Fixed in {short}: {text}")
+    format!("Fixed in {short}: {}", code_span(&text))
 }
 
-/// Whether `commit` is `head` or one of its ancestors. A value that is not a commit id is never handed to git.
-fn fixed_in(git: &dyn Git, dir: &Path, commit: &str, head: &str) -> bool {
-    commit.len() >= 4
-        && commit.bytes().all(|b| b.is_ascii_hexdigit())
-        && git.status(dir, &["merge-base", "--is-ancestor", commit, head]) == Ok(0)
+/// `text` as one Markdown code span, fenced by more backticks than it holds in a row.
+///
+/// A text that starts or ends with a backtick is padded with a space, which Markdown strips again.
+fn code_span(text: &str) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest + 1);
+    let pad = if text.starts_with('`') || text.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
+    format!("{fence}{pad}{text}{pad}{fence}")
 }
 
 /// `text` cut to at most `limit` bytes, at a character boundary.
@@ -333,6 +370,7 @@ fn finish(run: &PrRun, reporter: &dyn RunReporter, opened: Opened) -> Result<Ope
                 .iter()
                 .map(|reply| ReviewAnswer {
                     id: reply.finding.clone(),
+                    replied: reply.replied,
                     error: reply.error.clone(),
                 })
                 .collect(),

@@ -11,7 +11,10 @@ const ACCEPTED_FORMS: &str = "use a GitHub pull request URL ending in #discussio
 pub(crate) struct ReviewComment {
     /// The link as it was given.
     pub(crate) url: String,
-    /// When Jidoka answered the comment; empty until it did.
+    /// When Jidoka posted its reply; set before the comment is resolved, so a retry only resolves it.
+    #[serde(default)]
+    pub(crate) replied_at: Option<u64>,
+    /// When Jidoka answered the comment, replied and resolved; empty until it did.
     #[serde(default)]
     pub(crate) answered_at: Option<u64>,
     /// Why the last answer failed.
@@ -24,6 +27,7 @@ impl ReviewComment {
     pub(crate) fn new(url: String) -> Self {
         Self {
             url,
+            replied_at: None,
             answered_at: None,
             answer_error: None,
         }
@@ -53,6 +57,10 @@ pub(crate) enum Comment {
 
 impl CommentLink {
     /// Reads a review comment link, or says which forms are accepted.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message naming the accepted forms when `url` is not a link to one pull request comment.
     pub(crate) fn parse(url: &str) -> Result<Self, String> {
         let unknown = || {
             format!(

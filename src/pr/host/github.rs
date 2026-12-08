@@ -151,9 +151,10 @@ impl Adapter for GitHub {
         update_body(tools, url, body_file)
     }
 
-    /// A review thread comment is answered in its thread, which is then resolved; a conversation comment or a
-    /// review body gets a pull request comment that links it.
-    fn answer(
+    /// Replies in the review thread of a thread comment, or with a linking comment to any other comment.
+    ///
+    /// A conversation comment or a review body has no thread, so it gets a pull request comment that links it.
+    fn reply(
         &self,
         tools: &dyn Tools,
         link: &str,
@@ -164,7 +165,7 @@ impl Adapter for GitHub {
         match *comment {
             Comment::GitHubThread(id) => {
                 let thread = review_thread(tools, &place, id)?;
-                reply_and_resolve(tools, &place, &thread, reply)
+                reply_in_thread(tools, &place, &thread, reply)
             }
             Comment::GitHubConversation(_) | Comment::GitHubReview(_) => {
                 let path = format!(
@@ -179,6 +180,19 @@ impl Adapter for GitHub {
                 )
                 .map(drop)
             }
+            Comment::AzureThread { .. } => Err(unsupported()),
+        }
+    }
+
+    /// A review thread is resolved; a conversation comment or a review body cannot be, so GitHub is not asked.
+    fn resolve(&self, tools: &dyn Tools, link: &str, comment: &Comment) -> Result<(), ToolProblem> {
+        let place = PrPlace::of(link)?;
+        match *comment {
+            Comment::GitHubThread(id) => {
+                let thread = review_thread(tools, &place, id)?;
+                resolve_thread(tools, &place, &thread)
+            }
+            Comment::GitHubConversation(_) | Comment::GitHubReview(_) => Ok(()),
             Comment::AzureThread { .. } => Err(unsupported()),
         }
     }
@@ -214,8 +228,9 @@ impl PrPlace {
 /// Pages of review threads read before giving up, so a misbehaving response cannot loop forever.
 const MAX_THREAD_PAGES: usize = 20;
 
-/// The review threads of a pull request with the ids of their comments: one page of 100 threads after `$cursor`,
-/// and the first 100 comments of each.
+/// The review threads of a pull request with the ids of their comments.
+///
+/// It reads one page of 100 threads after `$cursor`, and the first 100 comments of each.
 const THREADS_QUERY: &str = "query($owner: String!, $repo: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { id comments(first: 100) { nodes { databaseId } } } } } } }";
 const REPLY_MUTATION: &str = "mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $thread, body: $body}) { comment { id } } }";
 const RESOLVE_MUTATION: &str = "mutation($thread: ID!) { resolveReviewThread(input: {threadId: $thread}) { thread { isResolved } } }";
@@ -260,8 +275,8 @@ fn review_thread(tools: &dyn Tools, place: &PrPlace, comment: u64) -> Result<Str
     )))
 }
 
-/// Replies `reply` in review thread `thread`, then resolves it; a failed reply resolves nothing.
-fn reply_and_resolve(
+/// Replies `reply` in review thread `thread`.
+fn reply_in_thread(
     tools: &dyn Tools,
     place: &PrPlace,
     thread: &str,
@@ -280,6 +295,12 @@ fn reply_and_resolve(
             "GitHub did not confirm the reply in the review thread.".into(),
         ));
     }
+    Ok(())
+}
+
+/// Resolves review thread `thread`.
+fn resolve_thread(tools: &dyn Tools, place: &PrPlace, thread: &str) -> Result<(), ToolProblem> {
+    let thread = format!("thread={thread}");
     let query = format!("query={RESOLVE_MUTATION}");
     let resolved = api(
         tools,
@@ -288,7 +309,8 @@ fn reply_and_resolve(
     )?;
     if resolved["data"]["resolveReviewThread"]["thread"]["isResolved"].as_bool() != Some(true) {
         return Err(ToolProblem(
-            "The reply is in the review thread, but GitHub did not confirm that the thread is resolved.".into(),
+            "The reply is in the review thread, but GitHub did not confirm that the thread is resolved."
+                .into(),
         ));
     }
     Ok(())

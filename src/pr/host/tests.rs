@@ -734,15 +734,15 @@ fn github_threads(reply_fails: bool) -> Script {
 }
 
 #[test]
-fn github_replies_in_the_review_thread_of_a_comment_then_resolves_it() {
+fn github_replies_in_the_review_thread_of_a_comment_and_resolves_it_on_its_own() {
     let tools = github_threads(false);
     let link = "https://github.com/o/r/pull/7/files#discussion_r11";
     assert_eq!(
-        Hosts::new(&tools).answer_review_comment(link, REPLY),
+        Hosts::new(&tools).reply_to_review_comment(link, REPLY),
         Ok(())
     );
-    let calls = tools.calls.borrow();
-    assert_eq!(calls.len(), 4, "{calls:?}");
+    let calls = tools.calls.take();
+    assert_eq!(calls.len(), 3, "{calls:?}");
     assert!(
         calls
             .iter()
@@ -763,22 +763,24 @@ fn github_replies_in_the_review_thread_of_a_comment_then_resolves_it() {
         "{}",
         calls[2]
     );
-    assert!(calls[3].contains("resolveReviewThread"), "{}", calls[3]);
-    assert!(calls[3].ends_with(" -f thread=T2"), "{}", calls[3]);
 
-    // A reply that fails resolves nothing.
+    // Resolving is a step of its own, so a retry after a failed resolve does not reply again.
+    assert_eq!(Hosts::new(&tools).resolve_review_comment(link), Ok(()));
+    let calls = tools.calls.take();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(calls[2].contains("resolveReviewThread"), "{}", calls[2]);
+    assert!(calls[2].ends_with(" -f thread=T2"), "{}", calls[2]);
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.contains("addPullRequestReviewThreadReply"))
+    );
+
     let tools = github_threads(true);
     let problem = Hosts::new(&tools)
-        .answer_review_comment(link, REPLY)
+        .reply_to_review_comment(link, REPLY)
         .unwrap_err();
     assert!(problem.0.contains("Resource not accessible"), "{problem:?}");
-    assert!(
-        !tools
-            .calls
-            .borrow()
-            .iter()
-            .any(|call| call.contains("resolveReviewThread"))
-    );
 }
 
 #[test]
@@ -790,9 +792,10 @@ fn github_answers_a_conversation_comment_or_review_body_with_a_linking_comment_a
     ] {
         let tools = Script::printing(json!({"id": 99}).to_string());
         assert_eq!(
-            Hosts::new(&tools).answer_review_comment(link, REPLY),
+            Hosts::new(&tools).reply_to_review_comment(link, REPLY),
             Ok(())
         );
+        assert_eq!(Hosts::new(&tools).resolve_review_comment(link), Ok(()));
         assert_eq!(
             *tools.calls.borrow(),
             [format!(
@@ -823,16 +826,16 @@ fn azure_thread(reply_fails: bool) -> (Script, std::rc::Rc<RefCell<Vec<Value>>>)
 }
 
 #[test]
-fn azure_replies_to_the_thread_of_a_comment_then_sets_it_fixed() {
+fn azure_replies_to_the_thread_of_a_comment_and_sets_it_fixed_on_its_own() {
     let (tools, bodies) = azure_thread(false);
     let link = format!("{AZURE_PR}?discussionId=5&commentId=2");
+    let route = "--route-parameters project=Proj repositoryId=11111111-2222-3333-4444-555555555555 pullRequestId=535 threadId=5";
     assert_eq!(
-        Hosts::new(&tools).answer_review_comment(&link, REPLY),
+        Hosts::new(&tools).reply_to_review_comment(&link, REPLY),
         Ok(())
     );
-    let calls = tools.calls.borrow();
-    assert_eq!(calls.len(), 3, "{calls:?}");
-    let route = "--route-parameters project=Proj repositoryId=11111111-2222-3333-4444-555555555555 pullRequestId=535 threadId=5";
+    let calls = tools.calls.take();
+    assert_eq!(calls.len(), 2, "{calls:?}");
     assert!(
         calls[1].contains("--resource pullRequestThreadComments"),
         "{}",
@@ -844,18 +847,22 @@ fn azure_replies_to_the_thread_of_a_comment_then_sets_it_fixed() {
         calls[1]
     );
     assert!(
-        calls[2].contains("--resource pullRequestThreads"),
-        "{}",
-        calls[2]
-    );
-    assert!(
-        calls[2].contains(&format!("{route} --http-method PATCH --in-file ")),
-        "{}",
-        calls[2]
-    );
-    assert!(
         !calls.iter().any(|call| call.contains(REPLY)),
         "the reply is never an argument"
+    );
+
+    assert_eq!(Hosts::new(&tools).resolve_review_comment(&link), Ok(()));
+    let calls = tools.calls.take();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(
+        calls[1].contains("--resource pullRequestThreads"),
+        "{}",
+        calls[1]
+    );
+    assert!(
+        calls[1].contains(&format!("{route} --http-method PATCH --in-file ")),
+        "{}",
+        calls[1]
     );
     assert_eq!(
         *bodies.borrow(),
@@ -865,21 +872,13 @@ fn azure_replies_to_the_thread_of_a_comment_then_sets_it_fixed() {
         ]
     );
 
-    // A reply that fails changes no status.
     let (tools, _) = azure_thread(true);
     let problem = Hosts::new(&tools)
-        .answer_review_comment(&link, REPLY)
+        .reply_to_review_comment(&link, REPLY)
         .unwrap_err();
     assert!(
         problem.0.contains("could not reply to the review comment"),
         "{problem:?}"
-    );
-    assert!(
-        !tools
-            .calls
-            .borrow()
-            .iter()
-            .any(|call| call.contains("--http-method PATCH"))
     );
 }
 

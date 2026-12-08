@@ -90,6 +90,9 @@ pub(crate) struct FindingStatus {
 pub(crate) struct ReviewAnswer {
     /// The Finding whose review comment was answered.
     pub(crate) id: String,
+    /// Whether the reply is posted, also when resolving the comment failed after it.
+    #[serde(default)]
+    pub(crate) replied: bool,
     /// Why the answer failed; none when the comment was answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<String>,
@@ -396,8 +399,10 @@ impl FindingsUpdate {
     }
 }
 
-/// Records on each Finding's review comment whether it was answered: `answered_at` and no error on success, the
-/// error otherwise, keeping an earlier `answered_at`.
+/// Records on each Finding's review comment whether it was answered.
+///
+/// A posted reply sets `replied_at` once. Success sets `answered_at` and clears the error; a failure keeps the error
+/// and an earlier `answered_at`.
 fn record_answers(run: &mut Run, answers: &[ReviewAnswer], at: u64) -> Result<(), String> {
     for answer in answers {
         let comment = run
@@ -411,6 +416,9 @@ fn record_answers(run: &mut Run, answers: &[ReviewAnswer], at: u64) -> Result<()
                     answer.id
                 )
             })?;
+        if answer.replied || answer.error.is_none() {
+            comment.replied_at.get_or_insert(at);
+        }
         match &answer.error {
             None => {
                 comment.answered_at = Some(at);
@@ -645,7 +653,7 @@ mod tests {
         second.review_comment.as_mut().unwrap().answered_at = Some(3);
         run.findings = vec![first, second, finding("F3")];
         let update: crate::run::UpdateRun = serde_json::from_str(
-            r#"{"review_answers":[{"id":"F1"},{"id":"F2","error":"GitHub was down"}]}"#,
+            r#"{"review_answers":[{"id":"F1"},{"id":"F2","replied":true,"error":"GitHub was down"}]}"#,
         )
         .unwrap();
         update.validate().unwrap();
@@ -655,10 +663,14 @@ mod tests {
             (comment(0).answered_at, comment(0).answer_error),
             (Some(7), None)
         );
-        // A failure keeps an earlier answer's time.
+        // A failure keeps an earlier answer's time; a reply posted before it is recorded, so it is not posted again.
         assert_eq!(
             (comment(1).answered_at, comment(1).answer_error.as_deref()),
             (Some(3), Some("GitHub was down"))
+        );
+        assert_eq!(
+            (comment(0).replied_at, comment(1).replied_at),
+            (Some(7), Some(7))
         );
 
         let without_comment: crate::run::UpdateRun =
