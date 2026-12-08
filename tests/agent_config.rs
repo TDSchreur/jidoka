@@ -95,6 +95,53 @@ fn frontmatter_value(frontmatter: &str, key: &str, path: &Path) -> String {
         .to_string()
 }
 
+/// Lists every `SKILL.md` and reviewer agent `.md` file whose frontmatter agents must parse.
+fn frontmatter_files() -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for root in ["skills", ".agents/skills", ".claude/skills"] {
+        let root = repo_path(root);
+        for name in subfolder_names(&root) {
+            let skill = root.join(name).join("SKILL.md");
+            if skill.is_file() {
+                found.push(skill);
+            }
+        }
+    }
+    for entry in fs::read_dir(repo_path(".claude/agents")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|extension| extension == "md") {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// Agents such as Copilot CLI refuse a skill whose frontmatter is not valid YAML, for example a
+/// plain `description:` that contains `: `. Quote such values.
+#[test]
+fn frontmatter_is_valid_yaml_with_name_and_description() {
+    let files = frontmatter_files();
+    assert!(!files.is_empty(), "expected skill and agent files");
+    for path in files {
+        let (frontmatter, _) = split_frontmatter(&read(&path), &path);
+        let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&frontmatter).unwrap_or_else(
+            |error| {
+                panic!(
+                    "the frontmatter of {} is not valid YAML ({error}); quote the value with the colon",
+                    path.display()
+                )
+            },
+        );
+        for key in ["name", "description"] {
+            assert!(
+                parsed.get(key).is_some_and(serde_yaml_ng::Value::is_string),
+                "the frontmatter of {} needs a text `{key}`",
+                path.display()
+            );
+        }
+    }
+}
+
 #[test]
 fn skills_in_both_folders_are_copies() {
     let agents = repo_path(".agents/skills");
