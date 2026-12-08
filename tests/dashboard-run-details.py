@@ -680,6 +680,21 @@ return {
                 self.assertGreaterEqual(result[part], 4.5, (part, result))
             self.assertGreaterEqual(result["panelRatio"], 3, result)
 
+    def test_win95_text_on_the_page_floor_is_readable(self):
+        body = """
+localStorage.setItem('theme', 'win95'); document.documentElement.dataset.theme = 'win95';
+await openRun('run-shipped');
+const rgb = (value) => value.match(/[\\d.]+/g).slice(0, 3).map(Number);
+const lum = (c) => c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+const ratio = (a, b) => { const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const floor = getComputedStyle(document.documentElement).backgroundColor;
+const pick = (selector) => getComputedStyle(document.querySelector(selector)).color;
+return {floor, build: ratio(pick('.build'), floor), connection: ratio(pick('.connection'), floor), slate: ratio(getComputedStyle(document.body).color, floor)};
+"""
+        result = drive(body, size=(1280, 900))
+        for part in ("build", "connection", "slate"):
+            self.assertGreaterEqual(result[part], 4.5, (part, result))
+
     def test_gate_and_skipped_check_text_is_accessible(self):
         fixture = {**ACTIVE, "stage_gates": [
             {"stage": "build", "exit": {"outcome": "accepted"}, "gates": [

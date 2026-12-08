@@ -94,11 +94,11 @@
 /* Windows 95: teal desktop, silver panels, navy highlights, square corners and the raised bevel (white top left, dark bottom right). */
 :root[data-theme="win95"] {
   color-scheme: light;
-  --color-floor: #008080;
+  --color-floor: #008585;
   --color-panel: #C0C0C0;
   --color-tint: #DFDFDF;
   --color-slate: #000000;
-  --color-muted: #404040;
+  --color-muted: #000000;
   --color-rule: #808080;
   --color-blue: #000080;
   --color-blue-hover: #1010A0;
