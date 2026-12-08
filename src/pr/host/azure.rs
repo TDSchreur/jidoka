@@ -201,27 +201,27 @@ impl Adapter for Azure {
     fn reply(
         &self,
         tools: &dyn Tools,
-        link: &str,
+        pull_request: &str,
         comment: &Comment,
         reply: &str,
     ) -> Result<(), ToolProblem> {
         let Comment::AzureThread { thread, comment } = *comment else {
             return Err(unsupported());
         };
-        AzurePr::parse(pull_request_of(link))?.reply_in_thread(tools, thread, comment, reply)
+        AzurePr::parse(pull_request)?.reply_in_thread(tools, thread, comment, reply)
     }
 
-    fn resolve(&self, tools: &dyn Tools, link: &str, comment: &Comment) -> Result<(), ToolProblem> {
+    fn resolve(
+        &self,
+        tools: &dyn Tools,
+        pull_request: &str,
+        comment: &Comment,
+    ) -> Result<(), ToolProblem> {
         let Comment::AzureThread { thread, .. } = *comment else {
             return Err(unsupported());
         };
-        AzurePr::parse(pull_request_of(link))?.resolve_thread(tools, thread)
+        AzurePr::parse(pull_request)?.resolve_thread(tools, thread)
     }
-}
-
-/// The pull request URL of review comment link `link`, without its query or fragment.
-fn pull_request_of(link: &str) -> &str {
-    link.split(['?', '#']).next().unwrap_or(link)
 }
 
 /// Looks up how failed builds' pipelines fare on the target branch.
@@ -1238,8 +1238,14 @@ impl AzurePr {
                 "false",
             ],
         )?;
-        if data["repository"]["name"].as_str() != Some(self.repository.as_str())
-            || data["repository"]["project"]["name"].as_str() != Some(self.project.as_str())
+        // Azure ignores letter case in these names, and a review comment link names them in lower case.
+        let same = |value: &Value, name: &str| {
+            value
+                .as_str()
+                .is_some_and(|value| value.to_lowercase() == name.to_lowercase())
+        };
+        if !same(&data["repository"]["name"], &self.repository)
+            || !same(&data["repository"]["project"]["name"], &self.project)
             || data["pullRequestId"].as_u64() != self.id.parse::<u64>().ok()
         {
             return Err(ToolProblem(
@@ -1424,6 +1430,8 @@ impl AzurePr {
         body: &Value,
     ) -> Result<Value, ToolProblem> {
         let data = self.fetch(tools)?;
+        // Azure's own spelling of the project, since the URL may name it in another letter case.
+        let project = required(&data["repository"]["project"]["name"], "project name")?;
         let repository = required(&data["repository"]["id"], "target repository ID")?;
         if !repository
             .bytes()
@@ -1458,7 +1466,7 @@ impl AzurePr {
                 "--resource",
                 resource,
                 "--route-parameters",
-                &format!("project={}", self.project),
+                &format!("project={project}"),
                 &format!("repositoryId={repository}"),
                 &format!("pullRequestId={}", self.id),
                 &format!("threadId={thread}"),

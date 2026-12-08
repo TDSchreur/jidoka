@@ -307,17 +307,22 @@ trait Adapter {
         body_file: &Path,
     ) -> Result<(), ToolProblem>;
 
-    /// Replies `reply` to `comment`, the comment the review comment link `link` names.
+    /// Replies `reply` to `comment` on the pull request at the canonical URL `pull_request`.
     fn reply(
         &self,
         tools: &dyn Tools,
-        link: &str,
+        pull_request: &str,
         comment: &Comment,
         reply: &str,
     ) -> Result<(), ToolProblem>;
 
-    /// Resolves `comment`, the comment the review comment link `link` names.
-    fn resolve(&self, tools: &dyn Tools, link: &str, comment: &Comment) -> Result<(), ToolProblem>;
+    /// Resolves `comment` on the pull request at the canonical URL `pull_request`.
+    fn resolve(
+        &self,
+        tools: &dyn Tools,
+        pull_request: &str,
+        comment: &Comment,
+    ) -> Result<(), ToolProblem>;
 
     /// The failed checks of a failed watch of the pull request at `url`.
     ///
@@ -463,13 +468,15 @@ impl<T: Tools> PrHost for Hosts<T> {
     }
 
     fn reply_to_review_comment(&self, link: &str, reply: &str) -> Result<(), ToolProblem> {
-        let comment = CommentLink::parse(link).map_err(ToolProblem)?;
-        Self::adapter(link)?.reply(&self.tools, link, &comment.comment, reply)
+        let link = CommentLink::parse(link).map_err(ToolProblem)?;
+        let pull_request = canonical_pull_request(&link);
+        Self::adapter(&pull_request)?.reply(&self.tools, &pull_request, &link.comment, reply)
     }
 
     fn resolve_review_comment(&self, link: &str) -> Result<(), ToolProblem> {
-        let comment = CommentLink::parse(link).map_err(ToolProblem)?;
-        Self::adapter(link)?.resolve(&self.tools, link, &comment.comment)
+        let link = CommentLink::parse(link).map_err(ToolProblem)?;
+        let pull_request = canonical_pull_request(&link);
+        Self::adapter(&pull_request)?.resolve(&self.tools, &pull_request, &link.comment)
     }
 
     fn watch(
@@ -487,6 +494,17 @@ impl<T: Tools> PrHost for Hosts<T> {
         };
         watch::watch(&pr, options, clock, activity, progress)
     }
+}
+
+/// The pull request of a review comment link as one `https://` URL, whatever spelling the link used.
+///
+/// The link names it by the decoded, lower-case parts of its URL, so `/PULL/7`, a percent-escaped owner and a
+/// legacy `visualstudio.com` link all lead to the URL an adapter reads.
+fn canonical_pull_request(link: &CommentLink) -> String {
+    let mut parts = link.pull_request.iter();
+    let host = parts.next().map(String::as_str).unwrap_or_default();
+    let path: Vec<String> = parts.map(|part| encode_segment(part)).collect();
+    format!("https://{host}/{}", path.join("/"))
 }
 
 fn unsupported() -> ToolProblem {

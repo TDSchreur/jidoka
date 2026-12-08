@@ -157,36 +157,41 @@ impl Adapter for GitHub {
     fn reply(
         &self,
         tools: &dyn Tools,
-        link: &str,
+        pull_request: &str,
         comment: &Comment,
         reply: &str,
     ) -> Result<(), ToolProblem> {
-        let place = PrPlace::of(link)?;
-        match *comment {
+        let place = PrPlace::of(pull_request)?;
+        let link = match *comment {
             Comment::GitHubThread(id) => {
                 let thread = review_thread(tools, &place, id)?;
-                reply_in_thread(tools, &place, &thread, reply)
+                return reply_in_thread(tools, &place, &thread, reply);
             }
-            Comment::GitHubConversation(_) | Comment::GitHubReview(_) => {
-                let path = format!(
-                    "repos/{}/{}/issues/{}/comments",
-                    place.owner, place.repo, place.number
-                );
-                let body = format!("body={reply} (in reply to {link})");
-                api(
-                    tools,
-                    &place.host,
-                    &["--method", "POST", &path, "-f", &body],
-                )
-                .map(drop)
-            }
-            Comment::AzureThread { .. } => Err(unsupported()),
-        }
+            Comment::GitHubConversation(id) => format!("{pull_request}#issuecomment-{id}"),
+            Comment::GitHubReview(id) => format!("{pull_request}#pullrequestreview-{id}"),
+            Comment::AzureThread { .. } => return Err(unsupported()),
+        };
+        let path = format!(
+            "repos/{}/{}/issues/{}/comments",
+            place.owner, place.repo, place.number
+        );
+        let body = format!("body={reply} (in reply to {link})");
+        api(
+            tools,
+            &place.host,
+            &["--method", "POST", &path, "-f", &body],
+        )
+        .map(drop)
     }
 
     /// A review thread is resolved; a conversation comment or a review body cannot be, so GitHub is not asked.
-    fn resolve(&self, tools: &dyn Tools, link: &str, comment: &Comment) -> Result<(), ToolProblem> {
-        let place = PrPlace::of(link)?;
+    fn resolve(
+        &self,
+        tools: &dyn Tools,
+        pull_request: &str,
+        comment: &Comment,
+    ) -> Result<(), ToolProblem> {
+        let place = PrPlace::of(pull_request)?;
         match *comment {
             Comment::GitHubThread(id) => {
                 let thread = review_thread(tools, &place, id)?;

@@ -882,6 +882,49 @@ fn azure_replies_to_the_thread_of_a_comment_and_sets_it_fixed_on_its_own() {
     );
 }
 
+#[test]
+fn a_comment_link_in_another_spelling_is_answered_on_its_canonical_pull_request() {
+    let tools = github_threads(false);
+    let link = "https://www.GitHub.com/%6F/R/PULL/7/files#discussion_r11";
+    assert_eq!(
+        Hosts::new(&tools).reply_to_review_comment(link, REPLY),
+        Ok(())
+    );
+    assert_eq!(Hosts::new(&tools).resolve_review_comment(link), Ok(()));
+    let calls = tools.calls.take();
+    assert!(
+        calls[0].contains(" -f owner=o -f repo=r -F number=7"),
+        "{}",
+        calls[0]
+    );
+
+    let tools = Script::printing(json!({"id": 99}).to_string());
+    let link = "https://github.com/O/r/PULL/7#issuecomment-12";
+    assert_eq!(
+        Hosts::new(&tools).reply_to_review_comment(link, REPLY),
+        Ok(())
+    );
+    assert!(
+        tools.calls.borrow()[0]
+            .ends_with("(in reply to https://github.com/o/r/pull/7#issuecomment-12)"),
+        "{:?}",
+        tools.calls.borrow()
+    );
+
+    let (tools, _) = azure_thread(false);
+    let legacy = "https://org.visualstudio.com/DefaultCollection/Proj/_git/Repo/pullrequest/535?discussionId=5&commentId=2";
+    assert_eq!(
+        Hosts::new(&tools).reply_to_review_comment(legacy, REPLY),
+        Ok(())
+    );
+    assert_eq!(Hosts::new(&tools).resolve_review_comment(legacy), Ok(()));
+    assert!(
+        tools.calls.borrow()[0].contains("https://dev.azure.com/org"),
+        "{:?}",
+        tools.calls.borrow()
+    );
+}
+
 /// The snapshot a watch reads from the host of `case`, and the calls it made.
 fn snapshot(
     case: &Case,
