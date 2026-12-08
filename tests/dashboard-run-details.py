@@ -671,9 +671,11 @@ return {
     def test_light_and_dark_themes_keep_text_readable(self):
         light = drive(self.CONTRAST, size=(1280, 900))
         dark = drive(self.CONTRAST, size=(1280, 900), extra_args=[*LANG, "--force-dark-mode", "--enable-features=WebContentsForceDark"])
+        win95 = drive("localStorage.setItem('theme', 'win95'); document.documentElement.dataset.theme = 'win95';\n" + self.CONTRAST, size=(1280, 900))
         self.assertEqual(light["panel"], "rgb(255, 255, 255)")
         self.assertEqual(dark["panel"], "rgb(31, 37, 44)")
-        for result in (light, dark):
+        self.assertEqual(win95["panel"], "rgb(192, 192, 192)")
+        for result in (light, dark, win95):
             for part in ("muted", "body", "skill", "link"):
                 self.assertGreaterEqual(result[part], 4.5, (part, result))
             self.assertGreaterEqual(result["panelRatio"], 3, result)

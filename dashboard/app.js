@@ -19,6 +19,7 @@ const THEMES = [
   ['system', 'System'],
   ['light', 'Light'],
   ['dark', 'Dark'],
+  ['win95', 'Windows 95'],
 ];
 
 const folders = (path) => String(path).split(/[\\/]+/).filter(Boolean);
@@ -85,7 +86,7 @@ function compare(a, b) {
 function storedTheme() {
   try {
     const stored = localStorage.getItem('theme');
-    if (stored === 'light' || stored === 'dark') return stored;
+    if (THEMES.some(([value]) => value === stored && value !== 'system')) return stored;
   } catch {
     /* storage unavailable: follow the system setting */
   }
@@ -93,7 +94,7 @@ function storedTheme() {
 }
 
 function applyTheme(choice) {
-  if (choice === 'light' || choice === 'dark') document.documentElement.dataset.theme = choice;
+  if (choice !== 'system') document.documentElement.dataset.theme = choice;
   else delete document.documentElement.dataset.theme;
 }
 

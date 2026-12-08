@@ -6,7 +6,7 @@ How the dashboard shows your runs, and the `jidoka run` commands that agents and
 
 Run `jidoka dashboard` in a separate terminal and open the URL it prints (<http://127.0.0.1:4311>, or another port when 4311 is taken).
 
-- The theme follows your system; the Theme control at the bottom (System, Light, Dark) overrides it and is remembered in your browser.
+- The theme follows your system; the Theme control at the bottom (System, Light, Dark, Windows 95) overrides it and is remembered in your browser.
 - The andon strip (what needs you) and active runs stay at the top while you scroll.
 - After a server restart an open page reloads itself once no dialog or menu is open.
 - One dashboard serves every Project. Starting a second prints the running one's URL (warning on a different build) and exits.
