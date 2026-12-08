@@ -236,11 +236,7 @@ fn answer_review_comments(
         .iter()
         .filter(|comment| is_ancestor(git, dir, &comment.fix_commit, head));
     if !run.running() {
-        let why = format!(
-            "run {} is {}, and only a running run records the answer. Resume it first.",
-            shown(&run.id),
-            shown(&run.status)
-        );
+        let why = not_running(run);
         return fixed
             .map(|comment| ReviewReply {
                 finding: comment.finding.clone(),
@@ -252,6 +248,23 @@ fn answer_review_comments(
             .collect();
     }
     fixed.map(|comment| answer(host, comment)).collect()
+}
+
+/// Why a run that is not running answers no review comment, and what the user can do instead.
+///
+/// A blocked run is resumed and `pr open` run again; a done run cannot be resumed, so the user answers by hand.
+fn not_running(run: &PrRun) -> String {
+    let advice = match run.status.as_str() {
+        "done" => {
+            "A done run cannot be resumed, so reply to the comment and resolve it on the pull request yourself."
+        }
+        _ => "Resume it and run `jidoka pr open` again.",
+    };
+    format!(
+        "run {} is {}, and only a running run records the answer. {advice}",
+        shown(&run.id),
+        shown(&run.status)
+    )
 }
 
 /// Replies to one review comment, unless an earlier `pr open` did, then resolves it.

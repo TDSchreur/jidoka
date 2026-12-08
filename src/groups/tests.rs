@@ -245,7 +245,7 @@ fn a_summary_counts_attached_pull_requests_and_only_matching_statuses() {
                 state: crate::pr::state::PrState::Merged,
                 reason: None,
                 checked_at: 1,
-                worktree_unmerged: false,
+                worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
             },
         )
         .unwrap();
@@ -258,7 +258,7 @@ fn a_summary_counts_attached_pull_requests_and_only_matching_statuses() {
                 state: crate::pr::state::PrState::Merged,
                 reason: None,
                 checked_at: 1,
-                worktree_unmerged: false,
+                worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
             },
         )
         .unwrap();
@@ -324,7 +324,7 @@ fn merged(url: &str) -> PrStatus {
         state: crate::pr::state::PrState::Merged,
         reason: None,
         checked_at: 5,
-        worktree_unmerged: false,
+        worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
     }
 }
 
@@ -561,7 +561,7 @@ fn a_pull_request_dependency_clears_only_for_the_current_urls_merged_status() {
                     state,
                     reason: None,
                     checked_at: 9,
-                    worktree_unmerged: false,
+                    worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
                 },
             )
             .unwrap();

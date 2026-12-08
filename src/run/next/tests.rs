@@ -515,7 +515,7 @@ fn finish_guidance_waits_for_live_ci_even_with_a_stored_pr_state() {
         state: crate::pr::state::PrState::Merged,
         reason: None,
         checked_at: 0,
-        worktree_unmerged: false,
+        worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
     });
     let next = build(&run).unwrap();
     let json = serde_json::to_value(&next).unwrap();

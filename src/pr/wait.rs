@@ -378,15 +378,26 @@ pub(crate) fn wait(
         // The wait only reports that the pull request is gone; the run follows what happened to it.
         let checked_at = crate::run::updated_now().map_err(|error| error.to_string())?;
         let merged = waited.state == PrState::Merged;
-        let unmerged = merged && crate::pr::state::worktree_unmerged(run, &waited.head, git);
-        let applied =
-            crate::pr::state::apply(recorder, id, url, waited.state, unmerged, checked_at);
+        let worktree = if merged {
+            crate::pr::state::worktree_in_merge(run, &waited.head, git)
+        } else {
+            crate::pr::state::WorktreeInMerge::Contained
+        };
+        let applied = crate::pr::state::apply(
+            recorder,
+            id,
+            url,
+            waited.state,
+            worktree.clone(),
+            checked_at,
+        );
         let followed = match applied {
             Ok(changed) => {
                 let left_out = (changed && merged)
-                    .then(|| crate::pr::state::rework_left_out(run, unmerged))
-                    .flatten();
-                crate::pr::state::describe(waited.state, changed, left_out)
+                    .then(|| crate::pr::state::rework_left_out(run, &worktree))
+                    .flatten()
+                    .map(|(_, reason)| reason);
+                crate::pr::state::describe(waited.state, changed, left_out.as_deref())
                     .trim_end_matches('\n')
                     .to_owned()
             }

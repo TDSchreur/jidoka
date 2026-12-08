@@ -52,7 +52,7 @@ fn a_pull_request_is_missing_unchecked_or_shown_with_its_state() {
         state: PrState::Merged,
         reason: None,
         checked_at: 0,
-        worktree_unmerged: false,
+        worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
     };
     assert_eq!(
         pull_request(&member(Some("https://x.test/1"), Some(status)), now),

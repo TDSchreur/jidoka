@@ -110,7 +110,7 @@ pub(super) fn ci_passed(
             state: result.state,
             reason: None,
             checked_at,
-            worktree_unmerged: false,
+            worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
         },
     })
 }

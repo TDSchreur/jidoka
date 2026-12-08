@@ -26,7 +26,10 @@ mod findings;
 mod lifecycle;
 mod review_comment;
 use lifecycle::FindingClassification;
-pub(crate) use lifecycle::{ClassifiedFinding, LifecycleRequest, LifecycleSource, parse_lifecycle};
+pub(crate) use lifecycle::{
+    ClassifiedFinding, LifecycleRequest, LifecycleSource, merged_during_rework_reason,
+    merged_head_unfetched_reason, parse_lifecycle,
+};
 pub(crate) use review_comment::{Comment, CommentLink, ReviewComment};
 mod model_routing;
 mod reports;

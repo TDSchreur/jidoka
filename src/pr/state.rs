@@ -54,13 +54,31 @@ pub(crate) struct PrStatus {
     pub(crate) reason: Option<String>,
     /// When the host was asked, in milliseconds since the Unix epoch.
     pub(crate) checked_at: u64,
-    /// For a merged pull request: the merge lacks the run's worktree HEAD (ADR-0044).
+    /// For a merged pull request: whether the merge holds the run's worktree HEAD (ADR-0044).
     ///
-    /// The worktree HEAD is neither the merged head nor one of its ancestors, so commits of a Rework from Finish are
-    /// not in the merge. Only an observer of a run that had such a Rework compares them (see `worktree_unmerged`);
-    /// otherwise it is false.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) worktree_unmerged: bool,
+    /// Only an observer of a run that had a Rework from Finish compares them (see `worktree_in_merge`); otherwise
+    /// it is `Contained`.
+    #[serde(default, skip_serializing_if = "WorktreeInMerge::is_contained")]
+    pub(crate) worktree_in_merge: WorktreeInMerge,
+}
+
+/// Whether a merged pull request head holds the run's worktree HEAD, so a Rework's commits are in the merge.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum WorktreeInMerge {
+    /// The worktree HEAD is the merged head or one of its ancestors, or the heads were not compared.
+    #[default]
+    Contained,
+    /// The worktree HEAD is neither the merged head nor one of its ancestors.
+    Missing,
+    /// The merged head, this commit, is not in the worktree and could not be fetched from origin to compare.
+    Unfetched(String),
+}
+
+impl WorktreeInMerge {
+    fn is_contained(&self) -> bool {
+        *self == WorktreeInMerge::Contained
+    }
 }
 
 impl PrStatus {
@@ -107,8 +125,8 @@ pub(crate) fn follow_up(run: &mut Run, status: &PrStatus, at: u64) -> Result<boo
     match (status.state, run.status) {
         (PrState::Merged, _) if run.merged_early(&status.url) => return Ok(false),
         (PrState::Merged, RunStatus::Running | RunStatus::Blocked) => {
-            if let Some(rework) = rework_left_out(run, status.worktree_unmerged) {
-                run.block_merged_during_rework(&status.url, rework, at)?;
+            if let Some((rework, reason)) = rework_left_out(run, &status.worktree_in_merge) {
+                run.block_merged_during_rework(&status.url, rework, &reason, at)?;
             } else if run.stage == Stage::Finish {
                 run.leave(
                     crate::run::Exit::Merged {
@@ -129,17 +147,24 @@ pub(crate) fn follow_up(run: &mut Run, status: &PrStatus, at: u64) -> Result<boo
     Ok(true)
 }
 
-/// The Rework whose fixes a merge of the run's recorded pull request lacks (ADR-0044).
+/// The Rework whose fixes a merge of the run's recorded pull request lacks, and why the run is blocked (ADR-0044).
 ///
 /// That is so when the run is in Define, Build or Check during a Rework, or back in Finish after one while the
-/// worktree HEAD is not in the merge (`worktree_unmerged`). `None` when the merge carries the run's work.
-pub(crate) fn rework_left_out(run: &Run, worktree_unmerged: bool) -> Option<u32> {
+/// worktree HEAD is not in the merge or the merged head could not be fetched to check (`worktree`). `None` when
+/// the merge carries the run's work.
+pub(crate) fn rework_left_out(run: &Run, worktree: &WorktreeInMerge) -> Option<(u32, String)> {
     let rework = run.rework?;
-    let left_out = match run.stage {
-        Stage::Define | Stage::Build | Stage::Check => true,
-        Stage::Finish => worktree_unmerged,
+    let reason = match (run.stage, worktree) {
+        (Stage::Define | Stage::Build | Stage::Check, _)
+        | (Stage::Finish, WorktreeInMerge::Missing) => {
+            crate::run::merged_during_rework_reason(rework)
+        }
+        (Stage::Finish, WorktreeInMerge::Unfetched(commit)) => {
+            crate::run::merged_head_unfetched_reason(rework, commit)
+        }
+        (Stage::Finish, WorktreeInMerge::Contained) => return None,
     };
-    left_out.then_some(rework)
+    Some((rework, reason))
 }
 
 /// Whether an observer of a merge compares the merged head with the run's worktree HEAD.
@@ -153,24 +178,25 @@ fn compares_merged_head(run: &Run) -> bool {
             .any(|rework| rework.from == Stage::Finish)
 }
 
-/// Whether the worktree HEAD of `run` is missing from the merged pull request head `merged`.
+/// Whether the merged pull request head `merged` holds the worktree HEAD of `run`.
 ///
 /// It is missing when it is neither that commit nor one of its ancestors. Checked only after a Rework from Finish;
-/// a worktree git cannot read counts as merged. A merged head the worktree does not have yet, such as a merge
-/// commit the host made when it updated the branch with its base, is fetched from origin first.
-pub(crate) fn worktree_unmerged(run: &Run, merged: &str, git: &dyn Git) -> bool {
+/// a worktree git cannot read counts as contained. A merged head the worktree does not have yet, such as a merge
+/// commit the host made when it updated the branch with its base, is fetched from origin first; when that fails
+/// the merged head is `Unfetched`.
+pub(crate) fn worktree_in_merge(run: &Run, merged: &str, git: &dyn Git) -> WorktreeInMerge {
     let (true, Some(worktree)) = (compares_merged_head(run), run.worktree.as_deref()) else {
-        return false;
+        return WorktreeInMerge::Contained;
     };
     let Ok(head) = run.worktree_head(git) else {
-        return false;
+        return WorktreeInMerge::Contained;
     };
     if head.eq_ignore_ascii_case(merged) {
-        return false;
+        return WorktreeInMerge::Contained;
     }
     let dir = Path::new(worktree);
     if is_commit_id(merged) && !has_commit(git, dir, merged) {
-        // A failed fetch is not an error here: without the commit the comparison below says unmerged.
+        // Whether the fetch worked shows in whether the commit is there afterwards.
         let _ = git.git(
             dir,
             &[
@@ -183,8 +209,15 @@ pub(crate) fn worktree_unmerged(run: &Run, merged: &str, git: &dyn Git) -> bool 
                 merged,
             ],
         );
+        if !has_commit(git, dir, merged) {
+            return WorktreeInMerge::Unfetched(merged.to_owned());
+        }
     }
-    !is_ancestor(git, dir, &head, merged)
+    if is_ancestor(git, dir, &head, merged) {
+        WorktreeInMerge::Contained
+    } else {
+        WorktreeInMerge::Missing
+    }
 }
 
 /// Whether the repository at `dir` has commit `commit`.
@@ -192,7 +225,7 @@ fn has_commit(git: &dyn Git, dir: &Path, commit: &str) -> bool {
     git.status(dir, &["cat-file", "-e", &format!("{commit}^{{commit}}")]) == Ok(0)
 }
 
-/// Reads the state of `run`'s pull request at `url`, and whether a merge lacks the worktree HEAD. After a Rework
+/// Reads the state of `run`'s pull request at `url`, and whether a merge holds the worktree HEAD. After a Rework
 /// from Finish the state and the head come from one call to the host.
 ///
 /// # Errors
@@ -203,22 +236,28 @@ fn read(
     git: &dyn Git,
     run: &Run,
     url: &str,
-) -> Result<(PrState, bool), ToolProblem> {
+) -> Result<(PrState, WorktreeInMerge), ToolProblem> {
     if !compares_merged_head(run) {
-        return host.state(url).map(|state| (state, false));
+        return host
+            .state(url)
+            .map(|state| (state, WorktreeInMerge::Contained));
     }
     let head = host.head(url)?;
-    let unmerged = head.state == PrState::Merged && worktree_unmerged(run, &head.commit, git);
-    Ok((head.state, unmerged))
+    let worktree = if head.state == PrState::Merged {
+        worktree_in_merge(run, &head.commit, git)
+    } else {
+        WorktreeInMerge::Contained
+    };
+    Ok((head.state, worktree))
 }
 
-/// Says what a read state is and, when `changed`, what became of the run. `left_out` is the Rework whose fixes a
-/// merge lacked, which blocked the run instead of finishing it.
-pub(crate) fn describe(state: PrState, changed: bool, left_out: Option<u32>) -> String {
+/// Says what a read state is and, when `changed`, what became of the run. `left_out` is why a merge that lacked
+/// (or may lack) a Rework's fixes blocked the run instead of finishing it.
+pub(crate) fn describe(state: PrState, changed: bool, left_out: Option<&str>) -> String {
     let mut text = format!("Pull request is {}.\n", state.label());
-    if let (true, PrState::Merged, Some(rework)) = (changed, state, left_out) {
+    if let (true, PrState::Merged, Some(reason)) = (changed, state, left_out) {
         text.push_str(&format!(
-            "The run is blocked: the pull request merged during Rework {rework}, so its fixes are not in it. Resume the run (`jidoka run resume <id> --source <text>`) to open a follow-up pull request, or discard it with `jidoka run cleanup <id> --discard`.\n"
+            "The run is blocked. {reason}\nResume the run (`jidoka run resume <id> --source <text>`) to open a follow-up pull request, or discard it with `jidoka run cleanup <id> --discard`.\n"
         ));
     } else if changed {
         text.push_str(match state {
@@ -241,16 +280,16 @@ fn sync(
     url: &str,
     now: u64,
 ) -> io::Result<(PrStatus, PrResult)> {
-    let (state, reason, worktree_unmerged) = match read(host, git, run, url) {
-        Ok((state, unmerged)) => (state, None, unmerged),
-        Err(ToolProblem(reason)) => (PrState::Unknown, Some(reason), false),
+    let (state, reason, worktree_in_merge) = match read(host, git, run, url) {
+        Ok((state, worktree)) => (state, None, worktree),
+        Err(ToolProblem(reason)) => (PrState::Unknown, Some(reason), WorktreeInMerge::Contained),
     };
     let status = PrStatus {
         url: url.into(),
         state,
         reason,
         checked_at: now,
-        worktree_unmerged,
+        worktree_in_merge,
     };
     let result = store.record_pr_result(&run.id, status.clone())?;
     Ok((status, result))
@@ -319,7 +358,7 @@ pub(crate) trait PrStateRecorder {
 
 /// Records that the pull request `url` of run `id` was `state` at `checked_at`.
 ///
-/// For a merge it also records whether it lacked the run's worktree HEAD (see `worktree_unmerged`). The server
+/// For a merge it also records whether it held the run's worktree HEAD (see `worktree_in_merge`). The server
 /// applies what that means for the run (see `follow_up`), deciding from the run as it is now: the host may have
 /// taken seconds to answer. Returns whether the run was changed.
 ///
@@ -331,7 +370,7 @@ pub(crate) fn apply<R: PrStateRecorder + ?Sized>(
     id: &str,
     url: &str,
     state: PrState,
-    worktree_unmerged: bool,
+    worktree_in_merge: WorktreeInMerge,
     checked_at: u64,
 ) -> Result<bool, String> {
     let status = PrStatus {
@@ -339,7 +378,7 @@ pub(crate) fn apply<R: PrStateRecorder + ?Sized>(
         state,
         reason: None,
         checked_at,
-        worktree_unmerged,
+        worktree_in_merge,
     };
     recorder.record_pr_state(id, &status)
 }
@@ -355,8 +394,8 @@ pub(crate) struct Synced {
     url: String,
     state: PrState,
     changed: bool,
-    /// The Rework whose fixes the merge lacked, so the run was blocked instead of finished.
-    left_out: Option<u32>,
+    /// Why the run was blocked instead of finished: the merge lacked, or may lack, a Rework's fixes.
+    left_out: Option<String>,
 }
 
 impl crate::cli::Command for RunSyncCommand {
@@ -377,7 +416,7 @@ impl crate::cli::Command for RunSyncCommand {
             return Err("The run has no pull request recorded. Record it with `jidoka run update <id> --pr <url>`.".into());
         };
         let checked_at = crate::run::updated_now()?;
-        let (state, unmerged) = read(
+        let (state, worktree) = read(
             &crate::pr::host::real_hosts(),
             &crate::git::RealGit,
             &run,
@@ -389,12 +428,13 @@ impl crate::cli::Command for RunSyncCommand {
             id,
             &url,
             state,
-            unmerged,
+            worktree.clone(),
             checked_at,
         )?;
         let left_out = (changed && state == PrState::Merged)
-            .then(|| rework_left_out(&run, unmerged))
-            .flatten();
+            .then(|| rework_left_out(&run, &worktree))
+            .flatten()
+            .map(|(_, reason)| reason);
         Ok(Synced {
             url,
             state,
@@ -414,7 +454,7 @@ impl crate::cli::Command for RunSyncCommand {
             "run_updated": synced.changed,
         });
         Ok(crate::cli::Output::json_or_text(*json, &shown, || {
-            describe(synced.state, synced.changed, synced.left_out)
+            describe(synced.state, synced.changed, synced.left_out.as_deref())
         })?)
     }
 }

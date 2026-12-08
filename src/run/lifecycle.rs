@@ -83,6 +83,13 @@ pub(crate) fn merged_during_rework_reason(rework: u32) -> String {
     )
 }
 
+/// Why a run is blocked when its pull request merged after Rework `rework` at a head `commit` it could not fetch.
+pub(crate) fn merged_head_unfetched_reason(rework: u32, commit: &str) -> String {
+    format!(
+        "Pull request merged after Rework {rework}, but its merged head {commit} could not be fetched from origin, so it is unknown whether the fixes are in it. Check that commit, then choose a follow-up pull request or discard the run."
+    )
+}
+
 fn rework_destination() -> Stage {
     Stage::Build
 }
@@ -102,8 +109,8 @@ impl Run {
 
     /// Blocks a run whose pull request at `url` merged during Rework `rework`, and records that merge (ADR-0044).
     ///
-    /// The merge lacks the Rework's fixes. The reason replaces an earlier block's; the user chooses between a
-    /// follow-up pull request and discarding the run.
+    /// The merge lacks, or may lack, the Rework's fixes, as `reason` says. It replaces an earlier block's reason; the
+    /// user chooses between a follow-up pull request and discarding the run.
     ///
     /// # Errors
     ///
@@ -112,16 +119,13 @@ impl Run {
         &mut self,
         url: &str,
         rework: u32,
+        reason: &str,
         at: u64,
     ) -> Result<(), String> {
         if !matches!(self.status, RunStatus::Running | RunStatus::Blocked) {
             return Err("Only a running or blocked run can be blocked".into());
         }
-        self.set_block(
-            &merged_during_rework_reason(rework),
-            LifecycleSource::PullRequest,
-            at,
-        )?;
+        self.set_block(reason, LifecycleSource::PullRequest, at)?;
         self.merged_during_rework = Some(super::MergedDuringRework {
             url: url.to_owned(),
             rework,

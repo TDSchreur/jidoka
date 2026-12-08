@@ -249,7 +249,7 @@ fn one_rule_decides_which_pull_request_state_wins() {
         state,
         reason: None,
         checked_at,
-        worktree_unmerged: false,
+        worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
     };
     let merged = status(PrState::Merged, 20);
     assert!(!status(PrState::Open, 21).supersedes(&merged));
@@ -276,7 +276,7 @@ fn older_and_tied_results_cannot_overwrite_newer_or_terminal_results() {
         state,
         reason: None,
         checked_at,
-        worktree_unmerged: false,
+        worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
     };
     assert_eq!(
         store
@@ -333,7 +333,7 @@ fn repeated_merged_observation_reconciles_after_entering_finish() {
         state: PrState::Merged,
         reason: None,
         checked_at: 20,
-        worktree_unmerged: false,
+        worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
     };
     assert_eq!(
         store.record_pr_result(&id, status.clone()).unwrap(),
@@ -373,7 +373,14 @@ fn applying_a_state_records_it_for_the_run_and_says_whether_the_run_changed() {
         changed: Ok(true),
     };
     assert_eq!(
-        apply(&recorder, "42", PR, PrState::Merged, false, 1_000),
+        apply(
+            &recorder,
+            "42",
+            PR,
+            PrState::Merged,
+            WorktreeInMerge::Contained,
+            1_000
+        ),
         Ok(true)
     );
     assert_eq!(
@@ -385,7 +392,7 @@ fn applying_a_state_records_it_for_the_run_and_says_whether_the_run_changed() {
                 state: PrState::Merged,
                 reason: None,
                 checked_at: 1_000,
-                worktree_unmerged: false,
+                worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
             }
         )]
     );
@@ -394,19 +401,26 @@ fn applying_a_state_records_it_for_the_run_and_says_whether_the_run_changed() {
         changed: Err("no dashboard".into()),
     };
     assert_eq!(
-        apply(&refused, "42", PR, PrState::Closed, false, 1_000),
+        apply(
+            &refused,
+            "42",
+            PR,
+            PrState::Closed,
+            WorktreeInMerge::Contained,
+            1_000
+        ),
         Err("no dashboard".into())
     );
 }
 
-/// The merged state of the pull request at `PR`, and whether it lacked the worktree HEAD.
-fn merged(worktree_unmerged: bool) -> PrStatus {
+/// The merged state of the pull request at `PR`, and whether it held the worktree HEAD.
+fn merged(worktree_in_merge: WorktreeInMerge) -> PrStatus {
     PrStatus {
         url: PR.into(),
         state: PrState::Merged,
         reason: None,
         checked_at: 20,
-        worktree_unmerged,
+        worktree_in_merge,
     }
 }
 
@@ -454,7 +468,7 @@ fn a_merge_during_a_rework_blocks_the_run_and_never_completes_it() {
     for stage in [Stage::Define, Stage::Build, Stage::Check] {
         let mut run = reworked_run(&store, stage);
         assert_eq!(
-            follow_up(&mut run, &merged(false), 30),
+            follow_up(&mut run, &merged(WorktreeInMerge::Contained), 30),
             Ok(true),
             "{stage:?}"
         );
@@ -471,7 +485,10 @@ fn a_merge_during_a_rework_blocks_the_run_and_never_completes_it() {
         // The user chose a follow-up pull request; back in Finish the same merge still does not complete the run.
         run.status = RunStatus::Running;
         run.stage = Stage::Finish;
-        assert_eq!(follow_up(&mut run, &merged(false), 40), Ok(false));
+        assert_eq!(
+            follow_up(&mut run, &merged(WorktreeInMerge::Contained), 40),
+            Ok(false)
+        );
         assert_eq!(run.status, RunStatus::Running);
         assert_eq!(run.completion, None);
     }
@@ -482,10 +499,16 @@ fn a_merge_in_finish_after_a_rework_completes_the_run_only_with_the_worktree_hea
     let (_dir, store) = store();
     let run = reworked_run(&store, Stage::Finish);
     let mut lacking = run.clone();
-    assert_eq!(follow_up(&mut lacking, &merged(true), 30), Ok(true));
+    assert_eq!(
+        follow_up(&mut lacking, &merged(WorktreeInMerge::Missing), 30),
+        Ok(true)
+    );
     assert_merged_during_rework(&lacking);
     let mut carrying = run;
-    assert_eq!(follow_up(&mut carrying, &merged(false), 30), Ok(true));
+    assert_eq!(
+        follow_up(&mut carrying, &merged(WorktreeInMerge::Contained), 30),
+        Ok(true)
+    );
     assert_eq!(carrying.status, RunStatus::Done);
     assert_eq!(
         carrying.completion,
@@ -529,7 +552,10 @@ fn a_merged_head_the_worktree_lacks_is_fetched_before_it_is_compared() {
     let mut run = reworked_run(&store, Stage::Finish);
     run.worktree = Some(wt.display().to_string());
     let git = TestGit::default();
-    assert!(!worktree_unmerged(&run, &updated, &git));
+    assert_eq!(
+        worktree_in_merge(&run, &updated, &git),
+        WorktreeInMerge::Contained
+    );
     assert!(
         git.commands
             .borrow()
@@ -537,6 +563,38 @@ fn a_merged_head_the_worktree_lacks_is_fetched_before_it_is_compared() {
             .any(|command| command.iter().any(|arg| arg == "fetch")),
         "the merged head was fetched"
     );
+}
+
+#[test]
+fn a_merged_head_that_cannot_be_fetched_blocks_the_run_with_a_reason_that_names_it() {
+    use crate::git::fixture::{TestGit, run_git};
+    let repo = tempfile::TempDir::new().unwrap();
+    let dir = repo.path();
+    // A worktree without an origin, so the merged head it lacks cannot be fetched.
+    run_git(dir, &["init", "-q", "-b", "feature"]);
+    run_git(dir, &["commit", "-q", "--allow-empty", "-m", "rework"]);
+    let unknown = "0123456789abcdef0123456789abcdef01234567";
+
+    let (_dir, store) = store();
+    let mut run = reworked_run(&store, Stage::Finish);
+    run.worktree = Some(dir.display().to_string());
+    let worktree = worktree_in_merge(&run, unknown, &TestGit::default());
+    assert_eq!(worktree, WorktreeInMerge::Unfetched(unknown.into()));
+
+    assert_eq!(follow_up(&mut run, &merged(worktree.clone()), 30), Ok(true));
+    assert_eq!(run.status, RunStatus::Blocked);
+    let reason = run.blocking_reason.clone().unwrap();
+    assert!(
+        reason.contains(unknown) && reason.contains("could not be fetched"),
+        "{reason}"
+    );
+    assert!(!reason.contains("its fixes are not in it"), "{reason}");
+    assert_eq!(run.completion, None);
+
+    // In Define, Build or Check the fixes are not in the merge whatever its head, so the reason says that.
+    let mut building = reworked_run(&store, Stage::Build);
+    assert_eq!(follow_up(&mut building, &merged(worktree), 30), Ok(true));
+    assert_merged_during_rework(&building);
 }
 
 #[test]
@@ -559,10 +617,11 @@ fn the_merged_head_is_compared_with_the_worktree_head_only_after_a_rework_from_f
     let mut run = reworked_run(&store, Stage::Finish);
     run.worktree = Some(dir.display().to_string());
     let git = TestGit::default();
-    assert!(worktree_unmerged(&run, &pushed, &git));
-    assert!(!worktree_unmerged(&run, &head, &git));
-    assert!(!worktree_unmerged(&run, &updated, &git));
-    assert!(worktree_unmerged(&run, "not-a-commit", &git));
+    let compared = |merged: &str| worktree_in_merge(&run, merged, &git);
+    assert_eq!(compared(&pushed), WorktreeInMerge::Missing);
+    assert_eq!(compared(&head), WorktreeInMerge::Contained);
+    assert_eq!(compared(&updated), WorktreeInMerge::Contained);
+    assert_eq!(compared("not-a-commit"), WorktreeInMerge::Missing);
 
     // Only after a Rework from Finish is the head read with the state, in one call.
     let host = FakeHost::new(vec![Ok(Head {
@@ -570,9 +629,18 @@ fn the_merged_head_is_compared_with_the_worktree_head_only_after_a_rework_from_f
         commit: pushed,
         branch: "feature".into(),
     })]);
-    assert_eq!(read(&host, &git, &run, PR), Ok((PrState::Merged, true)));
+    assert_eq!(
+        read(&host, &git, &run, PR),
+        Ok((PrState::Merged, WorktreeInMerge::Missing))
+    );
     run.rework_history.clear();
-    assert!(!worktree_unmerged(&run, "not-a-commit", &git));
-    assert_eq!(read(&host, &git, &run, PR), Ok((PrState::Merged, false)));
+    assert_eq!(
+        worktree_in_merge(&run, "not-a-commit", &git),
+        WorktreeInMerge::Contained
+    );
+    assert_eq!(
+        read(&host, &git, &run, PR),
+        Ok((PrState::Merged, WorktreeInMerge::Contained))
+    );
     assert_eq!(host.calls(), [format!("head {PR}"), format!("state {PR}")]);
 }

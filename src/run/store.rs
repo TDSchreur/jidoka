@@ -1024,7 +1024,7 @@ mod tests {
                             state: PrState::Open,
                             reason: None,
                             checked_at: 7,
-                            worktree_unmerged: false,
+                            worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
                         },
                     )
                     .unwrap();

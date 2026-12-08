@@ -788,7 +788,7 @@ mod tests {
             state: PrState::Open,
             reason: None,
             checked_at: 5,
-            worktree_unmerged: false,
+            worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
         };
         run.leave(
             Exit::Accepted {
@@ -835,7 +835,7 @@ mod tests {
             state: PrState::Open,
             reason: None,
             checked_at: 5,
-            worktree_unmerged: false,
+            worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
         };
         let merged = PrStatus {
             state: PrState::Merged,
@@ -1065,7 +1065,7 @@ mod tests {
                 state: PrState::Open,
                 reason: None,
                 checked_at: 5,
-                worktree_unmerged: false,
+                worktree_in_merge: crate::pr::state::WorktreeInMerge::Contained,
             },
         };
         let cases = [

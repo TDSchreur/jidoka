@@ -735,7 +735,20 @@ fn a_run_that_is_not_running_answers_no_review_comment_and_says_why() {
     let warning = warnings(&opened);
     assert!(
         warning.contains("review comment of F1")
-            && warning.contains("not answered: run 100 is blocked"),
+            && warning.contains("not answered: run 100 is blocked")
+            && warning.contains("Resume it"),
+        "{warning}"
+    );
+
+    // A done run cannot be resumed, so the user is told to answer the comment by hand instead.
+    run.status = "done".into();
+    let opened = open(&run, &options(&project), &host, &FakeGit::default(), &api).unwrap();
+    assert_eq!(host_calls(&host, "reply"), 0);
+    let warning = warnings(&opened);
+    assert!(
+        warning.contains("run 100 is done")
+            && warning.contains("yourself")
+            && !warning.contains("Resume it"),
         "{warning}"
     );
 }
