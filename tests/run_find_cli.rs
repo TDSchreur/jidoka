@@ -1,4 +1,4 @@
-//! `jidoka run find --pr <url>`: the unfinished run that recorded a pull request, read from a fake dashboard.
+//! `jidoka run find --pr <url>`: the run that recorded a pull request and still owns it, read from a fake dashboard.
 #![cfg(debug_assertions)]
 #![allow(
     clippy::unwrap_used,
@@ -15,11 +15,14 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const RUNS: &str = r#"[
-{"id":"1","title":"Old run","gates":[],"project":"p","stage":"finish","status":"done","pr":"https://github.com/owner/repo/pull/12"},
+{"id":"1","title":"Old run","gates":[],"project":"p","stage":"finish","status":"done","updated_at":9,"mode":"jidoka-full","worktree":"/w/1","completion":{"kind":"ci","head":"abc","outcome":"passed"},"pr":"https://github.com/owner/repo/pull/12"},
 {"id":"2","title":"Other pull request","gates":[],"project":"p","stage":"finish","status":"running","pr":"https://github.com/owner/repo/pull/1"},
-{"id":"3","title":"Add CSV export","gates":[],"project":"p","stage":"finish","status":"running","pr":"https://github.com/owner/repo/pull/12"},
+{"id":"3","title":"Add CSV export","gates":[],"project":"p","stage":"finish","status":"running","updated_at":1,"mode":"jidoka-full","pr":"https://github.com/owner/repo/pull/12"},
 {"id":"4","title":"Azure change","gates":[],"project":"p","stage":"finish","status":"blocked","pr":"https://dev.azure.com/org/My%20Project/_git/repo/pullrequest/7"},
-{"id":"5","title":"Done on Azure","gates":[],"project":"p","stage":"finish","status":"done","pr":"https://dev.azure.com/org/p/_git/repo/pullrequest/9"}
+{"id":"5","title":"Merged on Azure","gates":[],"project":"p","stage":"finish","status":"done","worktree":"/w/5","completion":{"kind":"merged","url":"https://dev.azure.com/org/p/_git/repo/pullrequest/9"},"pr":"https://dev.azure.com/org/p/_git/repo/pullrequest/9"},
+{"id":"6","title":"Cleaned up","gates":[],"project":"p","stage":"finish","status":"done","workspace_removed":true,"completion":{"kind":"ci","head":"abc","outcome":"passed"},"pr":"https://dev.azure.com/org/p/_git/repo/pullrequest/9"},
+{"id":"7","title":"Done, CI skipped","gates":[],"project":"p","stage":"finish","status":"done","updated_at":2,"mode":"jidoka-fast","worktree":"/w/7","completion":{"kind":"ci-skipped","head":"abc","reason":"base red"},"pr":"https://github.com/owner/repo/pull/30"},
+{"id":"8","title":"Older done run","gates":[],"project":"p","stage":"finish","status":"done","updated_at":1,"mode":"jidoka-balanced","worktree":"/w/8","completion":{"kind":"override","reason":"ok"},"pr":"https://github.com/owner/repo/pull/30"}
 ]"#;
 
 /// How long the fake dashboard waits for the CLI to connect, then for its whole request, and then for each write.
@@ -157,12 +160,12 @@ fn finds_the_unfinished_run_of_a_github_pull_request() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "Run 3 owns this pull request: stage finish, status running\n  Add CSV export\n"
+        "Run 3 owns this pull request: stage finish, status running, mode jidoka-full\n  Add CSV export\n"
     );
     let found = json(&find(&["--pr", url, "--json"]));
     assert_eq!(
         found,
-        serde_json::json!({"found": true, "id": "3", "title": "Add CSV export", "stage": "finish", "status": "running"})
+        serde_json::json!({"found": true, "id": "3", "title": "Add CSV export", "stage": "finish", "status": "running", "mode": "jidoka-full"})
     );
 }
 
@@ -174,8 +177,8 @@ fn finds_the_unfinished_run_of_an_azure_repos_pull_request() {
         "https://dev.azure.com/org/My Project/_git/repo/pullrequest/7/",
     ]));
     assert_eq!(
-        (&found["id"], &found["status"]),
-        (&"4".into(), &"blocked".into())
+        (&found["id"], &found["status"], &found["mode"]),
+        (&"4".into(), &"blocked".into(), &serde_json::Value::Null)
     );
 }
 
@@ -186,7 +189,7 @@ fn reports_no_owner_without_failing() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "No unfinished run recorded this pull request.\n"
+        "No run owns this pull request.\n"
     );
     assert_eq!(
         json(&find(&["--pr", url, "--json"])),
@@ -195,11 +198,27 @@ fn reports_no_owner_without_failing() {
 }
 
 #[test]
-fn ignores_done_runs() {
+fn ignores_done_runs_completed_by_a_merge_or_cleaned_up() {
     let found = json(&find(&[
         "--pr",
         "https://dev.azure.com/org/p/_git/repo/pullrequest/9",
         "--json",
     ]));
     assert_eq!(found, serde_json::json!({"found": false}));
+}
+
+#[test]
+fn finds_the_latest_done_run_that_kept_its_worktree() {
+    let url = "https://github.com/owner/repo/pull/30";
+    let output = find(&["--pr", url]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "Run 7 owns this pull request: stage finish, status done, mode jidoka-fast\n  Done, CI skipped\n"
+    );
+    let found = json(&find(&["--pr", url, "--json"]));
+    assert_eq!(
+        (&found["id"], &found["status"], &found["mode"]),
+        (&"7".into(), &"done".into(), &"jidoka-fast".into())
+    );
 }

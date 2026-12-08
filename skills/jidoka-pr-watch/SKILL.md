@@ -68,18 +68,19 @@ jidoka run find --pr <url> --json
 
 Without that answer, ownership is unknown, and a run may still own the pull request. This happens when the `jidoka` command is not on `PATH`, or when it fails, for example because the Jidoka dashboard is not running. Then leave the pull request alone this pass: no commits, pushes, replies, resolved threads or merges. Report that its ownership could not be checked, with the error. When `jidoka` is not on `PATH`, say so once in the pass's report, not once per pull request.
 
-When a run owns it, the output gives the run's `id`, `stage` and `status`:
+When a run owns it, the output gives the run's `id`, `stage`, `status` and `mode` (`null` when the run recorded none). A run can own a pull request after it is done, as long as the pull request is open and the run was not cleaned up:
 
-- **Stage `finish`**: handle the review comments as in "Review comments", with one change: never fix a comment here. For each comment that deserves a fix, record a Finding on the run instead:
+- **Status `running` or `blocked` in stage `finish`, or status `done` with mode `jidoka-full` or `jidoka-balanced`**: handle the review comments as in "Review comments", with one change: never fix a comment here. For each comment that deserves a fix, record a Finding on the run instead:
 
   ```sh
   jidoka run update <id> --finding review <location> "<text>" --review-comment "<link>"
   ```
 
-  `<location>` is the comment's `<file>:<line>`, or `-` for a comment without one. `<text>` says in one sentence, in your own words, what has to change. `<link>` is the link to that one comment on that pull request, not only to its thread; the references say how to build it. Quote it: an Azure DevOps link contains `&`. Record one Finding per comment, also for two comments in the same thread. Jidoka records each comment once: for a comment that is already a Finding on the run it records nothing and names the Finding that has it, which is not a refusal, so pass every comment that deserves a fix without looking it up first. Do not reply to these comments or resolve their threads; the run fixes them later. Skipping, reporting and declining work as usual. If Jidoka refuses the Finding, record nothing more on that run and report the refusal.
-- **Any other stage**: the run is still building or checking its change. Leave the pull request alone: no Findings, replies or pushes.
+  `<location>` is the comment's `<file>:<line>`, or `-` for a comment without one. `<text>` says in one sentence, in your own words, what has to change. `<link>` is the link to that one comment on that pull request, not only to its thread; the references say how to build it. Quote it: an Azure DevOps link contains `&`. Record one Finding per comment, also for two comments in the same thread. Jidoka records each comment once: for a comment that is already a Finding on the run it records nothing and names the Finding that has it, which is not a refusal, so pass every comment that deserves a fix without looking it up first. Do not reply to these comments or resolve their threads; the run fixes them later. Skipping, reporting and declining work as usual. If Jidoka refuses the Finding, record nothing more on that run and report the refusal. A done run takes these Findings too; continuing it starts a Rework from done.
+- **Status `done` with mode `jidoka-fast` or `null`**: the run cannot take a Rework. Record nothing and leave the pull request alone: no Findings, replies or pushes. Report each comment that deserves a fix and say it needs a new run; the other comments get no reply.
+- **Status `running` or `blocked` in any other stage**: the run is still building or checking its change. Leave the pull request alone: no Findings, replies or pushes.
 
-Either way, make no commits, rebases, branch updates or merges on an owned pull request, whatever the opt-ins; a merge conflict or a behind branch is reported for the run to handle. Never run a Jidoka stage, Rework or `jidoka run` command other than `find`, `inspect` and `update --finding` yourself. Report the run id and the Findings recorded, and tell the user to continue that run in their agent, so its Finish stage decides how the follow-up is built and checked. Keep that note in the in-session record and repeat it only when something new happened.
+Either way, make no commits, rebases, branch updates or merges on an owned pull request, whatever the opt-ins; a merge conflict or a behind branch is reported for the run to handle. Never run a Jidoka stage, Rework or `jidoka run` command other than `find`, `inspect` and `update --finding` yourself. When Findings were recorded, report the run id and the Findings, and tell the user to continue that run in their agent, so its Finish stage decides how the follow-up is built and checked, also when the run is done. Keep that note in the in-session record and repeat it only when something new happened.
 
 ## Review comments
 
@@ -142,4 +143,4 @@ Repeat passes at the interval until a stop condition holds.
 
 ## Report
 
-After each pass, give the user a short report: one line per pull request that needed work, with what was rebased, updated, merged, fixed (thread and commit), declined (thread and the reply), handed to a Jidoka run (run id, comments recorded as Findings, and that the user should continue that run), left alone because its ownership could not be checked (with the error), and reported for their decision, plus anything that failed. For an idle pass, one line saying nothing changed and when the next pass runs is enough.
+After each pass, give the user a short report: one line per pull request that needed work, with what was rebased, updated, merged, fixed (thread and commit), declined (thread and the reply), handed to a Jidoka run (run id, comments recorded as Findings, and that the user should continue that run), comments a done run cannot take (run id, and that they need a new run), left alone because its ownership could not be checked (with the error), and reported for their decision, plus anything that failed. For an idle pass, one line saying nothing changed and when the next pass runs is enough.
