@@ -21,7 +21,7 @@ const MAX_FINDINGS_PER_RUN: usize = 1000;
 macro_rules! help {
     () => {
         concat!(
-            "  --finding <check> <location|-> <text> (repeat; in Check, in Finish of jidoka-full and jidoka-balanced, or in Build during a Rework, never on a done run; records an issue as an open Finding, F1, F2, ...; check review is for pull request or human review and user for a direct request from the user)\n",
+            "  --finding <check> <location|-> <text> (repeat; in Check, in Finish of jidoka-full and jidoka-balanced, or in Build during a Rework; on a done run only review and user, in jidoka-full and jidoka-balanced while it can still start a Rework; records an issue as an open Finding, F1, F2, ...; check review is for pull request or human review and user for a direct request from the user)\n",
             "  --review-comment <link> (right after a --finding of check review: the pull request comment it came from; a comment already recorded on the run is skipped and the Finding that has it named)\n",
             "  --finding-status <id>=<open|fixed|dismissed|deferred>[:<reason>] (repeat; dismissed and deferred need a reason; fixed also in Build during a Rework but never in Finish; open never on a done run)\n"
         )
@@ -41,8 +41,9 @@ fn finding_checks() -> impl Iterator<Item = &'static str> {
         ])
 }
 
-/// Why a done run takes no new or reopened Findings: no Rework could ever fix them.
-const DONE_TAKES_NO_OPEN_FINDINGS: &str = "the run is done and can no longer start a Rework, so it takes no open Findings; start a new run for the follow-up";
+/// Why a done run reopens no Finding: a review follow-up is recorded as a new Finding instead.
+const DONE_REOPENS_NO_FINDINGS: &str =
+    "a done run reopens no Findings; record the follow-up as a new review or user Finding";
 
 /// Refuses Findings in Finish unless the mode has a Rework to fix them.
 fn ensure_finish_takes_findings(run: &Run) -> Result<(), String> {
@@ -253,7 +254,7 @@ impl FindingsUpdate {
         for status in statuses {
             if run.status == RunStatus::Done && status.state == FindingState::Open {
                 return Err(format!(
-                    "{} cannot be reopened: {DONE_TAKES_NO_OPEN_FINDINGS}",
+                    "{} cannot be reopened: {DONE_REOPENS_NO_FINDINGS}",
                     status.id
                 ));
             }
@@ -273,6 +274,42 @@ impl FindingsUpdate {
         Ok(())
     }
 
+    /// Refuses the new Findings when the run's status and `stage` take none, or the run would hold too many.
+    fn check_new(&self, run: &Run, stage: Stage) -> Result<(), String> {
+        if run.status == RunStatus::Done {
+            // A done run takes only review follow-ups, for a Rework from done (ADR-0044).
+            run.check_takes_late_review()?;
+            if let Some(other) = self
+                .new
+                .iter()
+                .find(|f| ![REVIEW_FINDING_CHECK, USER_FINDING_CHECK].contains(&f.check.as_str()))
+            {
+                return Err(format!(
+                    "A done run takes only {REVIEW_FINDING_CHECK} and {USER_FINDING_CHECK} Findings, not {:?}",
+                    other.check
+                ));
+            }
+        }
+        let late_rework_finding = stage == Stage::Build && run.rework.is_some();
+        if stage == Stage::Finish {
+            ensure_finish_takes_findings(run)?;
+        } else if stage != Stage::Check && !late_rework_finding {
+            return Err(format!(
+                "Findings are recorded in Check or Finish, or in Build during a Rework; the run is in {}",
+                stage.name()
+            ));
+        }
+        if run.findings.len() + self.new.len() > MAX_FINDINGS_PER_RUN {
+            return Err(format!(
+                "A run can hold at most {MAX_FINDINGS_PER_RUN} findings"
+            ));
+        }
+        for link in self.new.iter().filter_map(|f| f.review_comment.as_deref()) {
+            check_own_pull_request(run, link)?;
+        }
+        Ok(())
+    }
+
     /// Records the new Findings and applies the outcomes. Returns a note for each new Finding left out because
     /// its review comment is already recorded on the run.
     pub(super) fn apply(self, run: &mut Run, ctx: &FindingsContext) -> Result<Vec<String>, String> {
@@ -281,28 +318,8 @@ impl FindingsUpdate {
         let mut notes = Vec::new();
         record_answers(run, &self.answers, at)?;
         if !self.new.is_empty() {
-            if run.status == RunStatus::Done {
-                return Err(format!(
-                    "New Findings are refused: {DONE_TAKES_NO_OPEN_FINDINGS}"
-                ));
-            }
+            self.check_new(run, stage)?;
             let late_rework_finding = stage == Stage::Build && run.rework.is_some();
-            if stage == Stage::Finish {
-                ensure_finish_takes_findings(run)?;
-            } else if stage != Stage::Check && !late_rework_finding {
-                return Err(format!(
-                    "Findings are recorded in Check or Finish, or in Build during a Rework; the run is in {}",
-                    stage.name()
-                ));
-            }
-            if run.findings.len() + self.new.len() > MAX_FINDINGS_PER_RUN {
-                return Err(format!(
-                    "A run can hold at most {MAX_FINDINGS_PER_RUN} findings"
-                ));
-            }
-            for link in self.new.iter().filter_map(|f| f.review_comment.as_deref()) {
-                check_own_pull_request(run, link)?;
-            }
             let reviewed_commit = head(run)?;
             let mut number = run
                 .findings

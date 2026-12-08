@@ -566,8 +566,13 @@ fn render_reworks(run: &Run, out: &mut String) {
             .head
             .as_deref()
             .map_or_else(String::new, |head| format!(" at {}", shown(head)));
+        let done = if record.done_at.is_some() {
+            " (done)"
+        } else {
+            ""
+        };
         out.push_str(&format!(
-            "  {}  from {} to {}{head}, {}: {}\n",
+            "  {}  from {}{done} to {}{head}, {}: {}\n",
             record.number,
             record.from.name(),
             record.to.name(),

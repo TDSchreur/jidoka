@@ -478,15 +478,18 @@ fn a_done_run_refuses_open_findings_but_takes_closing_outcomes_and_other_updates
     assert_eq!(done.status, RunStatus::Done);
 
     let saved = std::fs::read(&path).unwrap();
-    for options in [
-        ["--finding", "review", "-", "Late comment"].as_slice(),
-        &["--finding-status", "F2=open"],
+    for (options, expected) in [
+        (
+            ["--finding", "review", "-", "Late comment"].as_slice(),
+            "it has no pull request, so it can no longer start a Rework",
+        ),
+        (
+            &["--finding-status", "F2=open"],
+            "a done run reopens no Findings",
+        ),
     ] {
         let error = update(options).unwrap_err();
-        assert!(
-            error.to_string().contains("can no longer start a Rework"),
-            "{options:?}: {error}"
-        );
+        assert!(error.to_string().contains(expected), "{options:?}: {error}");
         assert_eq!(std::fs::read(&path).unwrap(), saved);
     }
     let closed = update(&[
@@ -499,6 +502,205 @@ fn a_done_run_refuses_open_findings_but_takes_closing_outcomes_and_other_updates
     .unwrap();
     assert_eq!(closed.findings[0].state, FindingState::Deferred);
     assert_eq!(closed.activity.as_deref(), Some("Worktree cleaned up"));
+}
+
+/// A run in `mode` with `pr` recorded, if any, that an override completed in Finish.
+fn done_in_finish(store: &RunStore, mode: &str, pr: Option<&str>) -> String {
+    let id = new_run(store, "task").id;
+    let mut setup = vec![
+        "--mode",
+        mode,
+        "--worktree",
+        "/work/wt",
+        "--summary",
+        "finish=Opened it",
+    ];
+    setup.extend(pr.map(|url| ["--pr", url]).into_iter().flatten());
+    store
+        .update_with(&id, parse_update(&setup).unwrap(), &FixedGit)
+        .unwrap();
+    advance_to(store, &id, Stage::Finish);
+    assert_eq!(force_advance(store, &id, None).status, RunStatus::Done);
+    id
+}
+
+#[test]
+fn a_done_run_with_an_open_pull_request_takes_a_review_finding_and_a_rework() {
+    for (to, options) in [
+        (Stage::Build, ["--finding", "F2=wording"].as_slice()),
+        (
+            Stage::Define,
+            &[
+                "--to",
+                "define",
+                "--finding",
+                "F2=behavior",
+                "--decision",
+                "User asked",
+            ],
+        ),
+    ] {
+        let dir = TestDir::new();
+        let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
+        let id = new_run(&store, "task").id;
+        let update = |options: &[&str]| {
+            let parsed = parse_update(options).map_err(io_invalid)?;
+            store.update_with(&id, parsed, &FixedGit)
+        };
+        let setup = [
+            "--mode",
+            "jidoka-balanced",
+            "--worktree",
+            "/work/wt",
+            "--pr",
+            RUN_PR,
+        ];
+        update(&[setup.as_slice(), &["--summary", "finish=Opened it"]].concat()).unwrap();
+        // A Rework from Check first, so the one from done shows the shared count.
+        advance_to(&store, &id, Stage::Check);
+        update(&["--finding", "code-review", "-", "Typo"]).unwrap();
+        let first = parse_lifecycle("rework", &["--finding", "F1=wording"]).unwrap();
+        store.transition_with(&id, first, &FixedGit).unwrap();
+        update(&["--finding-status", "F1=fixed"]).unwrap();
+        advance_to(&store, &id, Stage::Finish);
+        let finished_at = force_advance(&store, &id, None).finished_at.unwrap();
+
+        let error = update(&["--finding", "code-review", "-", "Late"]).unwrap_err();
+        assert!(
+            error.to_string().contains("only review and user Findings"),
+            "{error}"
+        );
+        update(&[
+            "--finding",
+            "review",
+            "-",
+            "Rename it",
+            "--review-comment",
+            RUN_PR_COMMENT,
+        ])
+        .unwrap();
+        let host = crate::pr::host::FakeHost::states(&[crate::pr::state::PrState::Open]);
+        let request = parse_lifecycle("rework", options).unwrap();
+        let reworked = store
+            .transition_live(&id, request, &FixedGit, &host)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(host.calls(), [format!("state {RUN_PR}")]);
+        assert_eq!(
+            (reworked.status, reworked.stage, reworked.rework),
+            (RunStatus::Running, to, Some(2))
+        );
+        assert!(reworked.completion.is_none() && reworked.finished_at.is_none());
+        let record = reworked.rework_history.last().unwrap();
+        assert_eq!(
+            (record.from, record.to, record.done_at),
+            (Stage::Finish, to, Some(finished_at))
+        );
+        // The earlier exit to done stays.
+        let exits: Vec<_> = reworked
+            .stage_exits
+            .iter()
+            .rev()
+            .take(2)
+            .map(|e| e.to)
+            .collect();
+        assert_eq!(exits, [Some(to), None]);
+    }
+}
+
+#[test]
+fn a_rework_from_done_is_refused_when_the_run_or_its_pull_request_cannot_take_it() {
+    use crate::pr::{host::FakeHost, state::PrState};
+    let dir = TestDir::new();
+    let path = dir.0.path().join("runs.json");
+    let store = RunStore::open(&path).unwrap();
+    let record_late_finding = |id: &str| {
+        let late = parse_update(&["--finding", "review", "-", "Rename it"]).unwrap();
+        store.update_with(id, late, &FixedGit).unwrap();
+    };
+    let merged = {
+        let id = new_run(&store, "task").id;
+        let setup = parse_update(&[
+            "--mode",
+            "jidoka-full",
+            "--worktree",
+            "/work/wt",
+            "--pr",
+            RUN_PR,
+        ]);
+        store.update_with(&id, setup.unwrap(), &FixedGit).unwrap();
+        advance_to(&store, &id, Stage::Finish);
+        store
+            .advance(&id, AdvanceMetadata::default(), |_| {
+                Ok(Exit::Merged { url: RUN_PR.into() })
+            })
+            .unwrap();
+        id
+    };
+    let cleaned_up = done_in_finish(&store, "jidoka-full", Some(RUN_PR));
+    store
+        .transition(
+            &cleaned_up,
+            LifecycleRequest::WorkspaceCleanedUp {
+                worktree: Some("/work/wt".into()),
+                branch: None,
+            },
+        )
+        .unwrap();
+    let open_pr = || {
+        let id = done_in_finish(&store, "jidoka-balanced", Some(RUN_PR));
+        record_late_finding(&id);
+        id
+    };
+    let cases = [
+        (
+            done_in_finish(&store, "jidoka-fast", Some(RUN_PR)),
+            FakeHost::states(&[PrState::Open]),
+            "jidoka-fast has no Rework",
+        ),
+        (
+            merged,
+            FakeHost::states(&[PrState::Open]),
+            "its pull request merged",
+        ),
+        (
+            cleaned_up,
+            FakeHost::states(&[PrState::Open]),
+            "its worktree was cleaned up",
+        ),
+        (
+            done_in_finish(&store, "jidoka-full", None),
+            FakeHost::states(&[PrState::Open]),
+            "it has no pull request",
+        ),
+        (
+            open_pr(),
+            FakeHost::states(&[PrState::Merged]),
+            "its pull request is merged",
+        ),
+        (
+            open_pr(),
+            FakeHost::states(&[PrState::Closed]),
+            "its pull request is closed",
+        ),
+        (
+            open_pr(),
+            FakeHost::new(vec![Err("gh: not signed in".into())]),
+            "Could not read the pull request https://github.com/o/r/pull/7: gh: not signed in",
+        ),
+    ];
+    for (id, host, expected) in cases {
+        let saved = std::fs::read(&path).unwrap();
+        let request = parse_lifecycle("rework", &["--finding", "F1=wording"]).unwrap();
+        let error = store
+            .transition_live(&id, request, &FixedGit, &host)
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{expected}: {error}");
+        assert_eq!(std::fs::read(&path).unwrap(), saved, "{expected}");
+        let run = store.get(&id).unwrap().unwrap();
+        assert_eq!(run.status, RunStatus::Done, "{expected}");
+    }
 }
 
 #[test]

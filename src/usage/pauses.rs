@@ -57,23 +57,15 @@ pub(crate) const IDLE_GAP_MS: u64 = 10 * 60 * 1000;
 /// time order.
 const MAX_PAUSES: usize = 50;
 
-/// The pauses and the idle gaps of `target` in the sessions it claims, inside its window. A gap that a
-/// pause explains is not also an idle gap.
+/// The pauses and the idle gaps of `target` in the sessions it claims, inside its active time. A gap that a
+/// pause explains is not also an idle gap, and the time the run was done before a Rework is neither.
 pub(crate) fn derive_pauses(
     target: &Run,
     sessions: &[LogSession],
     now: u64,
 ) -> (Vec<Pause>, Vec<IdleGap>) {
-    let Some(first) = target.timeline.first() else {
-        return (Vec::new(), Vec::new());
-    };
-    let (start, end) = (
-        first.at,
-        target
-            .finished_at
-            .unwrap_or(now.saturating_add(FUTURE_SLACK_MS)),
-    );
-    let inside = |at: &u64| (start..=end).contains(at);
+    let latest = now.saturating_add(FUTURE_SLACK_MS);
+    let inside = |at: &u64| *at <= latest && target.active_at(*at);
     let claimed = sessions.iter().filter(|session| session.belongs_to(target));
     let mut markers: Vec<(PauseKind, u64)> = Vec::new();
     let mut activity: Vec<u64> = Vec::new();
@@ -86,7 +78,12 @@ pub(crate) fn derive_pauses(
     activity.dedup();
     let mut pauses: Vec<Pause> = Vec::new();
     for (kind, at) in markers {
-        let resumed_at = activity.iter().copied().find(|ts| *ts > at);
+        // Activity after a stretch the run was done does not end a pause from before it.
+        let resumed_at = activity
+            .iter()
+            .copied()
+            .find(|ts| *ts > at)
+            .filter(|ts| !target.done_between(at, *ts));
         // A repeat of a marker that nothing separates from the last one is the same pause.
         if pauses
             .last()
@@ -102,7 +99,7 @@ pub(crate) fn derive_pauses(
     }
     let mut idle: Vec<IdleGap> = activity
         .windows(2)
-        .filter(|pair| pair[1] - pair[0] > IDLE_GAP_MS)
+        .filter(|pair| pair[1] - pair[0] > IDLE_GAP_MS && !target.done_between(pair[0], pair[1]))
         .map(|pair| IdleGap {
             from: pair[0],
             to: pair[1],
@@ -117,4 +114,61 @@ pub(crate) fn derive_pauses(
     }
     pauses.drain(..pauses.len().saturating_sub(MAX_PAUSES));
     (pauses, idle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINUTE: u64 = 60_000;
+    /// 2026-11-05T10:00:00Z.
+    const T0: u64 = 1_793_872_800_000;
+
+    fn at(minutes: u64) -> u64 {
+        T0 + minutes * MINUTE
+    }
+
+    #[test]
+    fn the_time_a_run_was_done_before_a_rework_is_neither_a_pause_nor_an_idle_gap() {
+        // Done from minute 30 until a Rework from done at minute 90.
+        let run: Run = serde_json::from_value(serde_json::json!({
+            "id": "1", "title": "t", "gates": [], "project": "/p", "stage": "build", "status": "running",
+            "timeline": [
+                {"at": at(0), "stage": "finish", "rework": null, "ticket": null},
+                {"at": at(90), "stage": "build", "rework": 1, "ticket": null}
+            ],
+            "rework_history": [{"number": 1, "at": at(90), "from": "finish", "to": "build", "done_at": at(30),
+                "findings": [{"id": "F1", "classification": "wording"}], "classification": "wording"}],
+        }))
+        .unwrap();
+        let session = LogSession {
+            id: "s".into(),
+            has_subagent_logs: false,
+            claims: std::collections::HashSet::from([run.id.clone()]),
+            responses: Vec::new(),
+            pauses: vec![
+                (PauseKind::AgentStopped, at(29)),
+                (PauseKind::UsageLimit, at(60)),
+            ],
+            activity: vec![at(1), at(28), at(60), at(91), at(92), at(110)],
+            attention: Vec::new(),
+            skills: Vec::new(),
+        };
+
+        let (pauses, idle) = derive_pauses(&run, &[session], at(120));
+
+        // The stop before done is not resumed by work after the Rework, and nothing while done counts.
+        let stopped = Pause {
+            kind: PauseKind::AgentStopped,
+            at: at(29),
+            resumed_at: None,
+        };
+        assert_eq!(pauses, [stopped]);
+        // 28 to 91 spans the done time, so only the gaps on either side of it are idle.
+        let gap = |from, to| IdleGap {
+            from: at(from),
+            to: at(to),
+        };
+        assert_eq!(idle, [gap(1, 28), gap(92, 110)]);
+    }
 }

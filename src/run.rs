@@ -277,6 +277,36 @@ impl Run {
     pub(crate) fn check_finish_summary(&self) -> Result<(), String> {
         summaries::check_done(self)
     }
+
+    /// The spans a Rework from done left out of the run's time: from when the run was done to that Rework.
+    fn done_spans(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.rework_history
+            .iter()
+            .filter_map(|rework| Some((rework.done_at?, rework.at)))
+    }
+
+    /// Whether the run was active at `ts`: from its first Timeline mark to `finished_at`, except while it was done
+    /// before a Rework took it back up (ADR-0044). Token usage, pauses, idle gaps and attention count only this time.
+    pub(crate) fn active_at(&self, ts: u64) -> bool {
+        self.timeline.first().is_some_and(|first| first.at <= ts)
+            && self.finished_at.is_none_or(|end| ts <= end)
+            && !self.done_spans().any(|(done, back)| done < ts && ts < back)
+    }
+
+    /// When each stretch of the run's active time starts: its first Timeline mark, then each Rework from done.
+    pub(crate) fn active_starts(&self) -> impl Iterator<Item = u64> + '_ {
+        self.timeline
+            .first()
+            .map(|first| first.at)
+            .into_iter()
+            .chain(self.done_spans().map(|(_, back)| back))
+    }
+
+    /// Whether the run was done for a while between `from` and `to`, so that stretch was not all active time.
+    pub(crate) fn done_between(&self, from: u64, to: u64) -> bool {
+        self.done_spans()
+            .any(|(done, back)| from <= done && back <= to)
+    }
 }
 
 /// Reads a stored selection, treating only the earlier shape (an object with `roles` or `tasks`) as absent.

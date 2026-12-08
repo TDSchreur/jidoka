@@ -503,11 +503,17 @@ fn transition_run(
     id: &str,
     request: Json<crate::run::LifecycleRequest>,
     store: &State<RunStore>,
+    tool: &State<PrTool>,
     collector: &State<Collector>,
 ) -> Result<Json<Run>, (HttpStatus, String)> {
     client_run_id(id)?;
     let run = store
-        .transition(id, request.into_inner())
+        .transition_live(
+            id,
+            request.into_inner(),
+            &crate::git::ReadOnlyGit,
+            tool.0.as_ref(),
+        )
         .map_err(run_update_error)?
         .ok_or((HttpStatus::NotFound, "Not found".into()))?;
     collector.after_update(store, &run.id);

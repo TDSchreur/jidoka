@@ -429,7 +429,8 @@ impl RunStore {
         Ok(changed.map(|run| (run, notes)))
     }
 
-    /// Applies an explicit lifecycle request under the store lock.
+    /// Applies an explicit lifecycle request under the store lock, with a host that a Rework from done cannot read.
+    #[cfg(test)]
     pub(crate) fn transition(
         &self,
         id: &str,
@@ -438,17 +439,40 @@ impl RunStore {
         self.transition_with(id, request, &crate::git::ReadOnlyGit)
     }
 
-    /// [`Self::transition`], reading the worktree through `git`.
+    /// [`Self::transition`], reading the worktree through `git`, with a host that a Rework from done cannot read.
+    #[cfg(test)]
     pub(crate) fn transition_with(
         &self,
         id: &str,
         request: LifecycleRequest,
         git: &dyn crate::git::Git,
     ) -> io::Result<Option<Run>> {
+        let host =
+            crate::pr::host::FakeHost::new(vec![Err("This test reads no pull request".into())]);
+        self.transition_live(id, request, git, &host)
+    }
+
+    /// Applies an explicit lifecycle request under the store lock, reading the worktree through `git`. A Rework from
+    /// done first reads the run's pull request through `host`, before the store is locked, and needs it open.
+    pub(crate) fn transition_live(
+        &self,
+        id: &str,
+        request: LifecycleRequest,
+        git: &dyn crate::git::Git,
+        host: &dyn crate::pr::host::PrHost,
+    ) -> io::Result<Option<Run>> {
         if let LifecycleRequest::WorkspaceReady { update } = request {
             let updated = self.apply_update(id, *update, git, UpdateSource::WorkspaceReady)?;
             return Ok(updated.map(|(run, _)| run));
         }
+        let open_pr = match &request {
+            LifecycleRequest::Rework {
+                findings,
+                decision,
+                to,
+            } => self.open_pr_of_done_run(id, findings, decision.as_deref(), *to, host)?,
+            _ => None,
+        };
         self.change(id, Stamp::Agent, |run, now| {
             match request {
                 LifecycleRequest::Block { reason } => {
@@ -456,6 +480,11 @@ impl RunStore {
                 }
                 LifecycleRequest::Resume { source } => {
                     run.resume(&source, LifecycleSource::Agent, now)
+                }
+                LifecycleRequest::Rework { .. }
+                    if run.status == RunStatus::Done && run.pr != open_pr =>
+                {
+                    Err("The run changed while its pull request was read; try again".into())
                 }
                 LifecycleRequest::Rework {
                     findings,
@@ -521,6 +550,47 @@ impl RunStore {
             mark(run, now, None);
             Ok(Edit::Save)
         })
+    }
+
+    /// For a Rework from done, the run's pull request, read live through `host` and found open or a draft
+    /// (ADR-0044); `None` when the run is not done. A Rework the run refuses anyway is refused before the host is
+    /// asked, and one whose pull request cannot be read is refused with the host's message.
+    fn open_pr_of_done_run(
+        &self,
+        id: &str,
+        findings: &[ClassifiedFinding],
+        decision: Option<&str>,
+        to: Stage,
+        host: &dyn crate::pr::host::PrHost,
+    ) -> io::Result<Option<String>> {
+        let Some(snapshot) = self.get(id)? else {
+            return Ok(None);
+        };
+        if snapshot.status != RunStatus::Done {
+            return Ok(None);
+        }
+        snapshot
+            .check_rework(findings, decision, to)
+            .map_err(io_invalid)?;
+        let url = snapshot
+            .pr
+            .ok_or_else(|| io_invalid("The run has no pull request"))?;
+        let state = host.state(&url).map_err(|problem| {
+            io_invalid(format!(
+                "Could not read the pull request {url}: {}",
+                problem.0
+            ))
+        })?;
+        if !matches!(
+            state,
+            crate::pr::state::PrState::Open | crate::pr::state::PrState::Draft
+        ) {
+            return Err(io_invalid(format!(
+                "The run is done and its pull request is {}, so it can no longer start a Rework; start a new run for the follow-up",
+                state.label()
+            )));
+        }
+        Ok(Some(url))
     }
 
     /// Records the gate result `check` returns for a snapshot, merging independent concurrent gate results.

@@ -2,8 +2,8 @@
 
 use super::{
     CiOutcome, ClassifiedFinding, Completion, FindingClassification, FindingState, MAX_NOTE_BYTES,
-    MAX_REPORTS_PER_RUN, MAX_REWORK, MAX_TEXT_BYTES, ReportKind, Run, RunReport, RunStatus, Stage,
-    Ticket, check_text,
+    MAX_REPORTS_PER_RUN, MAX_REWORK, MAX_TEXT_BYTES, Mode, ReportKind, Run, RunReport, RunStatus,
+    Stage, Ticket, check_text,
 };
 use crate::{
     pr::state::PrStatus,
@@ -146,6 +146,10 @@ pub(crate) struct ReworkRecord {
     /// The worktree HEAD when the Rework started; absent in records saved before it was stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) head: Option<String>,
+    /// When the run was done, for a Rework that took a done run back up (the `finished_at` it cleared). The time
+    /// from then to `at` is not the run's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) done_at: Option<u64>,
     #[serde(flatten)]
     pub(crate) included: ReworkFindings,
     pub(crate) classification: FindingClassification,
@@ -250,7 +254,8 @@ impl Run {
     /// Leaves the current Stage at `at`: the only way a run moves to another Stage or finishes.
     ///
     /// Checks the exit's policy, records the Stage exit, and moves the run to the next Stage, or completes
-    /// it with `finished_at` set to `at`. Only a running run can leave a Stage, except a merge in Finish.
+    /// it with `finished_at` set to `at`. Only a running run can leave a Stage, except a merge in Finish and a
+    /// Rework from a done run that can still take review follow-ups (ADR-0044).
     ///
     /// # Errors
     ///
@@ -532,7 +537,8 @@ impl Run {
 
     /// Refuses a Rework to `to` that the run cannot start now: the mode, Stage and status, the Rework
     /// limit, the included Findings and the decision. Returns the Rework's number and classification.
-    /// Callers run it before reading the worktree, so a refused Rework never needs git.
+    /// Callers run it before reading the worktree, so a refused Rework never needs git. A Rework from done
+    /// also needs its pull request open, which callers read live from the host after this check.
     pub(crate) fn check_rework(
         &self,
         findings: &[ClassifiedFinding],
@@ -543,6 +549,9 @@ impl Run {
             .mode
             .ok_or("Record the run's mode before starting a Rework")?;
         stages::rework(mode, self.stage, self.status, to)?;
+        if self.status == RunStatus::Done {
+            self.check_takes_late_review()?;
+        }
         let number = next_rework(self.rework)?;
         self.check_rework_findings(findings)?;
         let classification = if findings
@@ -594,12 +603,21 @@ impl Run {
             open.rework = Some(number);
         }
         self.rework = Some(number);
+        // A Rework from done takes the run back up; the time it was done stays out of its usage.
+        let done_at = if self.status == RunStatus::Done {
+            self.status = RunStatus::Running;
+            self.completion = None;
+            self.finished_at.take()
+        } else {
+            None
+        };
         Ok(ReworkRecord {
             number,
             at,
             from: self.stage,
             to,
             head: Some(head),
+            done_at,
             included: ReworkFindings::Classified { findings },
             classification,
             decision,
@@ -640,6 +658,38 @@ impl Run {
             ));
         }
         Ok(())
+    }
+
+    /// Refuses review follow-ups on a done run that can no longer take them (ADR-0044). New `review` and `user`
+    /// Findings and a Rework need `jidoka-full` or `jidoka-balanced`, a run completed in Finish by CI, a skipped CI
+    /// check or an override (not by a merge), its worktree kept and a pull request recorded. A Rework also needs the
+    /// pull request open, read live, which this does not check.
+    pub(crate) fn check_takes_late_review(&self) -> Result<(), String> {
+        let why = match (self.mode, &self.completion) {
+            (None, _) => "it has no recorded mode",
+            (Some(Mode::Fast), _) => "jidoka-fast has no Rework",
+            (_, Some(Completion::Merged { .. })) => "its pull request merged",
+            (
+                _,
+                Some(
+                    Completion::Ci { .. }
+                    | Completion::CiSkipped { .. }
+                    | Completion::Override { .. },
+                ),
+            ) if self.stage == Stage::Finish => {
+                if self.workspace_removed || self.worktree.is_none() {
+                    "its worktree was cleaned up"
+                } else if self.pr.is_none() {
+                    "it has no pull request"
+                } else {
+                    return Ok(());
+                }
+            }
+            _ => "it was discarded",
+        };
+        Err(format!(
+            "The run is done and {why}, so it can no longer start a Rework; start a new run for the follow-up"
+        ))
     }
 
     /// Completes Finish with evidence, retaining the summary or supplying one for a merge.

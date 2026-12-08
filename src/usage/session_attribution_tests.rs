@@ -283,3 +283,44 @@ fn a_run_is_scanned_in_the_agent_home_it_recorded_and_a_missing_session_names_th
         "{note}"
     );
 }
+
+/// `RUN_A` from `start`, done at `done` until a Rework from done took it back up at `back`, in seconds after T0.
+fn reworked_from_done(start: u64, done: u64, back: u64) -> Run {
+    serde_json::from_value(json!({
+        "id": RUN_A, "title": "t", "gates": [], "project": "/p", "stage": "build", "status": "running",
+        "timeline": [
+            {"at": at(start), "stage": "finish", "rework": null, "ticket": null},
+            {"at": at(back), "stage": "build", "rework": 1, "ticket": null}
+        ],
+        "rework_history": [{"number": 1, "at": at(back), "from": "finish", "to": "build", "done_at": at(done),
+            "findings": [{"id": "F1", "classification": "wording"}], "classification": "wording"}],
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_response_while_the_run_was_done_before_a_rework_is_not_its_own() {
+    let home = TempDir::new().unwrap();
+    write_session(
+        home.path(),
+        "shared",
+        &[
+            response(50, "m1", Some(RUN_A)),
+            response(150, "m2", Some(RUN_B)),
+            response(250, "m3", None),
+        ],
+    );
+    let a = reworked_from_done(0, 100, 200);
+    // B works only while A is done, so the two never overlap and neither contests the other's responses.
+    let b = run(RUN_B, 120, 180, &[]);
+    let runs = [a.clone(), b.clone()];
+
+    let for_a = scan_of(&a, &runs, home.path());
+    let attribution = for_a.attribute(NOW, None);
+    assert_eq!(times(&attribution), [at(50), at(250)]);
+    assert!(attribution.ambiguous.is_empty());
+    let for_b = scan_of(&b, &runs, home.path());
+    let attribution = for_b.attribute(NOW, None);
+    assert_eq!(times(&attribution), [at(150)]);
+    assert!(attribution.ambiguous.is_empty());
+}
