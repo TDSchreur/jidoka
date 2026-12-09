@@ -165,6 +165,10 @@ function Stages({ reworkCap }) {
           asked.
         </li>
         <li>
+          <${Code}>jidoka-compat-review<//> checks the same range for breaking changes to public contracts, such as routes, flags, config
+          keys and file formats. Full and Balanced always run it.
+        </li>
+        <li>
           <${Code}>jidoka-security-review<//> looks for vulnerabilities by following the data. Full always runs it. Balanced
           runs it only when the change touches input parsing, authentication or secrets, network access, file or process
           handling, or dependencies.
@@ -174,7 +178,7 @@ function Stages({ reworkCap }) {
           and the Run moves to Finish. Otherwise it goes back to Build for a Rework.
         </li>
         <li>
-          When model routing routes Check, the review agents use the model and effort it names. A security review the agent runs itself stays on the
+          When model routing routes Check, the review agents and the compatibility review use the model and effort it names. A security review the agent runs itself stays on the
           agent’s own model. The Model routing tab explains how.
         </li>
       </ul>
@@ -319,8 +323,8 @@ function Workflows({ reworkCap }) {
             </tr>
             <tr>
               <th scope="row">Check</th>
-              <td>Code review and security review, again after each Rework</td>
-              <td>One code review, then a review of each Rework</td>
+              <td>Code, compatibility and security review, again after each Rework</td>
+              <td>One code and one compatibility review, then a review of each Rework</td>
               <td>Skipped</td>
             </tr>
             <tr>
