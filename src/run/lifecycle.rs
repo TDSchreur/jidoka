@@ -250,14 +250,15 @@ impl Run {
         source: LifecycleSource,
         at: u64,
     ) {
-        if self.events.len() < MAX_EVENTS {
-            self.events.push(RunEvent {
-                at,
-                kind,
-                stage: self.stage,
-                reason: Some(reason.to_string()),
-                source: Some(source),
-            });
+        self.events.push(RunEvent {
+            at,
+            kind,
+            stage: self.stage,
+            reason: Some(reason.to_string()),
+            source: Some(source),
+        });
+        if self.events.len() > MAX_EVENTS {
+            self.events.drain(..self.events.len() - MAX_EVENTS);
         }
     }
 }
