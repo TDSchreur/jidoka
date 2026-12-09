@@ -776,7 +776,9 @@ fn io_invalid(message: impl Into<String>) -> io::Error {
 impl UpdateRun {
     /// Whether the update only records `review` Findings. Pull request review is often handed to the run from
     /// outside it, by a pull request watch, so such an update is not the run's agent at work (#739). A `user`
-    /// Finding comes from the run's own coordinator and counts as agent activity.
+    /// Finding comes from the run's own coordinator and counts as agent activity. The caller's session and agent
+    /// home do not matter: the CLI appends them to every update, and a review-only update comes from an
+    /// observer, not the run's agent (#753).
     pub(crate) fn only_review_findings(&self) -> bool {
         // Destructured so that a new field must be considered here.
         let Self {
@@ -791,8 +793,8 @@ impl UpdateRun {
             reports,
             findings,
             summaries,
-            sessions,
-            agent_homes,
+            sessions: _,
+            agent_homes: _,
             routing,
         } = self;
         findings.only_review()
@@ -803,8 +805,6 @@ impl UpdateRun {
             && tickets.is_empty()
             && reports.is_empty()
             && summaries.is_empty()
-            && sessions.is_empty()
-            && agent_homes.is_empty()
             && routing.model_routing.is_keep()
     }
 
