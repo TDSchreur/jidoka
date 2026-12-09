@@ -1,11 +1,11 @@
 ---
 name: jidoka-pr-watch
-description: Watch the signed-in user's own open pull requests in the current repository on a recurring interval and keep them moving. Each pass rebases branches with merge conflicts onto their base, fixes review comments that make sense (verified, pushed, replied to and resolved), and answers the ones it declines with a short, dry reply that gives the real reason. When the user opts in, it also merges the branch's base into pull requests that are behind and squash-merges pull requests that are green. A pull request an unfinished Jidoka run owns is left to that run; on a run's pull request, review comments that need a code change become Findings on the run instead of commits. Works on GitHub and Azure DevOps. Use whenever the user asks to watch, babysit, monitor or keep an eye on their pull requests, to fix, address or answer review comments on their PRs, or to resolve merge conflicts on their PRs, even if they never say "watch" or "loop".
+description: Watch the signed-in user's own open pull requests in the current repository on a recurring interval and keep them moving. Each pass rebases branches with merge conflicts onto their base, fixes review comments that make sense (verified, pushed, replied to and resolved), and answers the ones it declines with a short, dry reply that gives the real reason. When the user opts in, it also merges the branch's base into pull requests that are behind, squash-merges pull requests that are green and starts a fresh agent that continues a stopped Jidoka run holding review Findings. A pull request an unfinished Jidoka run owns is left to that run; on a run's pull request, review comments that need a code change become Findings on the run instead of commits. Works on GitHub and Azure DevOps. Use whenever the user asks to watch, babysit, monitor or keep an eye on their pull requests, to fix, address or answer review comments on their PRs, or to resolve merge conflicts on their PRs, even if they never say "watch" or "loop".
 ---
 
 # Watch my pull requests
 
-This session watches the pull requests the user opened in the current repository and does the chores that keep them moving: rebasing away merge conflicts and handling review comments. Two more chores, updating a branch that is behind and squash-merging a ready pull request, run only when the user opts in (see "Opt-ins"). Everything it posts or pushes goes out under the user's own credentials, so act the way the user would want to be seen acting: careful with their branches, brief and civil in their name.
+This session watches the pull requests the user opened in the current repository and does the chores that keep them moving: rebasing away merge conflicts and handling review comments. Three more chores, updating a branch that is behind, squash-merging a ready pull request and continuing a stopped Jidoka run, run only when the user opts in (see "Opt-ins"). Everything it posts or pushes goes out under the user's own credentials, so act the way the user would want to be seen acting: careful with their branches, brief and civil in their name.
 
 ## Scope and limits
 
@@ -22,14 +22,14 @@ This session watches the pull requests the user opened in the current repository
 1. **Detect the host** from `git remote get-url origin`: `github.com` means GitHub; `dev.azure.com` or `*.visualstudio.com` means Azure DevOps. Read the matching reference for the exact commands: [references/github.md](references/github.md) or [references/azure-devops.md](references/azure-devops.md). Any other host: tell the user it is not supported and stop.
 2. **Find the project's verification**: the build, lint and test commands its agent instructions (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`) or contributing guide name. If none are documented, use the obvious build and test commands for the stack and say in the report that they were inferred.
 3. **Pick the interval**: the one the user gave, otherwise 10 minutes.
-4. **Read the opt-ins** (see "Opt-ins"). Both are off unless the user asked for them.
+4. **Read the opt-ins** (see "Opt-ins"). All three are off unless the user asked for them.
 5. **Run the first pass right away**, then schedule the rest (see "The loop").
 
 ## One pass
 
 1. List the watched pull requests with their number, head and base branch, head commit and mergeability.
 2. **Check ownership** of every listed pull request (see "Pull requests a Jidoka run owns"), also of those that look unchanged: a run that owns one can move on to another stage while the pull request itself stays the same.
-3. **Skip unchanged pull requests.** Keep a small in-session record per pull request: head commit, mergeability, a fingerprint of its comments, and the owning run's id, stage, status, `agent` verdict and blocking reason, or that no run owns it. The fingerprint holds the count and the newest time of the comments in its threads and, on GitHub, of its top-level conversation comments and of its review bodies, so a new comment of any kind changes it; it also holds the number of unresolved threads, so a thread resolved on the host changes it too. When all of these match the last pass, skip it without further work; this keeps idle passes cheap. With an opt-in on, the fingerprint also holds the CI and policy state, and whether the branch is behind, so a pull request that just turned green or fell behind is not skipped, and, for a pull request a done run owns, the ids of the run's waiting Findings, read with `jidoka run inspect <id> --json` on every pass (see "Waiting comments"), so a merge held for one goes ahead once the user deals with it. A change in only the run's status, `agent` verdict or blocking reason does not skip the pull request, but it does no other work: it only decides whether the note in "Either way" is given again. A change of stage gets the full handling. Save the record when the pull request's pass ends, also after a failed rebase, verification or merge, so the rules below that wait for a new head commit or base still hold. Drop it instead in two cases, so the next pass handles the pull request in full: the ownership lookup failed, or a Finding hand-off was left incomplete because a `jidoka run update` failed (one Jidoka refused counts as done).
+3. **Skip unchanged pull requests.** Keep a small in-session record per pull request: head commit, mergeability, a fingerprint of its comments, and the owning run's id, stage, status, `agent` verdict and blocking reason, or that no run owns it, and the continuation started for the run, if any (see "Continue a stopped run"). The fingerprint holds the count and the newest time of the comments in its threads and, on GitHub, of its top-level conversation comments and of its review bodies, so a new comment of any kind changes it; it also holds the number of unresolved threads, so a thread resolved on the host changes it too. When all of these match the last pass, skip it without further work; this keeps idle passes cheap. With an opt-in on, the fingerprint also holds the CI and policy state, and whether the branch is behind, so a pull request that just turned green or fell behind is not skipped, and, for a pull request a done run owns, the ids of the run's waiting Findings, read with `jidoka run inspect <id> --json` on every pass (see "Waiting comments"), so a merge held for one goes ahead once the user deals with it. A change in only the run's status, `agent` verdict or blocking reason does not skip the pull request, but it does no other work: it only decides whether the note in "Either way" is given again. A change of stage gets the full handling. Save the record when the pull request's pass ends, also after a failed rebase, verification or merge, so the rules below that wait for a new head commit or base still hold. Drop it instead in two cases, so the next pass handles the pull request in full: the ownership lookup failed, or a Finding hand-off was left incomplete because a `jidoka run update` failed (one Jidoka refused counts as done).
 4. For each remaining pull request: one an unfinished run owns, or whose ownership could not be checked, gets only what "Pull requests a Jidoka run owns" says. For the others, in the worktree: resolve conflicts first (so fixes land on the rebased branch), then handle comments, then update a behind branch (update opt-in), then merge (merge opt-in). One a done run owns follows these steps with the changes in "A done run".
 5. Report the pass (see "Report").
 
@@ -51,10 +51,11 @@ Act only when the host reports a conflict; a branch that is merely behind its ba
 
 ## Opt-ins
 
-Two chores are off by default and run only when the user asked for them when starting the watch, in their own words ("also merge them", "keep my branches up to date"). They are independent: either, both or neither. They stay as chosen for every later pass. State which are on in the first report, and never switch one on yourself. Merging is one-way, which is why it is opt-in.
+Three chores are off by default and run only when the user asked for them when starting the watch, in their own words ("also merge them", "keep my branches up to date", "continue stopped runs", "restart runs that stopped"). They are independent: any combination, or none. They stay as chosen for every later pass. State all three and which are on in the first report, and never switch one on yourself. Merging is one-way, which is why it is opt-in.
 
 - **Update branches**: merge the base into a pull request that is behind it (see "Update behind branches").
 - **Merge**: squash-merge a pull request that is ready (see "Merge").
+- **Continue stopped runs**: start a fresh agent that continues a stopped Jidoka run holding review Findings (see "Continue a stopped run"). It spends the user's tokens unattended, and a run that looks stopped may have a session the user left open, which is why it is opt-in.
 
 ## Pull requests a Jidoka run owns
 
@@ -113,16 +114,41 @@ A comment that deserves a fix on a done run's pull request is **waiting** until 
 
 ### Either way
 
-Never run a Jidoka stage, Rework or `jidoka run` command other than `find`, `inspect` and `update --finding` yourself: `jidoka run resume` only changes the status and starts no agent, and `jidoka run rework` needs the Finish stage's decision between a wording change and a behavior change.
+Never run a Jidoka stage, Rework or `jidoka run` command other than `find`, `inspect` and `update --finding` yourself: `jidoka run resume` only changes the status and starts no agent, and `jidoka run rework` needs the Finish stage's decision between a wording change and a behavior change. The only way the watch gets a run continued is the fresh agent in "Continue a stopped run", and only with that opt-in on.
 
 When comments were handed to a run and their Findings are open, newly recorded or not, report the run id and the Findings, and add a note by the run's `agent` verdict:
 
 - `active`, or compacting its context: nothing is needed from the user; the agent will pick the Findings up.
-- `stopped` by one of those pause reasons, or a done run (`none`): the user should continue that run in their agent; its Finish stage decides how the follow-up is built and checked.
+- `stopped` by one of those pause reasons, or a done run (`none`): the user should continue that run in their agent; its Finish stage decides how the follow-up is built and checked. With the continue opt-in on and the run eligible, the watch starts that agent itself; without the opt-in, say once per watch, after the first such note, that the watch does not continue runs itself and that restarting it with a request to continue stopped runs switches that on.
 - `stopped` for any other reason: the run waits for the user's decision; quote the reason.
 - `unknown`: Jidoka cannot tell whether an agent is working; say so.
 
 Give each note once per run and set of open Findings, kept in the in-session record, and repeat it only when the open Findings change or the verdict moves the run to another of these four notes; a flip between `active` and compacting, for example, is not news. Keep the comments that need a new run and a held merge in the record too, and repeat them only when something new happened.
+
+### Continue a stopped run
+
+Continue-stopped-runs opt-in only. After the hand-off, on the same pass, start one fresh agent for each eligible run. A run is eligible when all of these hold:
+
+- it has at least one open Finding with a `review_comment` (`jidoka run inspect <id> --json`, field `findings`);
+- its `agent` verdict is `stopped` with a `blocking_reason` of "Agent stopped; it may need you" or "Usage limit reached", or it is `none` on a done run in mode `jidoka-full` or `jidoka-balanced`.
+
+Never continue a run whose verdict is `active`, compacting or `unknown`, one a block the agent set holds (it waits for the user's decision), one in mode `jidoka-fast` or `null`, or one already continued for the same open Findings with an unchanged verdict.
+
+Keep one continuation per run at a time. Record the run id, the Finding ids and the time started, and start no other until the verdict or the open Findings change. When the next pass shows the run stopped (or done) with the same open Findings, report it for the user instead of starting again.
+
+Start the agent like `jidoka-work-through-plan` starts a step: with the agent's sub-agent mechanism. When the agent has none, start a new non-interactive session of the same agent (Claude Code `claude -p`, Codex `codex exec`, Copilot CLI `copilot -p`) as a process with arguments, not through a shell string, so it works the same on Linux and Windows. Its working directory is the run's worktree, the `worktree` field of `jidoka run inspect <id> --json`, and it uses the same agent home as the watch (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `COPILOT_HOME`), so Jidoka finds its usage logs. Prefer the background when the agent supports it (a background sub-agent or background task), so other pull requests are not held up for a whole Rework; otherwise run it in the foreground and say so in the report.
+
+A new session counts for the run cleanly in Jidoka's token figures. A sub-agent's tokens count for the run too, but it shares the watch's session, so the run can also be charged some of the watch's own turns, and part of the continuation can count for no run while another watched run is active. Prefer the new session when exact figures matter.
+
+The agent's prompt, with the placeholders filled in:
+
+```text
+Continue Jidoka run <id> with the jidoka skill, from the run's own worktree <path>.
+The run has open review Findings <ids> from pull request <url>.
+Nobody is there to answer questions. When the run needs the user's decision (for example past the Rework cap), record it with `jidoka run block <id> --reason "<why>"` and stop; never guess.
+Do not merge unless the run's own workflow does.
+At the end, report the run's stage, status and the pull request's head commit.
+```
 
 ## Review comments
 
@@ -185,7 +211,7 @@ Repeat passes at the interval until a stop condition holds.
 
 ## Report
 
-After each pass, give the user a short report: one line per pull request that needed work, with what was rebased, updated, merged, fixed (thread and commit), declined (thread and the reply), comments a done run cannot take (run id, and that they need a new run), a merge held for waiting comments (which ones, and what releases them), left alone because its ownership could not be checked (with the error), and reported for their decision, plus anything that failed.
+After each pass, give the user a short report: one line per pull request that needed work, with what was rebased, updated, merged, fixed (thread and commit), declined (thread and the reply), comments a done run cannot take (run id, and that they need a new run), a run continued ("continued run <id> for Findings <ids>", in the background or the foreground), a run not continued ("not continued, because <reason>": the verdict is active or unknown, the run waits for your decision, it is Fast or has no mode, it was already continued for these Findings, or the opt-in is off), a merge held for waiting comments (which ones, and what releases them), left alone because its ownership could not be checked (with the error), and reported for their decision, plus anything that failed.
 
 For comments handed to a Jidoka run, give the run id and the comments recorded as Findings, and, on the passes "Either way" gives its note, say which of these cases it is:
 
