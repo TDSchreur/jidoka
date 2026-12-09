@@ -1,7 +1,9 @@
 //! The readable form of a run, for `jidoka run inspect`: everything a new session needs to continue it.
 
 use crate::routing::{ModelChoice, ModelRouting, model_matches};
-use crate::run::{Completion, Mode, Run, RunEventKind, RunStatus, Stage, TicketStatus};
+use crate::run::{
+    AgentLiveness, Completion, Mode, Run, RunEventKind, RunStatus, Stage, TicketStatus,
+};
 use crate::{
     timestamps,
     usage::{
@@ -585,11 +587,12 @@ fn render_reworks(run: &Run, out: &mut String) {
     }
 }
 
+/// The readable form of `run`, with `agent`: whether an agent is working on it.
 #[expect(
     clippy::too_many_lines,
     reason = "formats every section of the run report as one long string builder"
 )]
-pub(crate) fn render(run: &Run) -> String {
+pub(crate) fn render(run: &Run, agent: AgentLiveness) -> String {
     let mut out = format!("Run {}: {}\n", run.id, shown(&run.title));
     out.push_str(&format!(
         "{:<14}{} ({}){}\n",
@@ -602,6 +605,7 @@ pub(crate) fn render(run: &Run) -> String {
     if let Some(reason) = &run.blocking_reason {
         out.push_str(&field("Status reason", Some(reason)));
     }
+    out.push_str(&field("Agent", Some(agent.name())));
     if let Some(activity) = &run.activity {
         out.push_str(&field("Activity", Some(activity)));
     }
@@ -784,6 +788,7 @@ pub(crate) struct InspectCommand;
 /// What `run inspect` shows: the run, its plan path and its change group.
 pub(crate) struct Inspected {
     run: Run,
+    agent: AgentLiveness,
     plan: String,
     group: Option<String>,
 }
@@ -800,19 +805,32 @@ impl crate::cli::Command for InspectCommand {
     }
 
     fn run((id, _): &Self::Options) -> Result<Inspected, Box<dyn std::error::Error>> {
-        let run = crate::client::get_run(id)?;
+        let served = crate::client::get_served_run(id)?;
+        let agent = served.agent(crate::run::updated_now()?);
+        let run = served.run;
         let plan = crate::client::plan_path(id)?.to_string_lossy().into_owned();
         let group = crate::client::group_of_run(id)?;
-        Ok(Inspected { run, plan, group })
+        Ok(Inspected {
+            run,
+            agent,
+            plan,
+            group,
+        })
     }
 
     fn render(
         &(_, json): &Self::Options,
         inspected: Inspected,
     ) -> Result<crate::cli::Output, Box<dyn std::error::Error>> {
-        let Inspected { run, plan, group } = inspected;
+        let Inspected {
+            run,
+            agent,
+            plan,
+            group,
+        } = inspected;
         if json {
             let mut shown = serde_json::to_value(&run)?;
+            shown["agent"] = serde_json::to_value(agent)?;
             shown["plan"] = plan.into();
             if let Some(group) = &group {
                 shown["group"] = group.as_str().into();
@@ -827,7 +845,7 @@ impl crate::cli::Command for InspectCommand {
             }
             return Ok(crate::cli::Output::json(&shown)?);
         }
-        let mut text = render(&run);
+        let mut text = render(&run, agent);
         if let Some(group) = &group {
             text.push_str(&group_line(group));
         }
@@ -839,6 +857,11 @@ impl crate::cli::Command for InspectCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The readable form, for tests that do not look at the agent verdict.
+    fn render(run: &Run) -> String {
+        super::render(run, AgentLiveness::Unknown)
+    }
 
     fn run_with_summary(summary: &str) -> Run {
         serde_json::from_value(serde_json::json!({

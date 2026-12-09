@@ -18,14 +18,16 @@ use serde::Serialize;
 
 /// A run as the run list shows it, without inspecting Git.
 ///
-/// It adds the attention indication and the estimated cost of usage to the stored record.
+/// It adds the attention indication, whether this dashboard collects usage (`usage_collection`, which
+/// `run find` and `run inspect` need for their agent verdict) and the estimated cost of usage to the stored record.
 ///
 /// # Errors
 ///
 /// Fails when the record or its cost cannot be serialized.
-pub(super) fn summary(run: &Run) -> serde_json::Result<serde_json::Value> {
+pub(super) fn summary(run: &Run, usage_collection: bool) -> serde_json::Result<serde_json::Value> {
     let mut value = serde_json::to_value(run)?;
     value["needs_you"] = serde_json::Value::Bool(run.needs_you());
+    value["usage_collection"] = serde_json::Value::Bool(usage_collection);
     if let Some(usage) = &run.usage {
         value["usage"] = crate::usage::cost::usage_json(usage, crate::usage::cost::PRICES)?;
     }
@@ -41,7 +43,11 @@ pub(super) fn summary(run: &Run) -> serde_json::Result<serde_json::Value> {
 /// # Errors
 ///
 /// Fails when the projection cannot be serialized.
-pub(super) fn detail(run: &Run, git: &dyn Git) -> serde_json::Result<serde_json::Value> {
+pub(super) fn detail(
+    run: &Run,
+    git: &dyn Git,
+    usage_collection: bool,
+) -> serde_json::Result<serde_json::Value> {
     let assessment = gate::assess_local(run, git, AssessmentPurpose::Dashboard);
     let (checks, checks_unavailable) = match assessment.reviews {
         ReviewSelection::Selected { mode, selection } => (
@@ -57,7 +63,7 @@ pub(super) fn detail(run: &Run, git: &dyn Git) -> serde_json::Result<serde_json:
     };
     let recorded = RecordedSkips::of(run);
     serde_json::to_value(Detail {
-        run: summary(run)?,
+        run: summary(run, usage_collection)?,
         model_route: run.model_routing.as_ref().map(|routing| ModelRoute {
             agent: routing.agent,
             stages: inspect::route_entries(

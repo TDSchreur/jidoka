@@ -1,7 +1,7 @@
 use crate::{
     routing::ModelRouting,
     run::begin::{AgentSession, agent_homes},
-    run::{LifecycleRequest, NewRun, Run, UpdateRun, parse_update},
+    run::{AgentLiveness, LifecycleRequest, NewRun, Run, UpdateRun, parse_update},
     server::{CLI_TOKEN_HEADER, DashboardIdentity},
 };
 use std::{
@@ -153,6 +153,42 @@ pub(crate) fn fetch_run(server: &str, id: &str) -> Result<Run, Box<dyn std::erro
     Ok(serde_json::from_slice(&api_request(
         server,
         &format!("/api/runs/{id}"),
+        None,
+    )?)?)
+}
+
+/// A run as the dashboard serves it: the record, and whether that dashboard collects usage.
+#[derive(serde::Deserialize)]
+pub(crate) struct ServedRun {
+    #[serde(flatten)]
+    pub(crate) run: Run,
+    /// A dashboard that does not say reads as not collecting, so it never makes a run look active.
+    #[serde(default)]
+    pub(crate) usage_collection: bool,
+}
+
+impl ServedRun {
+    /// Whether an agent is working on the run, as of `now` (milliseconds since the Unix epoch).
+    pub(crate) fn agent(&self, now: u64) -> AgentLiveness {
+        self.run.agent_liveness(self.usage_collection, now)
+    }
+}
+
+/// Reads run `id` from the running dashboard, with whether it collects usage.
+pub(crate) fn get_served_run(id: &str) -> Result<ServedRun, Box<dyn std::error::Error>> {
+    check_run_id(id)?;
+    Ok(serde_json::from_slice(&api_request(
+        &address()?,
+        &format!("/api/runs/{id}"),
+        None,
+    )?)?)
+}
+
+/// Reads every run from the running dashboard, with whether it collects usage.
+pub(crate) fn get_served_runs() -> Result<Vec<ServedRun>, Box<dyn std::error::Error>> {
+    Ok(serde_json::from_slice(&api_request(
+        &address()?,
+        "/api/runs",
         None,
     )?)?)
 }
@@ -934,7 +970,10 @@ mod tests {
             .unwrap();
         // The run holds only the Codex entry as it was at the start, and a continued session sees the same.
         let run = fetch_run(&server.address, &id).unwrap();
-        assert!(crate::run::inspect::render(&run).contains("Model routing codex"));
+        assert!(
+            crate::run::inspect::render(&run, crate::run::AgentLiveness::Unknown)
+                .contains("Model routing codex")
+        );
         let routing = run.model_routing.unwrap();
         assert_eq!(routing.agent, Agent::Codex);
         assert_eq!(routing.stages[&Stage::Check].model, "gpt-6-astra");
@@ -1033,10 +1072,11 @@ mod tests {
         .unwrap();
         lifecycle(&server, &id, "block", &["--reason", "Need a decision"]);
         let run = fetch_run(&server.address, &id).unwrap();
-        let text = crate::run::inspect::render(&run);
+        let text = crate::run::inspect::render(&run, run.agent_liveness(false, 0));
         for expected in [
             "Stage         define (blocked)",
             "Status reason Need a decision",
+            "Agent         stopped",
             "Mode          jidoka-balanced",
             "Repository    /work/repo",
             "Worktree      /work/repo.worktrees/x",
