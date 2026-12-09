@@ -3,7 +3,7 @@
 The local workflow skills, one per workflow mode, live in the project skill discovery directory alongside [`jidoka-triage`](../.agents/skills/jidoka-triage/SKILL.md):
 
 - [`jidoka`](../.agents/skills/jidoka/SKILL.md) assesses the request and selects an execution workflow.
-- [`jidoka-full`](../.agents/skills/jidoka-full/SKILL.md) grills, writes a spec and tickets, uses [`jidoka-tdd`](jidoka-tdd/SKILL.md) (from upstream `tdd`) when project instructions allow test-first work, then runs a code review and a security review when risk or the user calls for one.
+- [`jidoka-full`](../.agents/skills/jidoka-full/SKILL.md) grills, writes a spec and tickets, uses [`jidoka-tdd`](jidoka-tdd/SKILL.md) (from upstream `tdd`) when project instructions allow test-first work, then runs a code review and a compatibility review, and a security review when risk or the user calls for one.
 - [`jidoka-balanced`](../.agents/skills/jidoka-balanced/SKILL.md) plans lightly with explicit acceptance criteria, builds with [`jidoka-implement-balanced`](jidoka-implement-balanced/SKILL.md) (implementation first, then behavior tests), and runs one initial code review and one compatibility review, checking Rework fixes in proportion to their scope and uncertainty; security review depends on boundary or sensitive data-flow risk or a user request.
 - [`jidoka-fast`](../.agents/skills/jidoka-fast/SKILL.md) plans lightly, builds without TDD using [`jidoka-implement-fast`](jidoka-implement-fast/SKILL.md), and skips the Check stage.
 
