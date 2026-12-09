@@ -34,6 +34,8 @@ BUNDLED_SKILL_PREFIXES = (
     b"skills/jidoka-setup-knowledge-repo/",
     b"skills/jidoka-cross-repo-change/",
     b"skills/jidoka-work-through-plan/",
+    b"skills/jidoka-pr-watch/",
+    b"skills/jidoka-pr-review/",
     b".agents/skills/jidoka/",
     b".agents/skills/jidoka-full/",
     b".agents/skills/jidoka-fast/",
