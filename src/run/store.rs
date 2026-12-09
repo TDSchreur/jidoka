@@ -370,7 +370,9 @@ impl RunStore {
     ) -> io::Result<Option<(Run, Vec<String>)>> {
         update.validate().map_err(io_invalid)?;
         // Review Findings alone are not the agent at work, so they leave a stopped agent's signal standing.
-        let stamp = if update.only_review_findings() {
+        // The caller of such an update is an observer, so its session and agent home are not recorded either.
+        let observer = update.only_review_findings();
+        let stamp = if observer {
             Stamp::Dashboard
         } else {
             Stamp::Agent
@@ -428,8 +430,10 @@ impl RunStore {
             if next.completion.is_some() {
                 next.check_finish_summary().map_err(io_invalid)?;
             }
-            next.record_sessions(update.sessions);
-            next.record_agent_homes(update.agent_homes);
+            if !observer {
+                next.record_sessions(update.sessions);
+                next.record_agent_homes(update.agent_homes);
+            }
             if matches!(source, UpdateSource::WorkspaceReady)
                 && next.block_source == Some(LifecycleSource::Workspace)
             {
@@ -1162,6 +1166,27 @@ mod tests {
     }
 
     #[test]
+    fn a_review_finding_does_not_record_the_observer_session_or_agent_home() {
+        let dir = TestDir::new();
+        let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
+        let id = finish_run_stamped_at_one(&store);
+        store.apply_pause(&id, Some(&STOPPED), false).unwrap();
+        let before = store.get(&id).unwrap().unwrap();
+        let home = dir.0.path().join("copilot-home");
+        let home = format!("copilot={}", home.display());
+
+        let mut options = REVIEW_FINDING.to_vec();
+        options.extend(["--session", "watch-session-1", "--agent-home", &home]);
+        let run = update(&store, &id, &options);
+        assert_eq!(run.agent_updated_at, Some(1));
+        assert_eq!(run.sessions, before.sessions);
+        assert_eq!(run.agent_homes, before.agent_homes);
+
+        store.apply_pause(&id, Some(&STOPPED), false).unwrap();
+        assert_eq!(store.get(&id).unwrap().unwrap().status, RunStatus::Blocked);
+    }
+
+    #[test]
     fn a_run_whose_agent_stopped_before_a_review_finding_is_still_blocked() {
         let dir = TestDir::new();
         let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
@@ -1187,6 +1212,14 @@ mod tests {
             let run = update(&store, &id, &options);
             assert!(run.agent_updated_at > Some(1), "{options:?}");
         }
+        // Another update records the caller's session.
+        let id = finish_run_stamped_at_one(&store);
+        let run = update(
+            &store,
+            &id,
+            &["--activity", "Fixing", "--session", "agent-session-1"],
+        );
+        assert!(run.sessions.contains(&"agent-session-1".to_string()));
     }
 }
 
