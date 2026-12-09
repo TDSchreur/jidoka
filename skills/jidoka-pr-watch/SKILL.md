@@ -69,14 +69,14 @@ jidoka run find --pr <url> --json
 
 Without that answer, ownership is unknown, and a run may still own the pull request. This happens when the `jidoka` command is not on `PATH`, or when it fails, for example because the Jidoka dashboard is not running. Then leave the pull request alone this pass: no commits, pushes, replies, resolved threads or merges. Report that its ownership could not be checked, with the error. When `jidoka` is not on `PATH`, say so once in the pass's report, not once per pull request.
 
-When a run owns it, the output gives the run's `id`, `stage`, `status` and `mode` (`null` when the run recorded none), and whether an agent is working on it: `agent` and `blocking_reason`. What happens next depends on whether the run is done.
+When a run owns it, the output gives the run's `id`, `stage`, `status` and `mode` (`null` when the run recorded none), and whether an agent is working on it: `agent`, `blocking_reason` and `pause`. What happens next depends on whether the run is done.
 
 Read `agent` as the verdict on the run's agent. Use it as given; do not compare timestamps, events or other fields yourself to work it out.
 
 - `active`: the run's agent is working and will see the Findings.
-- `stopped` with a `blocking_reason` of "Agent stopped; it may need you" or "Usage limit reached": the agent's session stopped.
-- `stopped` with "Context compaction in progress": the agent is compacting its context and goes on by itself. Treat it like `active`.
-- `stopped` with any other `blocking_reason`: the run waits for the user's decision. Report that reason.
+- `stopped` with a `pause` of `agent_stopped` or `usage_limit`: the agent's session stopped.
+- `stopped` with a `pause` of `compaction`: the agent is compacting its context and goes on by itself. Treat it like `active`.
+- `stopped` with a `pause` of `null`: the run waits for the user's decision. Report its `blocking_reason`.
 - `unknown`: Jidoka cannot tell. Report it as such and never assume either way.
 - `none`: the run is done.
 
@@ -119,8 +119,8 @@ Never run a Jidoka stage, Rework or `jidoka run` command other than `find`, `ins
 When comments were handed to a run and their Findings are open, newly recorded or not, report the run id and the Findings, and add a note by the run's `agent` verdict:
 
 - `active`, or compacting its context: nothing is needed from the user; the agent will pick the Findings up.
-- `stopped` by one of those pause reasons, or a done run (`none`): the user should continue that run in their agent; its Finish stage decides how the follow-up is built and checked. With the continue opt-in on and the run eligible, the watch starts that agent itself; without the opt-in, say once per watch, after the first such note, that the watch does not continue runs itself and that restarting it with a request to continue stopped runs switches that on.
-- `stopped` for any other reason: the run waits for the user's decision; quote the reason.
+- `stopped` with a `pause` of `agent_stopped` or `usage_limit`, or a done run (`none`): the user should continue that run in their agent; its Finish stage decides how the follow-up is built and checked. With the continue opt-in on and the run eligible, the watch starts that agent itself; without the opt-in, say once per watch, after the first such note, that the watch does not continue runs itself and that restarting it with a request to continue stopped runs switches that on.
+- `stopped` with a `pause` of `null`: the run waits for the user's decision; quote the `blocking_reason`.
 - `unknown`: Jidoka cannot tell whether an agent is working; say so.
 
 Give each note once per run and set of open Findings, kept in the in-session record, and repeat it only when the open Findings change or the verdict moves the run to another of these four notes; a flip between `active` and compacting, for example, is not news. Keep the comments that need a new run and a held merge in the record too, and repeat them only when something new happened.
@@ -130,7 +130,7 @@ Give each note once per run and set of open Findings, kept in the in-session rec
 Continue-stopped-runs opt-in only. After the hand-off, on the same pass, start one fresh agent for each eligible run. A run is eligible when all of these hold:
 
 - it has at least one open Finding with a `review_comment` (`jidoka run inspect <id> --json`, field `findings`);
-- its `agent` verdict is `stopped` with a `blocking_reason` of "Agent stopped; it may need you" or "Usage limit reached", or it is `none` on a done run in mode `jidoka-full` or `jidoka-balanced`.
+- its `agent` verdict is `stopped` with a `pause` of `agent_stopped` or `usage_limit`, or it is `none` on a done run in mode `jidoka-full` or `jidoka-balanced`.
 
 Never continue a run whose verdict is `active`, compacting or `unknown`, one a block the agent set holds (it waits for the user's decision), one in mode `jidoka-fast` or `null`, or one already continued for the same open Findings with an unchanged verdict.
 

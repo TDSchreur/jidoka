@@ -17,14 +17,17 @@ We decided that `run find` and `run inspect` report one derived field, `agent` (
 
 The CLI learns whether usage collection is on from the run list and run detail it already fetches: each run gains `usage_collection` (a boolean). A dashboard that does not send it reads as off, so a newer CLI never reports `active` against an older dashboard.
 
+A blocked run's reason alone does not say who set the block, and a reason written by the agent can read like a pause's. So `run find` and `run inspect` also report `pause`: `usage_limit`, `compaction` or `agent_stopped` when the dashboard blocked the run for that pause (the block is automatic and its reason is that pause's), and `null` otherwise, also for a run that is not blocked. Callers read `pause` and never match `blocking_reason` text, which is display text that may change. A legacy blocked run without a recorded block source reads its pause from the reason, as the dashboard does.
+
 ## Considered Options
 
 - **Let callers compare `agent_updated_at` or the run's events themselves.** Rejected: every caller would reimplement a rule that depends on the dashboard's internals (when it stamps activity, which blocks are automatic, when it watches a run), and would break when those change.
 - **Treat any `running` status as live.** Rejected: it is wrong whenever the dashboard does not read the agent's logs, which is exactly when a stopped agent goes unnoticed.
+- **Let callers match `blocking_reason` text to tell a stopped session from a decision.** Rejected: it ties every caller to wording the dashboard may change, and an agent can write the same words. The contract value `pause` replaces it.
 - **Store the verdict on the run.** Rejected: it depends on the dashboard's settings and the time, so a stored value would go stale.
 
 ## Consequences
 
-- `run find --json` gains `agent` and `blocking_reason` after `mode`, and `run inspect --json` gains `agent`; existing fields keep their order. Their text output shows the verdict.
+- `run find --json` gains `agent`, `blocking_reason` and `pause` after `mode`, and `run inspect --json` gains `agent` and `pause`; existing fields keep their order. Their text output shows the verdict.
 - `GET /api/runs` and `GET /api/runs/<id>` gain `usage_collection`.
 - A run that has been running for over seven days without an update reads as `unknown`, even when its agent works.

@@ -179,9 +179,18 @@ impl Run {
 
     /// Whether a blocked run may require a person's attention.
     pub(crate) fn needs_you(&self) -> bool {
-        self.status == RunStatus::Blocked
-            && !(self.automatically_blocked()
-                && self.blocking_reason.as_deref() == Some(PauseKind::Compaction.reason()))
+        self.status == RunStatus::Blocked && self.pause() != Some(PauseKind::Compaction)
+    }
+
+    /// The pause the dashboard blocked this run for: `None` for a run that is not blocked, and for a block
+    /// the agent or a person set, even when its reason reads like a pause's.
+    pub(crate) fn pause(&self) -> Option<PauseKind> {
+        if !self.automatically_blocked() {
+            return None;
+        }
+        self.blocking_reason
+            .as_deref()
+            .and_then(PauseKind::from_reason)
     }
 
     /// Whether an agent is working on this run. `usage_collection` says whether the dashboard collects
@@ -340,6 +349,7 @@ fn parse_rework(options: &[&str]) -> Result<LifecycleRequest, String> {
 mod tests {
     use super::{AgentLiveness, parse_lifecycle};
     use crate::run::Run;
+    use crate::usage::pauses::PauseKind;
 
     const NOW: u64 = 1_800_000_000_000;
 
@@ -357,6 +367,31 @@ mod tests {
 
     fn tracked() -> serde_json::Value {
         serde_json::json!({"status": "tracked", "collected_at": NOW})
+    }
+
+    #[test]
+    fn a_pause_block_reports_its_kind_but_an_agent_block_does_not() {
+        let blocked = |reason: &str, source: Option<&str>| {
+            let mut run = run("blocked", serde_json::Value::Null);
+            run.blocking_reason = Some(reason.into());
+            run.block_source = source.map(|s| serde_json::from_value(s.into()).unwrap());
+            run
+        };
+        let compaction = PauseKind::Compaction.reason();
+        assert_eq!(
+            blocked(compaction, Some("pause")).pause(),
+            Some(PauseKind::Compaction)
+        );
+        // A legacy run without a block source: the reason decides.
+        assert_eq!(
+            blocked(PauseKind::AgentStopped.reason(), None).pause(),
+            Some(PauseKind::AgentStopped)
+        );
+        assert_eq!(blocked("Needs a decision", None).pause(), None);
+        // The agent set this block, so its reason is not a pause.
+        assert_eq!(blocked(compaction, Some("agent")).pause(), None);
+        assert!(blocked(compaction, Some("agent")).needs_you());
+        assert_eq!(run("running", serde_json::Value::Null).pause(), None);
     }
 
     #[test]

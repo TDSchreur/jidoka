@@ -4,6 +4,7 @@ use crate::cli::{Output, usage_error};
 use crate::client::ServedRun;
 use crate::run::inspect::{shown, status_name};
 use crate::run::{AgentLiveness, Mode, RunStatus, Stage};
+use crate::usage::pauses::PauseKind;
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 
@@ -23,6 +24,8 @@ pub(crate) struct Owner {
     agent: AgentLiveness,
     /// Why the run is blocked; `null` when it is not.
     blocking_reason: Option<String>,
+    /// The pause the dashboard blocked the run for; `null` when it is not blocked by one (ADR-0045).
+    pause: Option<PauseKind>,
 }
 
 /// What `run find --json` prints: `found` tells a found run from none.
@@ -77,6 +80,9 @@ impl crate::cli::Command for FindCommand {
                 if let Some(reason) = &owner.blocking_reason {
                     text.push_str(&format!("  Blocked: {}\n", shown(reason)));
                 }
+                if let Some(pause) = owner.pause {
+                    text.push_str(&format!("  Pause: {}\n", pause.name()));
+                }
                 text
             }
             None => "No run owns this pull request.\n".to_string(),
@@ -104,6 +110,7 @@ fn owner(runs: Vec<ServedRun>, url: &str, now: u64) -> Option<Owner> {
         .max_by_key(|served| (served.run.status != RunStatus::Done, served.run.updated_at))?;
     let agent = served.agent(now);
     let run = served.run;
+    let pause = run.pause();
     Some(Owner {
         id: run.id,
         title: run.title,
@@ -112,6 +119,7 @@ fn owner(runs: Vec<ServedRun>, url: &str, now: u64) -> Option<Owner> {
         mode: run.mode,
         agent,
         blocking_reason: run.blocking_reason,
+        pause,
     })
 }
 

@@ -633,6 +633,9 @@ pub(crate) fn render(run: &Run, agent: AgentLiveness) -> String {
     if let Some(reason) = &run.blocking_reason {
         out.push_str(&field("Status reason", Some(reason)));
     }
+    if let Some(pause) = run.pause() {
+        out.push_str(&field("Pause", Some(pause.name())));
+    }
     out.push_str(&field("Agent", Some(agent.name())));
     if let Some(activity) = &run.activity {
         out.push_str(&field("Activity", Some(activity)));
@@ -842,6 +845,7 @@ impl crate::cli::Command for InspectCommand {
         if json {
             let mut shown = serde_json::to_value(&run)?;
             shown["agent"] = serde_json::to_value(agent)?;
+            shown["pause"] = serde_json::to_value(run.pause())?;
             shown["plan"] = plan.into();
             if let Some(group) = &group {
                 shown["group"] = group.as_str().into();
@@ -908,6 +912,23 @@ mod tests {
         );
         assert!(text.contains("idle 17 min"), "{text}");
         assert!(!render(&run_with_summary("x")).contains("Pauses"));
+    }
+
+    #[test]
+    fn a_pause_block_shows_its_kind_but_an_agent_block_does_not() {
+        let mut run = run_with_summary("x");
+        run.status = crate::run::RunStatus::Blocked;
+        run.blocking_reason = Some("Agent stopped; it may need you".into());
+        run.block_source = Some(serde_json::from_value("pause".into()).unwrap());
+        let text = render(&run);
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with("Pause") && line.ends_with("agent_stopped")),
+            "{text}"
+        );
+
+        run.block_source = Some(serde_json::from_value("agent".into()).unwrap());
+        assert!(!render(&run).contains("Pause"), "{}", render(&run));
     }
 
     fn routed_run() -> Run {
