@@ -119,13 +119,17 @@ When the change edits agent skills, include a `**Skill check:**` line taken from
 
 Describe whether it's a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions are one-way doors.
 
-A change with approved breaking changes to a public contract (a route, schema, CLI flag, config key, file format, event or exported API that callers outside the repository rely on), named in the spec's Compatibility section or reported by a compatibility review, is a one-way door: callers move once the change ships. List each break under the door, with what callers must do:
+Approved breaking changes make the door one-way, because callers move once the change ships. They are breaks of a public contract (a route, schema, CLI flag, config key, file format, event or exported API that callers outside the repository rely on) that the spec's Compatibility section names or a compatibility review reported.
+
+List each break under the door, with what callers must do:
 
 ```markdown
 - **Breaking:** `GET /orders` is renamed to `GET /purchase-orders`. Callers must switch to the new path; the old one returns 404.
 ```
 
-When a compatibility review ran and found no public contract change, write the single line `No public contract changed.` instead. Say nothing about contracts when no compatibility review ran and the spec names no break.
+When a compatibility review ran and found no public contract change, write the single line `No public contract changed.` instead.
+
+Otherwise leave contracts out.
 
 The blast radius is the potential impact or scope of the changes introduced by this PR. Consider all possibilities. Examples are layout shift, breakages for consumers, mobile responsiveness, etc.
 
