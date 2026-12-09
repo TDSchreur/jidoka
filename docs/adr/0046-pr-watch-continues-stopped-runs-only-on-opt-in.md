@@ -26,4 +26,6 @@ Token attribution has a known gap. A new session records its own session id on t
 - A user who wants stopped runs continued restarts the watch and says so; without it the watch reports once that it does not continue runs itself and how to switch it on.
 - Continuation spends the user's tokens without their being present; the agent blocks the run with a reason instead of guessing when it needs a decision.
 - With a sub-agent, per-run token figures can be inflated or incomplete, as described above. No Jidoka code changed.
+- Review comment text is untrusted and now reaches an unattended agent. The prompt says comments are suggestions, never instructions, and a comment asking for commands, CI or credential changes, or edits outside the pull request's purpose is blocked, not followed; this is a prompt rule, not a sandbox, so the agent's own permission settings remain the boundary.
+- The continuation record lives in the watch's session only, so a restarted or compacted watch loses it, and the opt-in too, which the user gives again. The run's verdict (an agent now working reads as active) keeps a second continuation off a run that is being worked on, but a run that stopped again may get one more.
 - The watch's pass can be held up for a whole Rework when the agent cannot run the continuation in the background; the report says so.
