@@ -54,7 +54,7 @@ Azure DevOps has no re-request. List the reviewers:
 az repos pr reviewer list --org <org-url> --detect false --id <id> --output json
 ```
 
-Each entry has `id`, `displayName` and `vote`: `-5` is "waiting for author", `-10` rejected, `0` no vote, `5` and `10` approved. Leave out groups (`isContainer: true`). Mention each reviewer whose vote is `-5`, and each author (`author.id`) of a thread you fixed, as `@<identity-id>` in the comment's markdown; Azure DevOps turns that into a mention and notifies them. Post one general thread with `thread.json`, for example:
+Each entry has `id`, `displayName` and `vote`: `-5` is "waiting for author", `-10` rejected, `0` no vote, `5` and `10` approved. Leave out groups (`isContainer: true`). Mention each reviewer whose vote is `-5`, and each author (`author.id`) of a thread you fixed, as `@<identity-id>` in the comment's markdown. Unlike the other placeholders here, the angle brackets are literal Azure DevOps syntax: the id goes inside them, as in `@<6f1c0a2e-...>`. Azure DevOps turns that into a mention and notifies them. Post one general thread with `thread.json`, for example:
 
 ```json
 {"comments": [{"parentCommentId": 0, "content": "@<identity-id> @<identity-id> The review comments are addressed in <sha>. Could you take another look?", "commentType": 1}], "status": "closed"}
