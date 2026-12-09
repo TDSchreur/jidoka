@@ -55,7 +55,7 @@ The sub-agent prompt should include:
 > `<file>:<line> | <contract kind and name> | <what changed> | breaking: yes/no | approved: yes/no/no spec`
 > (`approved` is `-` when `breaking` is `no`). Put the breaking ones first, then the non-breaking changes, including added contracts, in a short separate list so the reader sees what was touched. When no public contract changed, report exactly "No public contract changed." Give each finding once, briefly, without preamble.
 
-When the caller gave no model and the diff is small, or the host cannot start a sub-agent, run the brief yourself in this session; when the caller did give a model, report "model routing not applied: no sub-agent available".
+When the caller gave no model and the diff is small, or the host cannot start a sub-agent, read [contract-kinds.md](references/contract-kinds.md) and run the brief yourself in this session; when the caller did give a model, report "model routing not applied: no sub-agent available".
 
 ### 4. Report
 
@@ -66,6 +66,5 @@ Present the sub-agent's report under these headings:
 
 Internal code is not a contract: drop every line about a function, module or type that nothing outside the repository uses, even "for completeness", and leave out a heading with nothing under it. When nothing is left, report "No public contract changed."
 
-Or the single line "No public contract changed."
 
 End with a one-line summary: the number of unapproved breaks, approved breaks and other contract changes, and whether a spec was used.
