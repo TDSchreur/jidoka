@@ -56,6 +56,19 @@ Do not include specific file paths or code snippets, because they go out of date
 
 Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it within the relevant decision and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
 
+## Compatibility
+
+Always include this section. List the public contracts this change adds, changes or removes, by kind and name, for example "HTTP route GET /orders/{id}", "CLI flag --force" or "config key timeout". A public contract is anything outside the repository relies on: routes, schemas, CLI commands, flags, output and exit codes, config keys, environment variables, file formats, events and exported APIs.
+
+If no public contract is touched, write "No public contracts touched." and "Breaking changes: none".
+
+End with one of:
+
+- `Breaking changes: none` (the default): every existing caller keeps working, so a renamed contract keeps its old name working too
+- one bullet per approved break: what changes, why, and what callers must do
+
+Write an approved break only when the user explicitly agreed to that break in the conversation or the spec; asking for a rename is not agreeing to drop the old name. If the change seems to need a break nobody approved, write "Breaking changes: none" and name the conflict as an open question in Further Notes.
+
 ## Testing Decisions
 
 A list of testing decisions that were made. Include:
