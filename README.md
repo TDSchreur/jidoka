@@ -96,6 +96,7 @@ Run `jidoka --help` for every command.
 | [`/jidoka-awesome-copilot`](skills/jidoka-awesome-copilot/SKILL.md) | Adds skills and instructions from [github/awesome-copilot](https://github.com/github/awesome-copilot) to a project, adapted to its layout, for Codex, Claude and Copilot. Also updates or removes them. |
 | [`/jidoka-run-report <run-id>`](skills/jidoka-run-report/SKILL.md) | Checks a run for Jidoka bugs and token waste and files an issue in the Jidoka repository after you approve it. |
 | [`/jidoka-code-review <ref>`](skills/jidoka-code-review/SKILL.md) | Reviews changes since a commit or branch against the project's standards and the originating spec. |
+| [`/jidoka-compat-review <ref>`](skills/jidoka-compat-review/SKILL.md) | Reviews changes since a commit or branch for breaking changes to public contracts (routes, CLI flags, config keys, formats, exported APIs), and checks each break against the spec. |
 | [`/jidoka-security-review`](skills/jidoka-security-review/SKILL.md) | Scans a path, commit range or the whole project for vulnerabilities. |
 | [`/jidoka-grilling`](skills/jidoka-grilling/SKILL.md) | Stress-tests a plan or decision with pointed questions. |
 | [`/jidoka-grill-with-docs`](skills/jidoka-grill-with-docs/SKILL.md) | Same interview, and records glossary terms and ADRs as decisions land. |

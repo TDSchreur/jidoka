@@ -1,0 +1,3 @@
+interface:
+  display_name: "Compatibility Review"
+  short_description: "Find breaking changes in a diff"
