@@ -46,10 +46,12 @@ mod tickets;
 // The commands that move a Run through its Stages, in the order a Run meets them: `begin` creates it with its
 // worktree, `next` prints the current Stage's instructions, `gate` records gates and advances, `check` compares
 // the record with the repository, `inspect` shows it, `find` names the run that owns a pull request, and `cleanup`
-// removes the worktree once it is done.
+// removes the worktree once it is done. `compat` runs the project's contract-diff command for the compatibility
+// Review.
 pub(crate) mod begin;
 pub(crate) mod check;
 pub(crate) mod cleanup;
+pub(crate) mod compat;
 pub(crate) mod find;
 pub(crate) mod gate;
 pub(crate) mod inspect;

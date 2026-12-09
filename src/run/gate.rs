@@ -27,6 +27,7 @@ pub(crate) use local::{
 };
 pub(crate) use request::{AdvanceCommand, AdvanceRequest, GateCommand, Record};
 pub(crate) use review_selection::ReviewSelection;
+pub(crate) use verify::{TAIL_LINES, shortened};
 
 use crate::{
     git::Git,

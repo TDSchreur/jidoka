@@ -86,7 +86,7 @@ pub(crate) fn verify_and_record(
         worktree.display(),
         log.display()
     );
-    let outcome = match verification::run(command, worktree, &log, config.timeout()) {
+    let outcome = match verification::run(command, worktree, &log, config.timeout(), &[]) {
         Ok(outcome) => outcome,
         Err(RunError::Failed(message)) => return Err(message),
         Err(RunError::Interrupted) => {
@@ -165,14 +165,19 @@ fn shown_command(command: &[String], log: &Path) -> Result<String, String> {
                 log.display()
             )
         })?;
+    Ok(shortened(text, budget))
+}
+
+/// `text` when it fits in `budget` bytes, else cut at a character boundary and ended with "…" to fit.
+pub(crate) fn shortened(text: String, budget: usize) -> String {
     if text.len() <= budget {
-        return Ok(text);
+        return text;
     }
     let mut end = budget.saturating_sub('…'.len_utf8());
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    Ok(format!("{}…", &text[..end]))
+    format!("{}…", &text[..end])
 }
 
 /// The recorded evidence, such as ``"`make check` exited 0 in 12.3s; log /data/logs/7/verified-1.log"``.

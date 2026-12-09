@@ -11,7 +11,7 @@ Scaffold the per-repo configuration that the engineering skills assume:
 - **Issue tracker**: where issues live (GitHub by default; Azure Boards and local markdown are the other two)
 - **Triage labels**: the strings used for the five canonical triage roles
 - **Domain docs**: where `GLOSSARY.md` and ADRs live, and the consumer rules for reading them
-- **Verification**: the project checks to run before merging, and the `.jidoka/jidoka.toml` that tells Jidoka which command its verification gates run
+- **Verification**: the project checks to run before merging, and the `.jidoka/jidoka.toml` that tells Jidoka which command its verification gates run and, when the project has a contract a tool can diff, which command its compatibility review runs
 
 The setup output is personal to the person who ran this skill: it goes into a `.jidoka/` folder at the repo root that is kept out of git through the clone's `.git/info/exclude`. Colleagues who do not use Jidoka see no Jidoka files in the repository. `GLOSSARY.md`, `docs/adr/` and the `## Commands` section stay in the repo as ordinary project documents.
 
@@ -29,7 +29,8 @@ Look at the current repo to understand its starting state. Read whatever exists;
 - `docs/adr/` and any `src/*/docs/adr/` directories
 - `.jidoka/`: does this skill's output already exist (`.jidoka/agents/`, `.jidoka/jidoka.toml`)? Does `.git/info/exclude` already list it? Resolve the clone's file with `git rev-parse --path-format=absolute --git-path info/exclude`.
 - **An older layout** that committed its output: `docs/agents/*.md`, a `jidoka.toml` at the repo root, an `## Agent skills` section in `AGENTS.md` or `CLAUDE.md`, and `.jidoka/` or `.scratch/` lines in `.gitignore`. [migrate-older-layout.md](./migrate-older-layout.md) migrates it (step 4).
-- `.jidoka/jidoka.toml`, or an older `jidoka.toml` at the repo root: does it already have a `[verify]` table?
+- `.jidoka/jidoka.toml`, or an older `jidoka.toml` at the repo root: does it already have a `[verify]` table, or a `[compat]` table?
+- Public contracts that have a deterministic diff tool: an OpenAPI file (such as `openapi.yaml`), a Rust library crate (a `src/lib.rs` or `[lib]` that other crates use), or `.proto` files built with `buf` (a `buf.yaml`).
 - `.scratch/`: a sign that a local-markdown issue tracker convention is already in use
 - Is the `jidoka-triage` skill installed? (a `jidoka-triage` skill folder alongside this one, or `jidoka-triage` in your available skills.) This decides whether Section B runs at all.
 - Verification instructions in agent instructions, contributing docs, build files and CI: which commands check formatting, linting, tests and other required checks? Distinguish quick checks from the full pre-merge verification.
@@ -91,12 +92,20 @@ Then offer to create `.jidoka/jidoka.toml`, recommending **yes**. When the file 
 
 Each command is an argument array, such as `["make", "check"]`, started directly without a shell, so `&&`, pipes and redirects do not work. When the verification is several commands, point it at the project's own script or task-runner target that runs them all; if there is none, ask before creating one. Optionally set `timeout-minutes` (default 30). Skip the file when the user has no verification command, and say that the verification gates will refuse until it exists.
 
+Offer a `[compat]` table only when exploration found such a contract; otherwise skip it without asking. `jidoka run compat` runs its `command` in the compatibility review, with every `{base}` replaced by the run's base commit (also in `JIDOKA_BASE_COMMIT`); exit 0 must mean no break. Propose the one that matches, with the real paths:
+
+- OpenAPI: `["oasdiff", "breaking", "--fail-on", "ERR", "{base}:openapi.yaml", "openapi.yaml"]`; without `--fail-on`, oasdiff exits 0 even on a break.
+- Rust library crate: `["cargo", "semver-checks", "--baseline-rev", "{base}"]`.
+- Protobuf with buf: `["buf", "breaking", "--against", ".git#ref={base}"]`. A run's linked worktree has a `.git` file, not a folder, so ask the user to try it once in a worktree and adjust it.
+
+Check that the tool is installed (`--version`). When it is not, say how to install it and ask; never install a tool without asking. Add `windows-command` only when the command differs on Windows. Skip the table when the user declines.
+
 ### 3. Confirm and edit
 
 Show the user a draft of:
 
 - The agreed `## Commands` section or changes to it, if any
-- The `.jidoka/jidoka.toml` `[verify]` table, or the changes to an existing one, if the user agreed to it
+- The `.jidoka/jidoka.toml` `[verify]` table and, when offered, the `[compat]` table, or the changes to existing ones, if the user agreed to them
 - The contents of `.jidoka/agents/issue-tracker.md`, `.jidoka/agents/domain.md`, and `.jidoka/agents/triage-labels.md` (the last only when `jidoka-triage` is installed)
 - When step 4 applies, the list of moves and removals it will make
 
@@ -124,9 +133,12 @@ Write the agreed `.jidoka/jidoka.toml`, or apply only the agreed changes to an e
 [verify]
 command = ["make", "check"]
 ticket = ["make", "check-quick"]
+
+[compat]
+command = ["oasdiff", "breaking", "--fail-on", "ERR", "{base}:openapi.yaml", "openapi.yaml"]
 ```
 
-The file holds only the `[verify]` table, and Jidoka refuses unknown keys. It is never committed: Jidoka reads it from the main checkout, because a run's worktree does not receive ignored files.
+The file holds only the `[verify]` table and the optional `[compat]` table, and Jidoka refuses unknown keys. It is never committed: Jidoka reads it from the main checkout, because a run's worktree does not receive ignored files.
 
 **Keep `.jidoka/` out of git.** Find the clone's exclude file with `git rev-parse --path-format=absolute --git-path info/exclude` (every worktree of the clone shares it) and add the line `/.jidoka/` when no line already ignores it (`.jidoka`, `/.jidoka` and `.jidoka/` count alike), creating the file and its folder if needed. Never put it in the project's `.gitignore`: that file is shared with colleagues who do not use Jidoka. `jidoka run begin` also adds `.scratch/` to the exclude file when a run starts, so setup does not. Check with `git status --short` that nothing under `.jidoka/` is listed.
 

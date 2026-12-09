@@ -1,5 +1,6 @@
-//! The project's verification command: read from `.jidoka/jidoka.toml` in the main checkout (never committed) and run without a shell, with its
-//! output in a log file and a timeout. Interrupting Jidoka while it runs stops the command too.
+//! The project's verification and compatibility commands: read from `.jidoka/jidoka.toml` in the main checkout (never
+//! committed) and run without a shell, with their output in a log file and a timeout. Interrupting Jidoka while one runs
+//! stops it too.
 
 use crate::program::{program_in, program_on_path};
 use serde::Deserialize;
@@ -17,12 +18,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The file in the main checkout that names the verification command. `.jidoka/` is kept out of git, so
+/// The file in the main checkout that names the verification and compatibility commands. `.jidoka/` is kept out of git, so
 /// linked worktrees do not have it: read it from the checkout the run belongs to.
 pub(crate) const CONFIG_FILE: &str = ".jidoka/jidoka.toml";
 
-/// How long verification may run when `timeout-minutes` is not set: long enough for a full build and test
-/// run, short enough that a hanging command does not block a run for hours.
+/// How long verification may run when `timeout-minutes` is not set, and how long the compatibility command
+/// may run: long enough for a full build and test run, short enough that a hanging command does not block a
+/// run for hours.
 const DEFAULT_TIMEOUT_MINUTES: u64 = 30;
 
 /// How often the runner checks whether the command has finished. Short enough that a fast command is not
@@ -40,7 +42,11 @@ command = ["make", "check"]                # required: the full verification
 ticket = ["make", "check-quick"]           # optional: per ticket; falls back to command
 timeout-minutes = 30                       # optional: default 30
 windows-command = ["pwsh", "-File", "check.ps1"]   # optional: falls back to command
-windows-ticket = ["pwsh", "-File", "check.ps1", "-Quick"]  # optional: falls back to windows-command, ticket, command"#;
+windows-ticket = ["pwsh", "-File", "check.ps1", "-Quick"]  # optional: falls back to windows-command, ticket, command
+
+[compat]                                   # optional: what `jidoka run compat` runs
+command = ["cargo", "semver-checks", "--baseline-rev", "{base}"]   # required in [compat]; {base} is the base commit
+windows-command = ["pwsh", "-File", "compat.ps1", "{base}"]   # optional: falls back to command"#;
 
 /// Which verification to run: the full one, or the quicker one for a single ticket.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,10 +94,45 @@ impl VerifyConfig {
     }
 }
 
+/// The `[compat]` settings of a project: the contract-diff command, checked to name a program.
+#[derive(Debug)]
+pub(crate) struct CompatConfig {
+    command: Vec<String>,
+    windows_command: Option<Vec<String>>,
+}
+
+impl CompatConfig {
+    /// The command to run on this platform, with `{base}` still in it.
+    pub(crate) fn command(&self) -> &[String] {
+        self.command_for(cfg!(windows))
+    }
+
+    /// The command on Windows or Linux: `windows-command` on Windows when set, else `command`.
+    fn command_for(&self, windows: bool) -> &[String] {
+        match &self.windows_command {
+            Some(command) if windows => command,
+            _ => &self.command,
+        }
+    }
+
+    /// How long the command may run before it is stopped.
+    pub(crate) fn timeout(&self) -> Duration {
+        Duration::from_secs(DEFAULT_TIMEOUT_MINUTES * 60)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
     verify: Option<VerifySection>,
+    compat: Option<CompatSection>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct CompatSection {
+    command: Vec<String>,
+    windows_command: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -132,8 +173,7 @@ pub(crate) fn read_config(dir: &Path) -> Result<VerifyConfig, String> {
 ///
 /// The same as [`read_config`], apart from the file being missing or unreadable.
 pub(crate) fn parse_config(text: &str, path: &Path) -> Result<VerifyConfig, String> {
-    let file: ConfigFile = toml::from_str(text)
-        .map_err(|error| format!("{} is not valid: {error}\n{EXPECTED_SHAPE}", path.display()))?;
+    let file = parse_file(text, path)?;
     let Some(VerifySection {
         command: Some(command),
         ticket,
@@ -154,14 +194,7 @@ pub(crate) fn parse_config(text: &str, path: &Path) -> Result<VerifyConfig, Stri
         ("windows-command", windows_command.as_ref()),
         ("windows-ticket", windows_ticket.as_ref()),
     ];
-    for (key, value) in named {
-        if value.is_some_and(|argv| argv.first().is_none_or(String::is_empty)) {
-            return Err(format!(
-                "`[verify] {key}` in {} must name a program and its arguments, such as [\"make\", \"check\"]",
-                path.display()
-            ));
-        }
-    }
+    check_programs("verify", &named, path)?;
     let minutes = timeout_minutes.unwrap_or(DEFAULT_TIMEOUT_MINUTES);
     if minutes == 0 {
         return Err(format!(
@@ -176,6 +209,69 @@ pub(crate) fn parse_config(text: &str, path: &Path) -> Result<VerifyConfig, Stri
         windows_ticket,
         timeout: Duration::from_secs(minutes.saturating_mul(60)),
     })
+}
+
+/// Reads the `[compat]` settings from `.jidoka/jidoka.toml` in `dir`, the main checkout; `None` when the file
+/// or the table is missing. `[verify]` is not needed.
+///
+/// # Errors
+///
+/// Returns a message when the file cannot be read or parsed, has unknown keys, or a `[compat]` command is
+/// empty.
+pub(crate) fn read_compat_config(dir: &Path) -> Result<Option<CompatConfig>, String> {
+    let path = dir.join(CONFIG_FILE);
+    match fs::read_to_string(&path) {
+        Ok(text) => parse_compat_config(&text, &path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{} could not be read: {error}", path.display())),
+    }
+}
+
+/// Reads the `[compat]` settings from `text`, the contents of the file at `path`.
+///
+/// # Errors
+///
+/// The same as [`read_compat_config`], apart from the file being unreadable.
+pub(crate) fn parse_compat_config(text: &str, path: &Path) -> Result<Option<CompatConfig>, String> {
+    let Some(CompatSection {
+        command,
+        windows_command,
+    }) = parse_file(text, path)?.compat
+    else {
+        return Ok(None);
+    };
+    let named = [
+        ("command", Some(&command)),
+        ("windows-command", windows_command.as_ref()),
+    ];
+    check_programs("compat", &named, path)?;
+    Ok(Some(CompatConfig {
+        command,
+        windows_command,
+    }))
+}
+
+/// The whole file, with only its syntax and keys checked.
+fn parse_file(text: &str, path: &Path) -> Result<ConfigFile, String> {
+    toml::from_str(text)
+        .map_err(|error| format!("{} is not valid: {error}\n{EXPECTED_SHAPE}", path.display()))
+}
+
+/// Refuses a command of `[table]` that names no program, such as `[]` or `[""]`.
+fn check_programs(
+    table: &str,
+    named: &[(&str, Option<&Vec<String>>)],
+    path: &Path,
+) -> Result<(), String> {
+    for (key, value) in named {
+        if value.is_some_and(|argv| argv.first().is_none_or(String::is_empty)) {
+            return Err(format!(
+                "`[{table}] {key}` in {} must name a program and its arguments, such as [\"make\", \"check\"]",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// How a verification command ended.
@@ -200,8 +296,9 @@ pub(crate) enum RunError {
     Failed(String),
 }
 
-/// Runs `command` (program and arguments, no shell) in `working_dir` with stdin closed, writing stdout and
-/// stderr to the new file `log_path`, and stops it, with the programs it started, after `timeout`.
+/// Runs `command` (program and arguments, no shell) in `working_dir` with stdin closed and the variables
+/// `env` added to its environment, writing stdout and stderr to the new file `log_path`, and stops it, with
+/// the programs it started, after `timeout`.
 ///
 /// When Jidoka is interrupted meanwhile, the command and the programs it started are stopped as well.
 ///
@@ -215,6 +312,7 @@ pub(crate) fn run(
     working_dir: &Path,
     log_path: &Path,
     timeout: Duration,
+    env: &[(&str, &str)],
 ) -> Result<Outcome, RunError> {
     let Some((program, args)) = command.split_first() else {
         return Err(RunError::Failed("the verification command is empty".into()));
@@ -223,7 +321,7 @@ pub(crate) fn run(
     INTERRUPTED.store(false, Ordering::SeqCst);
     COMMAND_RUNS.store(true, Ordering::SeqCst);
     let started = Instant::now();
-    let ended = start(program, args, working_dir, log_path).and_then(|mut child| {
+    let ended = start(program, args, working_dir, log_path, env).and_then(|mut child| {
         wait(&mut child, timeout, &INTERRUPTED)
             .map_err(|error| format!("waiting for `{program}` failed: {error}"))
     });
@@ -273,13 +371,15 @@ fn handle_interrupts() -> Result<(), String> {
         .clone()
 }
 
-/// Starts `program` with `args` in `working_dir` with stdin closed and stdout and stderr going to the new
-/// file `log_path`. On Linux it gets its own process group; see [`start_in_own_group`].
+/// Starts `program` with `args` in `working_dir` with stdin closed, `env` added to its environment and stdout
+/// and stderr going to the new file `log_path`. On Linux it gets its own process group; see
+/// [`start_in_own_group`].
 fn start(
     program: &str,
     args: &[String],
     working_dir: &Path,
     log_path: &Path,
+    env: &[(&str, &str)],
 ) -> Result<Child, String> {
     let log = create_log(log_path)
         .map_err(|error| format!("{} could not be created: {error}", log_path.display()))?;
@@ -289,6 +389,7 @@ fn start(
     let mut command = Command::new(resolve_program(program, working_dir));
     command
         .args(args)
+        .envs(env.iter().copied())
         .current_dir(working_dir)
         .stdin(Stdio::null())
         .stdout(log)

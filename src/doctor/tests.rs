@@ -119,7 +119,13 @@ fn agent<'a>(report: &'a Report, id: &str) -> &'a AgentReport {
 fn a_ready_project_with_one_usable_agent_passes() {
     let report = World::ready().with_agent(Agent::Claude).report(None);
     assert!(report.ok, "{}", render(&report));
-    assert!(report.project.iter().all(Check::passed));
+    // The optional contract-diff command is not configured, which skips its check.
+    let (compat, others): (Vec<&Check>, Vec<&Check>) = report
+        .project
+        .iter()
+        .partition(|check| check.id == "compat-command");
+    assert!(others.into_iter().all(Check::passed));
+    assert_eq!(compat[0].status, Status::Skipped);
     assert!(agent(&report, "claude").usable);
     assert!(!agent(&report, "codex").usable);
     assert!(
@@ -148,6 +154,36 @@ fn a_missing_or_wrong_verify_command_warns_with_the_fix_but_does_not_block() {
         assert_eq!(check.status, Status::Warning, "{contents:?}");
         assert!(check.fix.as_deref().unwrap().contains("[verify]"));
         assert!(report.ok, "{}", render(&report));
+    }
+}
+
+#[test]
+fn a_compat_command_is_optional_and_a_wrong_one_warns_without_blocking() {
+    let world = World::ready().with_agent(Agent::Claude);
+    let report = world.report(None);
+    assert_eq!(
+        project_check(&report, "compat-command").status,
+        Status::Skipped
+    );
+    let path = world.project.path().join(".jidoka/jidoka.toml");
+    let verify = fs::read_to_string(&path).unwrap();
+    for (compat, status) in [
+        ("command = [\"oasdiff\", \"{base}:api.yaml\"]", Status::Pass),
+        ("command = []", Status::Warning),
+    ] {
+        fs::write(&path, format!("{verify}\n[compat]\n{compat}\n")).unwrap();
+        let report = world.report(None);
+        let check = project_check(&report, "compat-command");
+        assert_eq!(check.status, status, "{compat}: {}", check.message);
+        match status {
+            Status::Pass => assert!(check.message.contains("`oasdiff {base}:api.yaml`")),
+            _ => assert!(check.fix.as_deref().unwrap().contains("[compat]")),
+        }
+        assert!(report.ok, "{}", render(&report));
+        assert_eq!(
+            project_check(&report, "verify-command").status,
+            Status::Pass
+        );
     }
 }
 
