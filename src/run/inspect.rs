@@ -377,28 +377,26 @@ fn aggregate_verdict(
                 false,
             )
         }
-    } else if partial {
+    } else {
+        unrelated_models_verdict(&unexpected, partial)
+    }
+}
+
+/// The verdict for subagents on models the request does not list; partial usage cannot prove a mismatch.
+fn unrelated_models_verdict(unexpected: &[&str], partial: bool) -> (String, bool) {
+    let models = unexpected
+        .iter()
+        .map(|model| shown(model))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if partial {
         (
-            format!(
-                "unrelated model {} observed (usage is partial)",
-                unexpected
-                    .into_iter()
-                    .map(shown)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            format!("unrelated model {models} observed (usage is partial)"),
             false,
         )
     } else {
         (
-            format!(
-                "MISMATCH: unrelated subagent model {} observed",
-                unexpected
-                    .into_iter()
-                    .map(shown)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            format!("MISMATCH: unrelated subagent model {models} observed"),
             true,
         )
     }
@@ -427,6 +425,7 @@ fn verdict(requested: &ModelChoice, seen: &[Seen], partial: bool) -> (String, bo
         };
         return (text, false);
     }
+    let all_entries: Vec<_> = requested.entries().collect();
     // The first listed entry that a subagent ran on is the one the effort is compared with.
     let (requested, matching) = requested
         .entries()
@@ -451,6 +450,19 @@ fn verdict(requested: &ModelChoice, seen: &[Seen], partial: bool) -> (String, bo
             )
         };
     };
+    let unexpected: Vec<&str> = seen
+        .iter()
+        .filter(|s| {
+            s.subagents
+                && !all_entries
+                    .iter()
+                    .any(|entry| model_matches(&entry.model, s.model))
+        })
+        .map(|s| s.model)
+        .collect();
+    if !unexpected.is_empty() {
+        return unrelated_models_verdict(&unexpected, partial);
+    }
     let mut notes = Vec::new();
     if let Some(want) = &requested.effort {
         let efforts: BTreeSet<&str> = matching
@@ -1247,6 +1259,27 @@ mod tests {
             observed(&text, "check"),
             "observed: coordinator: claude-opus-5-5 (15 fresh), claude-sonnet-5-5 (9 fresh); subagents: claude-sonnet-5-5 (6 fresh); MISMATCH: opus was requested and never observed"
         );
+    }
+
+    #[test]
+    fn subagents_on_an_unlisted_model_are_flagged_next_to_a_matching_one() {
+        let usage = [
+            ("check", "claude-opus-5-5", true),
+            ("check", "claude-sonnet-5-5", true),
+        ];
+        let text = render(&with_usage("tracked", &usage));
+        let line = observed(&text, "check");
+        assert!(
+            line.ends_with("MISMATCH: unrelated subagent model claude-sonnet-5-5 observed"),
+            "{line}"
+        );
+        let text = render(&with_usage("partial", &usage));
+        let line = observed(&text, "check");
+        assert!(
+            line.ends_with("unrelated model claude-sonnet-5-5 observed (usage is partial)"),
+            "{line}"
+        );
+        assert!(!line.contains("MISMATCH"), "{line}");
     }
 
     #[test]
