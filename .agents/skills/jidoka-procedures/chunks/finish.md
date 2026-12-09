@@ -3,7 +3,8 @@
 Open the pull request with `jidoka pr open` and watch CI with `jidoka pr wait`, as Pull request and CI below describes; do not call `gh` or `az` directly for that (for another host, follow that section).
 
 Use `jidoka-pr` to write the pull request description, and give it the review record for its Review section, so reviewers see what was checked without the agent session.
-From Check: take the Findings from `jidoka run inspect` (id, check, location, text, outcome, reason and fix commit), and give each check that ran, the commit it reviewed, its outcome and the Reworks it caused, and each skipped check with the reason. Findings recorded in Finish (`review`, `user`) go in the same list, and every Rework is given with its origin, destination and decision (`rework_history` in `jidoka run inspect <id> --json`).
+From Check: take the Findings from `jidoka run inspect` (id, check, location, text, outcome, reason and fix commit), and give each check that ran (code-review, security, compatibility), the commit it reviewed, its outcome and the Reworks it caused, and each skipped check with the reason.
+For Merge Danger, also give the approved breaks from the spec's Compatibility section and the compatibility review's report, each with what callers must do, or say that the compatibility review found no public contract change. Findings recorded in Finish (`review`, `user`) go in the same list, and every Rework is given with its origin, destination and decision (`rework_history` in `jidoka run inspect <id> --json`).
 In a workflow without Check, say that no review ran before the pull request.
 Name every deferred Finding with its reason; a Finding the user chose to finish with is set to `deferred`, never left open.
 Commit anything still uncommitted that belongs to the change as a new commit; a review follow-up is not such work (see Review follow-ups in Finish).
