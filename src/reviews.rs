@@ -40,14 +40,24 @@ pub(crate) struct Review {
     pub(crate) floor: &'static [Mode],
 }
 
-pub(crate) const CATALOG: &[Review] = &[Review {
-    name: "code-review",
-    triggers: &[],
-    instructions: include_str!("../stages/checks/code-review.md"),
-    gate: ReviewGate::Recorded,
-    model_route: Some(Stage::Check),
-    floor: &[Mode::Balanced, Mode::Full],
-}];
+pub(crate) const CATALOG: &[Review] = &[
+    Review {
+        name: "code-review",
+        triggers: &[],
+        instructions: include_str!("../stages/checks/code-review.md"),
+        gate: ReviewGate::Recorded,
+        model_route: Some(Stage::Check),
+        floor: &[Mode::Balanced, Mode::Full],
+    },
+    Review {
+        name: "compatibility",
+        triggers: &[],
+        instructions: include_str!("../stages/checks/compatibility.md"),
+        gate: ReviewGate::Recorded,
+        model_route: Some(Stage::Check),
+        floor: &[Mode::Balanced, Mode::Full],
+    },
+];
 
 /// Why a Review applies.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -184,10 +194,13 @@ mod tests {
     }
 
     #[test]
-    fn balanced_and_full_always_run_code_review() {
+    fn balanced_and_full_always_run_code_review_and_compatibility() {
         for mode in [Mode::Balanced, Mode::Full] {
             let selection = select(mode, &["src/main.rs"]);
-            assert_eq!(names(&selection.applicable), ["code-review"]);
+            assert_eq!(
+                names(&selection.applicable),
+                ["code-review", "compatibility"]
+            );
             assert_eq!(selection.applicable[0].reason, Reason::Floor);
             assert!(selection.skipped.is_empty());
         }
