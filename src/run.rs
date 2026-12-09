@@ -72,7 +72,9 @@ pub(crate) const MAX_REWORK: u32 = 99;
 const MAX_SESSIONS: usize = 20;
 /// Sessions kept per run; the oldest are dropped first.
 const KEEP_SESSIONS: usize = 100;
-/// Marks kept on a run's timeline, so a long run cannot grow its record without bound.
+/// Marks kept on a run's timeline, so a long run cannot grow its record without bound. Marks past the cap are ignored:
+/// the oldest are kept, unlike `MAX_EVENTS`, because the first mark anchors the run's active time (ADR-0044). Later work
+/// is then attributed to the last mark, which the usage note reports.
 pub(crate) const MAX_MARKS: usize = 1000;
 /// Blocked and resumed events kept per run, so a run that blocks over and over cannot grow its record without bound;
 /// the oldest are dropped first.
