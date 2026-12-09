@@ -771,6 +771,40 @@ fn io_invalid(message: impl Into<String>) -> io::Error {
 }
 
 impl UpdateRun {
+    /// Whether the update only records `review` Findings. Pull request review is often handed to the run from
+    /// outside it, by a pull request watch, so such an update is not the run's agent at work (#739). A `user`
+    /// Finding comes from the run's own coordinator and counts as agent activity.
+    pub(crate) fn only_review_findings(&self) -> bool {
+        // Destructured so that a new field must be considered here.
+        let Self {
+            activity,
+            mode,
+            worktree,
+            branch,
+            base_commit,
+            spec,
+            pr,
+            tickets,
+            reports,
+            findings,
+            summaries,
+            sessions,
+            agent_homes,
+            routing,
+        } = self;
+        findings.only_review()
+            && [activity, worktree, branch, base_commit, spec, pr]
+                .iter()
+                .all(|field| field.is_keep())
+            && mode.is_keep()
+            && tickets.is_empty()
+            && reports.is_empty()
+            && summaries.is_empty()
+            && sessions.is_empty()
+            && agent_homes.is_empty()
+            && routing.model_routing.is_keep()
+    }
+
     pub(crate) fn validate(&self) -> Result<(), String> {
         self.activity.validate(MAX_NOTE_BYTES)?;
         if matches!(self.mode, FieldUpdate::Clear) {

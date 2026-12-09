@@ -192,6 +192,17 @@ impl FindingsUpdate {
         Ok(())
     }
 
+    /// Whether the update records only new `review` Findings, with or without their review comments.
+    pub(super) fn only_review(&self) -> bool {
+        !self.new.is_empty()
+            && self.statuses.is_empty()
+            && self.answers.is_empty()
+            && self
+                .new
+                .iter()
+                .all(|finding| finding.check == REVIEW_FINDING_CHECK)
+    }
+
     /// Checks the limits, check names, texts and outcome reasons before anything is applied.
     pub(super) fn validate(&self) -> Result<(), String> {
         if self.new.len() > MAX_FINDINGS_PER_UPDATE {

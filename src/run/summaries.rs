@@ -21,6 +21,11 @@ pub(crate) struct SummariesUpdate {
 }
 
 impl SummariesUpdate {
+    /// Whether the update sets or removes no summary.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.summaries.is_empty()
+    }
+
     /// Reads `--summary` or `--clear-summary` and the value after it.
     pub(crate) fn parse_option<'a>(
         &mut self,
