@@ -914,6 +914,23 @@ mod tests {
         assert!(!render(&run_with_summary("x")).contains("Pauses"));
     }
 
+    #[test]
+    fn a_pause_block_shows_its_kind_but_an_agent_block_does_not() {
+        let mut run = run_with_summary("x");
+        run.status = crate::run::RunStatus::Blocked;
+        run.blocking_reason = Some("Agent stopped; it may need you".into());
+        run.block_source = Some(serde_json::from_value("pause".into()).unwrap());
+        let text = render(&run);
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with("Pause") && line.ends_with("agent_stopped")),
+            "{text}"
+        );
+
+        run.block_source = Some(serde_json::from_value("agent".into()).unwrap());
+        assert!(!render(&run).contains("Pause"), "{}", render(&run));
+    }
+
     fn routed_run() -> Run {
         serde_json::from_value(serde_json::json!({
             "id": "1", "title": "t", "gates": [], "project": "/p", "stage": "build", "status": "running",

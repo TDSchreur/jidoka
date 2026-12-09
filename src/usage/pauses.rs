@@ -138,6 +138,13 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_kind_has_the_same_name_in_json_and_text() {
+        for kind in PauseKind::ALL {
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.name());
+        }
+    }
+
+    #[test]
     fn the_time_a_run_was_done_before_a_rework_is_neither_a_pause_nor_an_idle_gap() {
         // Done from minute 30 until a Rework from done at minute 90.
         let run: Run = serde_json::from_value(serde_json::json!({
