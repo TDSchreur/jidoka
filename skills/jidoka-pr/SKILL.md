@@ -1,6 +1,6 @@
 ---
 name: jidoka-pr
-description: "Write a pull request description that reviewers can scan quickly: a visual summary (diagram, diff-sketch or tree), before-and-after evidence, and merge danger (one-way or two-way door, blast radius). Use whenever drafting or rewriting a pull request or merge request description."
+description: "Write a pull request description that reviewers can scan quickly: a visual summary (diagram, diff-sketch or tree), before-and-after evidence, and merge danger (one-way or two-way door, blast radius). Use whenever drafting, rewriting or refreshing a pull request or merge request description, also after new commits on an open pull request."
 metadata:
   credits:
     skill: show-me
@@ -12,6 +12,8 @@ metadata:
 Before drafting, look for the repository's own pull request template on the base branch. Run `git fetch origin <base>`, then read it from the remote, not the working tree, since the local branch may be behind: `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/`, `docs/pull_request_template.md` or `pull_request_template.md` (Azure Repos: `.azuredevops/pull_request_template.md`). Use `git show origin/<base>:<path>` or `git ls-tree` to read it.
 
 When the repository has a template, fill it in: keep its headings, order and checklist, and replace placeholders with real content. Add the visual, evidence, merge danger and review content below only where the template has no place for it, as extra sections at the end. Otherwise draft the PR body from the built-in template below. Return only the final description.
+
+When the pull request already exists, refresh its description instead of starting over (see "Refresh").
 
 Built-in template for the PR body:
 
@@ -44,6 +46,18 @@ Built-in template for the PR body:
 
 <optional: the reviews that ran and their outcome, skipped reviews with the reason, and remaining findings>
 ```
+
+## Refresh
+
+Read the current description from the host, not from memory, since people edit it: `gh pr view <number> --json body` on GitHub, or the `description` field of `az repos pr show --id <id> --org <org-url> --detect false --output json` on Azure DevOps.
+
+- Keep what a person wrote: notes, reviewer instructions, screenshots, ticked checklist boxes, and their edits inside generated sections. When you cannot tell who wrote a part, keep it.
+- Keep the template's sections, headings and order.
+- Rewrite only what the new commits changed: the Summary visual when the change's shape changed, and Evidence, Merge Danger and Review.
+- Evidence describes the change as it is now: keep the before-and-after pairs that still hold, replace the ones the new commits made wrong, and add pairs for what they added.
+- Review keeps the bullets of earlier rounds and adds one for each review that ran on the new commits.
+
+Return the whole updated description.
 
 ## Title
 
