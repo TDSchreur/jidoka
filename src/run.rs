@@ -74,7 +74,8 @@ const MAX_SESSIONS: usize = 20;
 const KEEP_SESSIONS: usize = 100;
 /// Marks kept on a run's timeline, so a long run cannot grow its record without bound.
 pub(crate) const MAX_MARKS: usize = 1000;
-/// Blocked and resumed events kept per run, so a run that blocks over and over cannot grow its record without bound.
+/// Blocked and resumed events kept per run, so a run that blocks over and over cannot grow its record without bound;
+/// the oldest are dropped first.
 pub(crate) const MAX_EVENTS: usize = 1000;
 /// CI outcomes kept per run; a run that fails CI more often than this is long past needing a count.
 pub(crate) const MAX_CI_OUTCOMES: usize = 100;

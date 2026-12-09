@@ -2041,6 +2041,35 @@ fn blocking_and_resuming_record_events_without_touching_the_timeline() {
 }
 
 #[test]
+fn a_full_event_list_drops_the_oldest_so_the_last_event_matches_the_status() {
+    let (_dir, store, id) = event_store();
+    advance_to(&store, &id, Stage::Build);
+    let block = |reason: &str| LifecycleRequest::Block {
+        reason: reason.into(),
+    };
+    for _ in 0..=MAX_EVENTS {
+        store.transition(&id, block("Need keys")).unwrap();
+        store
+            .transition(
+                &id,
+                LifecycleRequest::Resume {
+                    source: "Back".into(),
+                },
+            )
+            .unwrap();
+    }
+    let run = store
+        .transition(&id, block("Latest reason"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.status, RunStatus::Blocked);
+    assert_eq!(run.events.len(), MAX_EVENTS);
+    let last = run.events.last().unwrap();
+    assert_eq!(last.kind, RunEventKind::Blocked);
+    assert_eq!(last.reason.as_deref(), Some("Latest reason"));
+}
+
+#[test]
 fn an_advance_is_refused_when_the_agent_changes_the_run_during_its_check() {
     let dir = TestDir::new();
     let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();

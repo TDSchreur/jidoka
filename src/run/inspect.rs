@@ -2,7 +2,7 @@
 
 use crate::routing::{ModelChoice, ModelRouting, model_matches};
 use crate::run::{
-    AgentLiveness, Completion, Mode, Run, RunEventKind, RunStatus, Stage, TicketStatus,
+    AgentLiveness, Completion, MAX_EVENTS, Mode, Run, RunEventKind, RunStatus, Stage, TicketStatus,
 };
 use crate::{
     timestamps,
@@ -556,6 +556,34 @@ fn render_tickets(run: &Run, out: &mut String) {
     }
 }
 
+/// Blocked and resumed events, with a note when the oldest were dropped at the cap.
+fn render_events(run: &Run, out: &mut String) {
+    if run.events.is_empty() {
+        return;
+    }
+    out.push_str("Events\n");
+    if run.events.len() == MAX_EVENTS {
+        out.push_str(&format!(
+            "  (oldest events dropped; the newest {MAX_EVENTS} are kept)\n"
+        ));
+    }
+    for event in &run.events {
+        let kind = match event.kind {
+            RunEventKind::Blocked => "blocked",
+            RunEventKind::Resumed => "resumed",
+        };
+        let reason = event
+            .reason
+            .as_deref()
+            .map_or_else(String::new, |reason| format!(": {}", shown(reason)));
+        out.push_str(&format!(
+            "  {}  {kind}  {}{reason}\n",
+            timestamps::format(event.at),
+            event.stage.name()
+        ));
+    }
+}
+
 /// Each Rework: where it started and went, the HEAD it started at, its classification, the included
 /// Findings and the user's decision.
 fn render_reworks(run: &Run, out: &mut String) {
@@ -719,24 +747,7 @@ pub(crate) fn render(run: &Run, agent: AgentLiveness) -> String {
             out.push_str(&format!("  {}: {}\n", stage.name(), shown(text)));
         }
     }
-    if !run.events.is_empty() {
-        out.push_str("Events\n");
-        for event in &run.events {
-            let kind = match event.kind {
-                RunEventKind::Blocked => "blocked",
-                RunEventKind::Resumed => "resumed",
-            };
-            let reason = event
-                .reason
-                .as_deref()
-                .map_or_else(String::new, |reason| format!(": {}", shown(reason)));
-            out.push_str(&format!(
-                "  {}  {kind}  {}{reason}\n",
-                timestamps::format(event.at),
-                event.stage.name()
-            ));
-        }
-    }
+    render_events(run, &mut out);
     if let Some(usage) = &run.usage {
         if !usage.pauses.is_empty() || !usage.idle.is_empty() {
             out.push_str("Pauses\n");
