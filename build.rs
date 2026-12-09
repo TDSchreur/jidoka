@@ -112,6 +112,7 @@ fn main() {
         "jidoka-tdd",
         "jidoka-code-review",
         "jidoka-security-review",
+        "jidoka-compat-review",
         "jidoka-pr",
         "jidoka-run-report",
         "jidoka-setup",
