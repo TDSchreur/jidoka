@@ -1249,7 +1249,7 @@ async fn stage_exits_preserve_passes_and_distinguish_refused_and_forced_advances
             reason: "Checks unavailable".into(),
         }
     );
-    let dashboard = run_detail::detail(&details, &crate::git::ReadOnlyGit).unwrap();
+    let dashboard = run_detail::detail(&details, &crate::git::ReadOnlyGit, false).unwrap();
     let passes = dashboard["stage_gates"].as_array().unwrap();
     assert_eq!(passes[0]["gates"][0]["status"], "passed");
     assert_eq!(passes[1]["gates"][0]["status"], "bypassed");
@@ -1310,6 +1310,41 @@ async fn attention_in_dashboard_responses_preserves_legacy_block_reasons() {
 }
 
 #[rocket::async_test]
+async fn run_list_and_detail_say_whether_usage_is_collected() {
+    let dir = TestDir::new();
+    let home = TestDir::new();
+    fs::write(
+        dir.0.path().join("runs.json"),
+        r#"[{"id":"42","title":"t","project":"/work","stage":"build","status":"running","gates":[]}]"#,
+    )
+    .unwrap();
+    for (api, expected) in [
+        (client_collecting(&dir, home.0.path(), true).await, true),
+        (client_collecting(&dir, home.0.path(), false).await, false),
+        (client(&dir).await, false),
+    ] {
+        let list: Vec<serde_json::Value> = api
+            .get("/api/runs")
+            .header(Header::new("Host", "127.0.0.1:4311"))
+            .dispatch()
+            .await
+            .into_json()
+            .await
+            .unwrap();
+        assert_eq!(list[0]["usage_collection"], expected);
+        let detail: serde_json::Value = api
+            .get("/api/runs/42")
+            .header(Header::new("Host", "127.0.0.1:4311"))
+            .dispatch()
+            .await
+            .into_json()
+            .await
+            .unwrap();
+        assert_eq!(detail["usage_collection"], expected);
+    }
+}
+
+#[rocket::async_test]
 async fn check_selection_explains_missing_diff_and_is_not_computed_on_list() {
     let dir = TestDir::new();
     fs::write(dir.0.path().join("runs.json"), r#"[{"id":"42","title":"t","project":"/work","mode":"jidoka-balanced","stage":"check","status":"running","gates":[]}]"#).unwrap();
@@ -1341,7 +1376,7 @@ async fn check_selection_explains_missing_diff_and_is_not_computed_on_list() {
         "worktree": dir.0.path().join("missing"), "base_commit": "abcdef0"
     }))
     .unwrap();
-    let failure = run_detail::detail(&run, &crate::git::ReadOnlyGit).unwrap();
+    let failure = run_detail::detail(&run, &crate::git::ReadOnlyGit, false).unwrap();
     assert!(
         failure["checks_unavailable"]
             .as_str()

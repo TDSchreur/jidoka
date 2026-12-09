@@ -473,7 +473,7 @@ fn a_merge_during_a_rework_blocks_the_run_and_never_completes_it() {
             "{stage:?}"
         );
         assert_merged_during_rework(&run);
-        let shown = crate::run::inspect::render(&run);
+        let shown = crate::run::inspect::render(&run, crate::run::AgentLiveness::Unknown);
         assert!(
             shown.contains("Pull request merged during Rework 1"),
             "{shown}"

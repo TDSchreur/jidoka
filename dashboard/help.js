@@ -552,7 +552,7 @@ function Dashboard({ reworkCap }) {
         ]}
       />
       <p>
-        At the bottom of the page, Theme follows your system or forces light or dark. The choice is remembered in this
+        At the bottom of the page, Theme follows your system or forces light, dark or Windows 95. The choice is remembered in this
         browser.
       </p>
     <//>

@@ -10,7 +10,7 @@
     // Apply a stored theme choice before first paint to avoid a flash.
     try {
       const stored = localStorage.getItem('theme');
-      if (stored === 'light' || stored === 'dark') document.documentElement.dataset.theme = stored;
+      if (stored === 'light' || stored === 'dark' || stored === 'win95') document.documentElement.dataset.theme = stored;
     } catch { /* storage unavailable: follow the system setting */ }
   </script>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">

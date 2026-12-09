@@ -416,6 +416,7 @@ fn info(request: Security) -> Result<Json<DashboardIdentity>, HttpStatus> {
 fn list_runs(
     request: Security,
     store: &State<RunStore>,
+    collector: &State<Collector>,
 ) -> Result<Json<Vec<serde_json::Value>>, HttpStatus> {
     if !request.local {
         return Err(HttpStatus::BadRequest);
@@ -427,7 +428,7 @@ fn list_runs(
             HttpStatus::InternalServerError
         })?
         .iter()
-        .map(run_detail::summary)
+        .map(|run| run_detail::summary(run, collector.collects_usage()))
         .collect::<Result<Vec<_>, _>>()
         .map(Json)
         .map_err(|error| {
@@ -558,6 +559,7 @@ fn get_run(
     request: Security,
     id: &str,
     store: &State<RunStore>,
+    collector: &State<Collector>,
 ) -> Result<Json<serde_json::Value>, HttpStatus> {
     if !request.local {
         return Err(HttpStatus::BadRequest);
@@ -573,7 +575,7 @@ fn get_run(
         })?
         .ok_or(HttpStatus::NotFound)
         .and_then(|run| {
-            run_detail::detail(&run, &crate::git::ReadOnlyGit)
+            run_detail::detail(&run, &crate::git::ReadOnlyGit, collector.collects_usage())
                 .map(Json)
                 .map_err(|error| {
                     eprintln!("Run cost serialization error: {error}");

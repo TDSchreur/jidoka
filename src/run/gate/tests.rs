@@ -894,8 +894,14 @@ fn advancing_out_of_finish_stores_the_ci_result() {
         run.pr_status.as_ref().map(|status| status.state),
         Some(pr::state::PrState::Open)
     );
-    assert!(crate::run::inspect::render(&run).contains("CI passed on abc1234"));
-    assert!(crate::run::inspect::render(&run).contains("PR state      open"));
+    assert!(
+        crate::run::inspect::render(&run, crate::run::AgentLiveness::Unknown)
+            .contains("CI passed on abc1234")
+    );
+    assert!(
+        crate::run::inspect::render(&run, crate::run::AgentLiveness::Unknown)
+            .contains("PR state      open")
+    );
     let mut merged = run.pr_status.clone().unwrap();
     merged.state = pr::state::PrState::Merged;
     store.record_pr_result("1", merged).unwrap();

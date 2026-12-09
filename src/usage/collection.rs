@@ -576,7 +576,7 @@ pub(crate) fn collect_active(
     for run in store.list()? {
         let automatic = run.automatically_blocked();
         let watched = run.status == crate::run::RunStatus::Running || automatic;
-        if watched && updated_recently(&run, now) {
+        if watched && within_watch_window(&run, now) {
             // One failing run must not stop the others from being checked.
             if let Err(error) = collect_and_store(store, &run.id, settings) {
                 eprintln!("Run {} was not checked for pauses: {error}", run.id);
@@ -587,8 +587,8 @@ pub(crate) fn collect_active(
     first_error.map_or(Ok(()), Err)
 }
 
-/// Whether `run` was updated within the watch window before `now`.
-fn updated_recently(run: &Run, now: u64) -> bool {
+/// Whether `run` was updated within the watch window before `now`; only such runs are watched for pauses.
+pub(crate) fn within_watch_window(run: &Run, now: u64) -> bool {
     run.updated_at
         .is_some_and(|at| at.saturating_add(WATCH_WINDOW_MS) >= now)
 }
@@ -612,7 +612,7 @@ pub(crate) fn collect_missed(
                 .usage
                 .as_ref()
                 .is_some_and(|usage| usage.status == UsageStatus::NotTracked)
-            && updated_recently(&run, now);
+            && within_watch_window(&run, now);
         if missed && let Err(error) = collect_and_store(store, &run.id, settings) {
             // One failing run must not stop the others from being collected.
             eprintln!("Usage of run {} was not collected: {error}", run.id);

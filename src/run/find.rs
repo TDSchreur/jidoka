@@ -1,8 +1,10 @@
 //! `jidoka run find --pr <url>`: names the run that recorded a pull request and still owns it.
 
 use crate::cli::{Output, usage_error};
+use crate::client::ServedRun;
 use crate::run::inspect::{shown, status_name};
-use crate::run::{Mode, Run, RunStatus, Stage};
+use crate::run::{AgentLiveness, Mode, RunStatus, Stage};
+use crate::usage::pauses::PauseKind;
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 
@@ -18,6 +20,12 @@ pub(crate) struct Owner {
     status: RunStatus,
     /// `None` when the run recorded no mode; serialized as `null`.
     mode: Option<Mode>,
+    /// Whether an agent is working on the run (ADR-0045).
+    agent: AgentLiveness,
+    /// Why the run is blocked; `null` when it is not.
+    blocking_reason: Option<String>,
+    /// The pause the dashboard blocked the run for; `null` when it is not blocked by one (ADR-0045).
+    pause: Option<PauseKind>,
 }
 
 /// What `run find --json` prints: `found` tells a found run from none.
@@ -46,8 +54,8 @@ impl crate::cli::Command for FindCommand {
     }
 
     fn run((url, _): &Self::Options) -> Result<Self::Outcome, Box<dyn std::error::Error>> {
-        let runs = crate::client::fetch_runs(&crate::client::address()?)?;
-        Ok(owner(runs, url))
+        let runs = crate::client::get_served_runs()?;
+        Ok(owner(runs, url, crate::run::updated_now()?))
     }
 
     fn render(
@@ -59,14 +67,24 @@ impl crate::cli::Command for FindCommand {
             owner: owner.as_ref(),
         };
         Ok(Output::json_or_text(json, &found, || match &owner {
-            Some(owner) => format!(
-                "Run {} owns this pull request: stage {}, status {}, mode {}\n  {}\n",
-                owner.id,
-                owner.stage.name(),
-                status_name(owner.status),
-                owner.mode.map_or("not recorded", Mode::name),
-                shown(&owner.title)
-            ),
+            Some(owner) => {
+                let mut text = format!(
+                    "Run {} owns this pull request: stage {}, status {}, mode {}, agent {}\n  {}\n",
+                    owner.id,
+                    owner.stage.name(),
+                    status_name(owner.status),
+                    owner.mode.map_or("not recorded", Mode::name),
+                    owner.agent.name(),
+                    shown(&owner.title)
+                );
+                if let Some(reason) = &owner.blocking_reason {
+                    text.push_str(&format!("  Blocked: {}\n", shown(reason)));
+                }
+                if let Some(pause) = owner.pause {
+                    text.push_str(&format!("  Pause: {}\n", pause.name()));
+                }
+                text
+            }
             None => "No run owns this pull request.\n".to_string(),
         })?)
     }
@@ -76,28 +94,38 @@ impl crate::cli::Command for FindCommand {
 ///
 /// That is an unfinished run, or a done one that still holds its pull request. An unfinished run wins over a done
 /// one; otherwise the most recently updated one. The pull request's cached state is not read: the caller knows it is
-/// open.
-fn owner(runs: Vec<Run>, url: &str) -> Option<Owner> {
+/// open. `now` (milliseconds since the Unix epoch) is when the agent verdict is taken.
+fn owner(runs: Vec<ServedRun>, url: &str, now: u64) -> Option<Owner> {
     let wanted = pull_request_key(url);
-    runs.into_iter()
+    let served = runs
+        .into_iter()
         .filter(owns_its_pull_request)
-        .filter(|run| {
-            run.pr
+        .filter(|served| {
+            served
+                .run
+                .pr
                 .as_deref()
                 .is_some_and(|pr| pull_request_key(pr) == wanted)
         })
-        .max_by_key(|run| (run.status != RunStatus::Done, run.updated_at))
-        .map(|run| Owner {
-            id: run.id,
-            title: run.title,
-            stage: run.stage,
-            status: run.status,
-            mode: run.mode,
-        })
+        .max_by_key(|served| (served.run.status != RunStatus::Done, served.run.updated_at))?;
+    let agent = served.agent(now);
+    let run = served.run;
+    let pause = run.pause();
+    Some(Owner {
+        id: run.id,
+        title: run.title,
+        stage: run.stage,
+        status: run.status,
+        mode: run.mode,
+        agent,
+        blocking_reason: run.blocking_reason,
+        pause,
+    })
 }
 
 /// Whether a run still owns the pull request it recorded: it is unfinished, or done and still holding it.
-fn owns_its_pull_request(run: &Run) -> bool {
+fn owns_its_pull_request(served: &ServedRun) -> bool {
+    let run = &served.run;
     run.status != RunStatus::Done || run.released_pull_request().is_none()
 }
 

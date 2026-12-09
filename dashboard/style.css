@@ -21,6 +21,7 @@
   --color-on-red: #FFFFFF;
   --color-overlay: rgba(27, 38, 51, 0.45);
   --shadow-dialog: 0 8px 32px rgba(27, 38, 51, 0.22);
+  --shadow-raised: none;
   --font-sans: 'Barlow', system-ui, sans-serif;
   --font-mono: ui-monospace, 'Cascadia Mono', 'DejaVu Sans Mono', monospace;
   --text-xs: 12px;
@@ -90,6 +91,30 @@
   --color-overlay: rgba(0, 0, 0, 0.55);
   --shadow-dialog: 0 8px 32px rgba(0, 0, 0, 0.5);
 }
+/* Windows 95: teal desktop, silver panels, navy highlights, square corners and the raised bevel (white top left, dark bottom right). */
+:root[data-theme="win95"] {
+  color-scheme: light;
+  --color-floor: #008585;
+  --color-panel: #C0C0C0;
+  --color-tint: #DFDFDF;
+  --color-slate: #000000;
+  --color-muted: #000000;
+  --color-rule: #808080;
+  --color-blue: #000080;
+  --color-blue-hover: #1010A0;
+  --color-on-blue: #FFFFFF;
+  --color-amber: #F2B705;
+  --color-on-amber: #000000;
+  --color-red: #800000;
+  --color-on-red: #FFFFFF;
+  --color-overlay: rgba(0, 0, 0, 0.45);
+  --shadow-dialog: inset -1px -1px #000000, inset 1px 1px #FFFFFF, inset -2px -2px #808080, inset 2px 2px #DFDFDF, 4px 4px 0 rgba(0, 0, 0, 0.5);
+  --shadow-raised: inset -1px -1px #000000, inset 1px 1px #FFFFFF, inset -2px -2px #808080;
+  --font-sans: 'MS Sans Serif', 'Microsoft Sans Serif', Tahoma, 'Segoe UI', sans-serif;
+  --radius-s: 0;
+  --radius-m: 0;
+  --radius-l: 0;
+}
 /* End of design tokens */
 /* Barlow, served by the dashboard itself so it works offline. Other characters fall back to the system font. */
 @font-face { font-family: 'Barlow'; font-style: normal; font-weight: 400; font-display: swap; src: url(/assets/vendor/barlow-400.woff2) format('woff2'); }
@@ -156,7 +181,7 @@ p { color: var(--color-slate); margin: var(--space-2) 0; }
 .text-button:hover { color: var(--color-slate); background: var(--color-tint); }
 .text-button:focus-visible { outline: var(--stroke-thick) solid var(--color-slate); outline-offset: var(--stroke-thick); }
 .theme legend { float: left; padding: 0; margin-right: var(--space-4); color: var(--color-slate); }
-.theme label { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-5); border: var(--stroke-thin) solid var(--color-rule); border-radius: var(--radius-m); background: var(--color-panel); color: var(--color-slate); cursor: pointer; transition: background-color var(--duration-fast) var(--ease); }
+.theme label { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-5); border: var(--stroke-thin) solid var(--color-rule); border-radius: var(--radius-m); background: var(--color-panel); color: var(--color-slate); box-shadow: var(--shadow-raised); cursor: pointer; transition: background-color var(--duration-fast) var(--ease); }
 .theme label:hover { background: var(--color-tint); }
 .theme label:active { background: var(--color-floor); }
 .theme label:has(input:checked) { border-color: var(--color-blue); background: var(--color-blue); color: var(--color-on-blue); font-weight: var(--weight-strong); }

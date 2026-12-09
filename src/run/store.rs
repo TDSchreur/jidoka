@@ -36,7 +36,8 @@ fn gate_view(run: &Run) -> Result<Vec<u8>, String> {
 enum Stamp {
     /// The agent: both timestamps, and gate checks in flight are invalidated.
     Agent,
-    /// The dashboard: `updated_at` only, and gate checks in flight are invalidated.
+    /// The dashboard, or an update that only records review Findings: `updated_at` only, and gate checks in
+    /// flight are invalidated.
     Dashboard,
     /// A gate result was appended: both timestamps; gate checks in flight stay valid, as they tolerate this.
     Gate,
@@ -368,8 +369,14 @@ impl RunStore {
         source: UpdateSource,
     ) -> io::Result<Option<(Run, Vec<String>)>> {
         update.validate().map_err(io_invalid)?;
+        // Review Findings alone are not the agent at work, so they leave a stopped agent's signal standing.
+        let stamp = if update.only_review_findings() {
+            Stamp::Dashboard
+        } else {
+            Stamp::Agent
+        };
         let mut notes = Vec::new();
-        let changed = self.change(id, Stamp::Agent, |next, updated_at| {
+        let changed = self.change(id, stamp, |next, updated_at| {
             if matches!(source, UpdateSource::WorkspaceReady) {
                 if next.status == RunStatus::Done || next.worktree.is_some() {
                     return Err(io_invalid(
@@ -1081,6 +1088,105 @@ mod tests {
             Err("The run changed while checking gates; try again".into())
         );
         assert_eq!(store.get(&id).unwrap().unwrap().gates.len(), 3);
+    }
+
+    /// Commits read for Findings: every Finding is recorded against `abc1234`.
+    struct FixedGit;
+    impl crate::git::Git for FixedGit {
+        fn git(&self, _: &Path, _: &[&str]) -> Result<String, String> {
+            Ok("abc1234".into())
+        }
+    }
+
+    /// A Full run in Finish with a pull request, whose timestamps are moved back to 1 so a later stamp shows.
+    fn finish_run_stamped_at_one(store: &RunStore) -> String {
+        let id = crate::test_support::new_run(store, "task").id;
+        let setup = crate::run::parse_update(&[
+            "--mode",
+            "jidoka-full",
+            "--worktree",
+            "/work/wt",
+            "--pr",
+            "https://github.com/o/r/pull/7",
+        ]);
+        store.update_with(&id, setup.unwrap(), &FixedGit).unwrap();
+        crate::test_support::advance_to(store, &id, Stage::Finish);
+        store
+            .collect(&id, |run| {
+                run.updated_at = Some(1);
+                run.agent_updated_at = Some(1);
+                Ok(Edit::Save)
+            })
+            .unwrap();
+        id
+    }
+
+    fn update(store: &RunStore, id: &str, options: &[&str]) -> Run {
+        let parsed = crate::run::parse_update(options).unwrap();
+        store.update_with(id, parsed, &FixedGit).unwrap().unwrap()
+    }
+
+    const REVIEW_FINDING: [&str; 6] = [
+        "--finding",
+        "review",
+        "-",
+        "Rename it",
+        "--review-comment",
+        "https://github.com/o/r/pull/7#discussion_r11",
+    ];
+
+    /// The agent stopped at 1, when it last updated the run.
+    const STOPPED: Pause = Pause {
+        kind: PauseKind::AgentStopped,
+        at: 1,
+        resumed_at: None,
+    };
+
+    #[test]
+    fn a_review_finding_leaves_a_run_the_dashboard_blocked_blocked() {
+        let dir = TestDir::new();
+        let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
+        let id = finish_run_stamped_at_one(&store);
+        store.apply_pause(&id, Some(&STOPPED), false).unwrap();
+
+        let run = update(&store, &id, &REVIEW_FINDING);
+        assert_eq!(run.status, RunStatus::Blocked);
+        assert_eq!(run.agent_updated_at, Some(1));
+        assert!(run.updated_at > Some(1));
+        let events = run.events.len();
+
+        store.apply_pause(&id, Some(&STOPPED), false).unwrap();
+        let run = store.get(&id).unwrap().unwrap();
+        assert_eq!(run.status, RunStatus::Blocked);
+        assert_eq!(run.events.len(), events);
+    }
+
+    #[test]
+    fn a_run_whose_agent_stopped_before_a_review_finding_is_still_blocked() {
+        let dir = TestDir::new();
+        let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
+        let id = finish_run_stamped_at_one(&store);
+        update(&store, &id, &REVIEW_FINDING[..4]);
+
+        store.apply_pause(&id, Some(&STOPPED), false).unwrap();
+        assert_eq!(store.get(&id).unwrap().unwrap().status, RunStatus::Blocked);
+    }
+
+    #[test]
+    fn any_other_update_is_agent_activity() {
+        let dir = TestDir::new();
+        let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
+        let review = &REVIEW_FINDING[..4];
+        for options in [
+            vec!["--activity", "Fixing"],
+            [review, &["--activity", "Fixing"]].concat(),
+            [review, &["--finding", "user", "-", "Also log it"]].concat(),
+            vec!["--finding", "user", "-", "Also log it"],
+        ] {
+            let id = finish_run_stamped_at_one(&store);
+            let run = update(&store, &id, &options);
+            assert!(run.agent_updated_at > Some(1), "{options:?}");
+        }
     }
 }
 

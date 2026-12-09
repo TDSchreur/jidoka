@@ -32,6 +32,13 @@ impl Collector {
         }
     }
 
+    /// Whether this dashboard collects usage, and with it reads the agents' logs for pauses.
+    pub(crate) fn collects_usage(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_some_and(|settings| settings.enabled)
+    }
+
     /// Starts background collection after a successful update requires it.
     pub(super) fn after_update(&self, store: &RunStore, id: &str) {
         let Some(settings) = self.settings.clone() else {

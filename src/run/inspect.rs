@@ -1,7 +1,9 @@
 //! The readable form of a run, for `jidoka run inspect`: everything a new session needs to continue it.
 
 use crate::routing::{ModelChoice, ModelRouting, model_matches};
-use crate::run::{Completion, Mode, Run, RunEventKind, RunStatus, Stage, TicketStatus};
+use crate::run::{
+    AgentLiveness, Completion, MAX_EVENTS, Mode, Run, RunEventKind, RunStatus, Stage, TicketStatus,
+};
 use crate::{
     timestamps,
     usage::{
@@ -554,6 +556,34 @@ fn render_tickets(run: &Run, out: &mut String) {
     }
 }
 
+/// Blocked and resumed events, with a note when the oldest were dropped at the cap.
+fn render_events(run: &Run, out: &mut String) {
+    if run.events.is_empty() {
+        return;
+    }
+    out.push_str("Events\n");
+    if run.events.len() == MAX_EVENTS {
+        out.push_str(&format!(
+            "  (oldest events dropped; the newest {MAX_EVENTS} are kept)\n"
+        ));
+    }
+    for event in &run.events {
+        let kind = match event.kind {
+            RunEventKind::Blocked => "blocked",
+            RunEventKind::Resumed => "resumed",
+        };
+        let reason = event
+            .reason
+            .as_deref()
+            .map_or_else(String::new, |reason| format!(": {}", shown(reason)));
+        out.push_str(&format!(
+            "  {}  {kind}  {}{reason}\n",
+            timestamps::format(event.at),
+            event.stage.name()
+        ));
+    }
+}
+
 /// Each Rework: where it started and went, the HEAD it started at, its classification, the included
 /// Findings and the user's decision.
 fn render_reworks(run: &Run, out: &mut String) {
@@ -585,11 +615,12 @@ fn render_reworks(run: &Run, out: &mut String) {
     }
 }
 
+/// The readable form of `run`, with `agent`: whether an agent is working on it.
 #[expect(
     clippy::too_many_lines,
     reason = "formats every section of the run report as one long string builder"
 )]
-pub(crate) fn render(run: &Run) -> String {
+pub(crate) fn render(run: &Run, agent: AgentLiveness) -> String {
     let mut out = format!("Run {}: {}\n", run.id, shown(&run.title));
     out.push_str(&format!(
         "{:<14}{} ({}){}\n",
@@ -602,6 +633,10 @@ pub(crate) fn render(run: &Run) -> String {
     if let Some(reason) = &run.blocking_reason {
         out.push_str(&field("Status reason", Some(reason)));
     }
+    if let Some(pause) = run.pause() {
+        out.push_str(&field("Pause", Some(pause.name())));
+    }
+    out.push_str(&field("Agent", Some(agent.name())));
     if let Some(activity) = &run.activity {
         out.push_str(&field("Activity", Some(activity)));
     }
@@ -715,24 +750,7 @@ pub(crate) fn render(run: &Run) -> String {
             out.push_str(&format!("  {}: {}\n", stage.name(), shown(text)));
         }
     }
-    if !run.events.is_empty() {
-        out.push_str("Events\n");
-        for event in &run.events {
-            let kind = match event.kind {
-                RunEventKind::Blocked => "blocked",
-                RunEventKind::Resumed => "resumed",
-            };
-            let reason = event
-                .reason
-                .as_deref()
-                .map_or_else(String::new, |reason| format!(": {}", shown(reason)));
-            out.push_str(&format!(
-                "  {}  {kind}  {}{reason}\n",
-                timestamps::format(event.at),
-                event.stage.name()
-            ));
-        }
-    }
+    render_events(run, &mut out);
     if let Some(usage) = &run.usage {
         if !usage.pauses.is_empty() || !usage.idle.is_empty() {
             out.push_str("Pauses\n");
@@ -784,6 +802,7 @@ pub(crate) struct InspectCommand;
 /// What `run inspect` shows: the run, its plan path and its change group.
 pub(crate) struct Inspected {
     run: Run,
+    agent: AgentLiveness,
     plan: String,
     group: Option<String>,
 }
@@ -800,19 +819,33 @@ impl crate::cli::Command for InspectCommand {
     }
 
     fn run((id, _): &Self::Options) -> Result<Inspected, Box<dyn std::error::Error>> {
-        let run = crate::client::get_run(id)?;
+        let served = crate::client::get_served_run(id)?;
+        let agent = served.agent(crate::run::updated_now()?);
+        let run = served.run;
         let plan = crate::client::plan_path(id)?.to_string_lossy().into_owned();
         let group = crate::client::group_of_run(id)?;
-        Ok(Inspected { run, plan, group })
+        Ok(Inspected {
+            run,
+            agent,
+            plan,
+            group,
+        })
     }
 
     fn render(
         &(_, json): &Self::Options,
         inspected: Inspected,
     ) -> Result<crate::cli::Output, Box<dyn std::error::Error>> {
-        let Inspected { run, plan, group } = inspected;
+        let Inspected {
+            run,
+            agent,
+            plan,
+            group,
+        } = inspected;
         if json {
             let mut shown = serde_json::to_value(&run)?;
+            shown["agent"] = serde_json::to_value(agent)?;
+            shown["pause"] = serde_json::to_value(run.pause())?;
             shown["plan"] = plan.into();
             if let Some(group) = &group {
                 shown["group"] = group.as_str().into();
@@ -827,7 +860,7 @@ impl crate::cli::Command for InspectCommand {
             }
             return Ok(crate::cli::Output::json(&shown)?);
         }
-        let mut text = render(&run);
+        let mut text = render(&run, agent);
         if let Some(group) = &group {
             text.push_str(&group_line(group));
         }
@@ -839,6 +872,11 @@ impl crate::cli::Command for InspectCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The readable form, for tests that do not look at the agent verdict.
+    fn render(run: &Run) -> String {
+        super::render(run, AgentLiveness::Unknown)
+    }
 
     fn run_with_summary(summary: &str) -> Run {
         serde_json::from_value(serde_json::json!({
@@ -874,6 +912,23 @@ mod tests {
         );
         assert!(text.contains("idle 17 min"), "{text}");
         assert!(!render(&run_with_summary("x")).contains("Pauses"));
+    }
+
+    #[test]
+    fn a_pause_block_shows_its_kind_but_an_agent_block_does_not() {
+        let mut run = run_with_summary("x");
+        run.status = crate::run::RunStatus::Blocked;
+        run.blocking_reason = Some("Agent stopped; it may need you".into());
+        run.block_source = Some(serde_json::from_value("pause".into()).unwrap());
+        let text = render(&run);
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with("Pause") && line.ends_with("agent_stopped")),
+            "{text}"
+        );
+
+        run.block_source = Some(serde_json::from_value("agent".into()).unwrap());
+        assert!(!render(&run).contains("Pause"), "{}", render(&run));
     }
 
     fn routed_run() -> Run {

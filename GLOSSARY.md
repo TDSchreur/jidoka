@@ -14,6 +14,8 @@
 
 **Needs you**: A blocked run that may require the user's attention. This includes requests for input, failures, usage limits and uncertain waits or blocks. Context compaction can clear on its own and stays visible as a blocked run on the line and in its detail.
 
+**Agent liveness**: Whether an agent is working on a run, as `jidoka run find` and `jidoka run inspect` report it in `agent`: `active` (running, and the dashboard reads the agent's session logs, so a stop would block the run), `stopped` (blocked: by the dashboard when the agent's session stopped, otherwise waiting for the user), `unknown` (running, but the dashboard cannot confirm it would see a stop) or `none` (done). It is derived, never stored.
+
 **Andon strip**: The top of the dashboard. It says that nothing needs you or turns amber and lists the runs that need you, with their projects and status reasons. These runs come first on the line, count in the page title and can be shown on their own with the waiting filter. Named after the signal board above a factory line.
 
 **The line**: The dashboard's list of active runs (every run that is not done), one row each, with a rail of the four Stages that shows where the run is.

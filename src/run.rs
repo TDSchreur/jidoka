@@ -27,8 +27,8 @@ mod lifecycle;
 mod review_comment;
 use lifecycle::FindingClassification;
 pub(crate) use lifecycle::{
-    ClassifiedFinding, LifecycleRequest, LifecycleSource, merged_during_rework_reason,
-    merged_head_unfetched_reason, parse_lifecycle,
+    AgentLiveness, ClassifiedFinding, LifecycleRequest, LifecycleSource,
+    merged_during_rework_reason, merged_head_unfetched_reason, parse_lifecycle,
 };
 pub(crate) use review_comment::{Comment, CommentLink, ReviewComment};
 mod model_routing;
@@ -72,9 +72,12 @@ pub(crate) const MAX_REWORK: u32 = 99;
 const MAX_SESSIONS: usize = 20;
 /// Sessions kept per run; the oldest are dropped first.
 const KEEP_SESSIONS: usize = 100;
-/// Marks kept on a run's timeline, so a long run cannot grow its record without bound.
+/// Marks kept on a run's timeline, so a long run cannot grow its record without bound. Marks past the cap are ignored:
+/// the oldest are kept, unlike `MAX_EVENTS`, because the first mark anchors the run's active time (ADR-0044). Later work
+/// is then attributed to the last mark, which the usage note reports.
 pub(crate) const MAX_MARKS: usize = 1000;
-/// Blocked and resumed events kept per run, so a run that blocks over and over cannot grow its record without bound.
+/// Blocked and resumed events kept per run, so a run that blocks over and over cannot grow its record without bound;
+/// the oldest are dropped first.
 pub(crate) const MAX_EVENTS: usize = 1000;
 /// CI outcomes kept per run; a run that fails CI more often than this is long past needing a count.
 pub(crate) const MAX_CI_OUTCOMES: usize = 100;
@@ -771,6 +774,40 @@ fn io_invalid(message: impl Into<String>) -> io::Error {
 }
 
 impl UpdateRun {
+    /// Whether the update only records `review` Findings. Pull request review is often handed to the run from
+    /// outside it, by a pull request watch, so such an update is not the run's agent at work (#739). A `user`
+    /// Finding comes from the run's own coordinator and counts as agent activity.
+    pub(crate) fn only_review_findings(&self) -> bool {
+        // Destructured so that a new field must be considered here.
+        let Self {
+            activity,
+            mode,
+            worktree,
+            branch,
+            base_commit,
+            spec,
+            pr,
+            tickets,
+            reports,
+            findings,
+            summaries,
+            sessions,
+            agent_homes,
+            routing,
+        } = self;
+        findings.only_review()
+            && [activity, worktree, branch, base_commit, spec, pr]
+                .iter()
+                .all(|field| field.is_keep())
+            && mode.is_keep()
+            && tickets.is_empty()
+            && reports.is_empty()
+            && summaries.is_empty()
+            && sessions.is_empty()
+            && agent_homes.is_empty()
+            && routing.model_routing.is_keep()
+    }
+
     pub(crate) fn validate(&self) -> Result<(), String> {
         self.activity.validate(MAX_NOTE_BYTES)?;
         if matches!(self.mode, FieldUpdate::Clear) {
