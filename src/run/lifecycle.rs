@@ -4,6 +4,7 @@ use super::{
     MAX_EVENTS, MAX_NOTE_BYTES, PauseKind, Run, RunEvent, RunEventKind, RunStatus, Stage,
     UpdateRun, check_text,
 };
+use crate::usage::{collection::within_watch_window, token_usage::UsageStatus};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -13,6 +14,31 @@ pub(crate) enum LifecycleSource {
     Pause,
     PullRequest,
     Workspace,
+}
+
+/// Whether an agent is working on a run, as `run find` and `run inspect` report it (ADR-0045).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum AgentLiveness {
+    /// Running, and the dashboard reads its agent's session logs, so a stop would have blocked it.
+    Active,
+    /// Blocked: by the dashboard when the agent's session stopped, otherwise waiting for the user.
+    Stopped,
+    /// Running, but the dashboard cannot confirm that it would notice the agent stopping.
+    Unknown,
+    /// Done: no agent works on a done run.
+    None,
+}
+
+impl AgentLiveness {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Stopped => "stopped",
+            Self::Unknown => "unknown",
+            Self::None => "none",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -158,6 +184,30 @@ impl Run {
                 && self.blocking_reason.as_deref() == Some(PauseKind::Compaction.reason()))
     }
 
+    /// Whether an agent is working on this run. `usage_collection` says whether the dashboard collects
+    /// usage; `now` is milliseconds since the Unix epoch.
+    ///
+    /// A running run is `Active` only when the dashboard would block it once its agent stops: usage
+    /// collection is on, the run's usage was read from its session logs, and the dashboard still watches
+    /// it for pauses. Anything it cannot confirm is `Unknown`, never `Active`.
+    pub(crate) fn agent_liveness(&self, usage_collection: bool, now: u64) -> AgentLiveness {
+        match self.status {
+            RunStatus::Done => AgentLiveness::None,
+            RunStatus::Blocked => AgentLiveness::Stopped,
+            RunStatus::Running => {
+                let tracked = self
+                    .usage
+                    .as_ref()
+                    .is_some_and(|usage| usage.status != UsageStatus::NotTracked);
+                if usage_collection && tracked && within_watch_window(self, now) {
+                    AgentLiveness::Active
+                } else {
+                    AgentLiveness::Unknown
+                }
+            }
+        }
+    }
+
     pub(crate) fn automatically_blocked(&self) -> bool {
         self.status == RunStatus::Blocked
             && match self.block_source {
@@ -287,7 +337,75 @@ fn parse_rework(options: &[&str]) -> Result<LifecycleRequest, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_lifecycle;
+    use super::{AgentLiveness, parse_lifecycle};
+    use crate::run::Run;
+
+    const NOW: u64 = 1_800_000_000_000;
+
+    /// A run with `status`, updated an hour before `NOW`, and `usage` as stored.
+    fn run(status: &str, usage: serde_json::Value) -> Run {
+        let mut run = serde_json::json!({
+            "id": "1", "title": "t", "project": "/p", "stage": "build", "status": status, "gates": [],
+            "updated_at": NOW - 3_600_000
+        });
+        if !usage.is_null() {
+            run["usage"] = usage;
+        }
+        serde_json::from_value(run).unwrap()
+    }
+
+    fn tracked() -> serde_json::Value {
+        serde_json::json!({"status": "tracked", "collected_at": NOW})
+    }
+
+    #[test]
+    fn a_done_run_has_no_agent() {
+        assert_eq!(
+            run("done", tracked()).agent_liveness(true, NOW),
+            AgentLiveness::None
+        );
+    }
+
+    #[test]
+    fn a_blocked_run_has_a_stopped_agent() {
+        assert_eq!(
+            run("blocked", tracked()).agent_liveness(true, NOW),
+            AgentLiveness::Stopped
+        );
+    }
+
+    #[test]
+    fn a_running_run_whose_logs_are_read_has_an_active_agent() {
+        assert_eq!(
+            run("running", tracked()).agent_liveness(true, NOW),
+            AgentLiveness::Active
+        );
+    }
+
+    #[test]
+    fn a_running_run_without_tracked_usage_is_unknown() {
+        let not_tracked = serde_json::json!({"status": "not-tracked", "reason": "no session", "collected_at": NOW});
+        for usage in [serde_json::Value::Null, not_tracked] {
+            assert_eq!(
+                run("running", usage).agent_liveness(true, NOW),
+                AgentLiveness::Unknown
+            );
+        }
+        // Past the watch window the dashboard no longer looks for its pauses.
+        let later = NOW + 8 * 24 * 60 * 60 * 1000;
+        assert_eq!(
+            run("running", tracked()).agent_liveness(true, later),
+            AgentLiveness::Unknown
+        );
+    }
+
+    #[test]
+    fn a_running_run_is_unknown_when_usage_collection_is_off() {
+        assert_eq!(
+            run("running", tracked()).agent_liveness(false, NOW),
+            AgentLiveness::Unknown
+        );
+    }
 
     #[test]
     fn rework_takes_one_build_or_define_destination() {
