@@ -35,7 +35,7 @@ pub(crate) struct RunNames {
     pub(crate) claimed: HashSet<String>,
     /// The runs it drives: `run update`, `run sync`, `run advance`, `run block`, `run resume`,
     /// `run rework`, `pr open`, `pr sync` or `pr wait` followed by the id. Only commands that change the
-    /// run's state count, never a read such as `run inspect`; a review-only `run update` still drives.
+    /// run's state count, never a read such as `run inspect` or an observer's review-only `run update`.
     pub(crate) driven: HashSet<String>,
 }
 
@@ -75,15 +75,16 @@ pub(crate) fn named_runs(
         let words = command_words(&segment.text);
         let program = words.first().map(|word| program_name(word));
         let subcommand = (words.get(1), words.get(2));
-        let drives = matches!(
-            subcommand,
-            (
-                Some(&"run"),
-                Some(&("update" | "sync" | "advance" | "block" | "resume" | "rework"))
-            ) | (Some(&"pr"), Some(&("open" | "sync" | "wait")))
-        );
         let observer = matches!(subcommand, (Some(&"run"), Some(&"update")))
             && words.get(4..).is_some_and(is_review_only_update);
+        let drives = !observer
+            && matches!(
+                subcommand,
+                (
+                    Some(&"run"),
+                    Some(&("update" | "sync" | "advance" | "block" | "resume" | "rework"))
+                ) | (Some(&"pr"), Some(&("open" | "sync" | "wait")))
+            );
         let claims = !observer
             && matches!(
                 subcommand,
@@ -525,6 +526,6 @@ mod tests {
             &mut Variables::new(),
         )
         .driven;
-        assert!(driven.contains("1"));
+        assert!(driven.is_empty());
     }
 }
