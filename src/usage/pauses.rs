@@ -23,6 +23,15 @@ impl PauseKind {
         Self::ALL.into_iter().find(|kind| kind.reason() == reason)
     }
 
+    /// The name `run find` and `run inspect` give this kind.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::UsageLimit => "usage_limit",
+            Self::Compaction => "compaction",
+            Self::AgentStopped => "agent_stopped",
+        }
+    }
+
     /// The blocking reason set while this pause lasts.
     pub(crate) fn reason(self) -> &'static str {
         match self {

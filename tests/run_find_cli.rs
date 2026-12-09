@@ -22,6 +22,9 @@ const RUNS: &str = r#"[
 {"id":"5","title":"Merged on Azure","gates":[],"project":"p","stage":"finish","status":"done","worktree":"/w/5","completion":{"kind":"merged","url":"https://dev.azure.com/org/p/_git/repo/pullrequest/9"},"pr":"https://dev.azure.com/org/p/_git/repo/pullrequest/9"},
 {"id":"6","title":"Cleaned up","gates":[],"project":"p","stage":"finish","status":"done","workspace_removed":true,"completion":{"kind":"ci","head":"abc","outcome":"passed"},"pr":"https://dev.azure.com/org/p/_git/repo/pullrequest/9"},
 {"id":"7","title":"Done, CI skipped","gates":[],"project":"p","stage":"finish","status":"done","updated_at":2,"mode":"jidoka-fast","worktree":"/w/7","completion":{"kind":"ci-skipped","head":"abc","reason":"base red"},"pr":"https://github.com/owner/repo/pull/30"},
+{"id":"9","title":"Compacting","gates":[],"project":"p","stage":"build","status":"blocked","blocking_reason":"Context compaction in progress","block_source":"pause","pr":"https://github.com/owner/repo/pull/40"},
+{"id":"10","title":"Agent says compaction","gates":[],"project":"p","stage":"build","status":"blocked","blocking_reason":"Context compaction in progress","block_source":"agent","pr":"https://github.com/owner/repo/pull/41"},
+{"id":"11","title":"Legacy limit","gates":[],"project":"p","stage":"build","status":"blocked","blocking_reason":"Usage limit reached","pr":"https://github.com/owner/repo/pull/42"},
 {"id":"8","title":"Older done run","gates":[],"project":"p","stage":"finish","status":"done","updated_at":1,"mode":"jidoka-balanced","worktree":"/w/8","completion":{"kind":"override","reason":"ok"},"pr":"https://github.com/owner/repo/pull/30"}
 ]"#;
 
@@ -165,7 +168,7 @@ fn finds_the_unfinished_run_of_a_github_pull_request() {
     let found = json(&find(&["--pr", url, "--json"]));
     assert_eq!(
         found,
-        serde_json::json!({"found": true, "id": "3", "title": "Add CSV export", "stage": "finish", "status": "running", "mode": "jidoka-full", "agent": "unknown", "blocking_reason": null})
+        serde_json::json!({"found": true, "id": "3", "title": "Add CSV export", "stage": "finish", "status": "running", "mode": "jidoka-full", "agent": "unknown", "blocking_reason": null, "pause": null})
     );
 }
 
@@ -181,13 +184,28 @@ fn finds_the_unfinished_run_of_an_azure_repos_pull_request() {
         (&found["agent"], &found["blocking_reason"]),
         (&"stopped".into(), &"Agent stopped; it may need you".into())
     );
+    assert_eq!(found["pause"], "agent_stopped");
     let output = find(&["--pr", url]);
     assert!(
         String::from_utf8_lossy(&output.stdout).ends_with(
-            "agent stopped\n  Azure change\n  Blocked: Agent stopped; it may need you\n"
+            "agent stopped\n  Azure change\n  Blocked: Agent stopped; it may need you\n  Pause: agent_stopped\n"
         ),
         "{output:?}"
     );
+}
+
+#[test]
+fn reports_the_pause_only_for_a_block_the_dashboard_set() {
+    let pause = |pr: u32| {
+        let url = format!("https://github.com/owner/repo/pull/{pr}");
+        json(&find(&["--pr", &url, "--json"]))["pause"].clone()
+    };
+    assert_eq!(pause(40), "compaction");
+    // The agent set this block, so its reason text is not a pause.
+    assert_eq!(pause(41), serde_json::Value::Null);
+    // A legacy block without a source is read from its reason.
+    assert_eq!(pause(42), "usage_limit");
+    assert_eq!(pause(30), serde_json::Value::Null);
 }
 
 #[test]

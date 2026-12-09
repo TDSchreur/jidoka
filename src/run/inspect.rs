@@ -633,6 +633,9 @@ pub(crate) fn render(run: &Run, agent: AgentLiveness) -> String {
     if let Some(reason) = &run.blocking_reason {
         out.push_str(&field("Status reason", Some(reason)));
     }
+    if let Some(pause) = run.pause() {
+        out.push_str(&field("Pause", Some(pause.name())));
+    }
     out.push_str(&field("Agent", Some(agent.name())));
     if let Some(activity) = &run.activity {
         out.push_str(&field("Activity", Some(activity)));
@@ -842,6 +845,7 @@ impl crate::cli::Command for InspectCommand {
         if json {
             let mut shown = serde_json::to_value(&run)?;
             shown["agent"] = serde_json::to_value(agent)?;
+            shown["pause"] = serde_json::to_value(run.pause())?;
             shown["plan"] = plan.into();
             if let Some(group) = &group {
                 shown["group"] = group.as_str().into();
