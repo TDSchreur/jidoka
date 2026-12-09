@@ -157,7 +157,7 @@ Otherwise it runs `git worktree remove` (no `--force`), then deletes the branch 
   {"action":"rework","findings":[{"id":"F1","classification":"behavior"},{"id":"F2","classification":"wording"}],"decision":"User approved the behavior fix"}
   ```
 
-- Server-owned fields: `updated_at`, `completion`, `rework`, `block_source`, `rework_history`, `merged_during_rework` and `pr_status` (Open, Draft, Merged or Closed; read about once a minute until merged with `gh`, or `az` and its `azure-devops` extension; unknown without the tool or sign-in). `GET /api/runs[/<id>]` also returns the derived `needs_you`.
+- Server-owned fields: `updated_at`, `completion`, `rework`, `block_source`, `rework_history`, `merged_during_rework` and `pr_status` (Open, Draft, Merged or Closed; read about once a minute until merged with `gh`, or `az` and its `azure-devops` extension; unknown without the tool or sign-in). `GET /api/runs[/<id>]` also returns the derived `needs_you`, and `usage_collection` (whether this dashboard collects usage), which `run find` and `run inspect` use for their `agent` verdict.
 - `DELETE /api/runs/<id>` needs the page's session token (`X-Session-Token`) and removes only the record.
 
 ### What the dashboard shows

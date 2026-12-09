@@ -587,11 +587,11 @@ fn render_reworks(run: &Run, out: &mut String) {
     }
 }
 
+/// The readable form of `run`, with `agent`: whether an agent is working on it.
 #[expect(
     clippy::too_many_lines,
     reason = "formats every section of the run report as one long string builder"
 )]
-/// The readable form of `run`, with `agent`: whether an agent is working on it.
 pub(crate) fn render(run: &Run, agent: AgentLiveness) -> String {
     let mut out = format!("Run {}: {}\n", run.id, shown(&run.title));
     out.push_str(&format!(
