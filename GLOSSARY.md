@@ -103,3 +103,9 @@
 **Milestone**: A named condition in a change group that a person confirms, such as "Bicep module v2.4.0 published". It is created once in its group (`m` and digits), referenced by every run that waits on it, and confirmed or reopened for all of them at once. A confirmation stores its time and an optional evidence URL, not who confirmed it.
 
 **Dependency**: An advisory prerequisite in a change group (`d` and digits): a member run waits on another member's pull request being merged, or on a milestone being confirmed. Jidoka shows outstanding dependencies in group inspection and in Finish and never enforces them.
+
+**Public contract**: Anything outside the changed repository relies on: HTTP routes, methods, status codes, headers, request and response fields and their types; GraphQL, gRPC or protobuf schemas; CLI commands, flags, arguments, output meant for scripts and exit codes; configuration keys, environment variables and their defaults; file, data and on-disk formats; database schema read by other code; events, messages and queue or topic names; exported library APIs (public types, functions, traits, modules); public URLs and documented links.
+
+**Breaking change**: A change to a public contract after which an existing, correct caller fails or behaves differently: removing or renaming something, changing a type, a meaning or a default, making something optional required, or narrowing accepted input. Adding something optional is not breaking.
+
+**Approved break**: A breaking change the spec names explicitly and the user agreed to.
