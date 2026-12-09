@@ -46,6 +46,46 @@ az devops invoke --org <org-url> --detect false --area git --resource pullReques
 
 Leave a declined thread's status `active`.
 
+## Ask for another look
+
+Azure DevOps has no re-request. List the reviewers:
+
+```sh
+az repos pr reviewer list --org <org-url> --detect false --id <id> --output json
+```
+
+Each entry has `id`, `displayName` and `vote`: `-5` is "waiting for author", `-10` rejected, `0` no vote, `5` and `10` approved. Leave out groups (`isContainer: true`). Mention each reviewer whose vote is `-5`, and each author (`author.id`) of a thread you fixed, as `@<identity-id>` in the comment's markdown. Unlike the other placeholders here, the angle brackets are literal Azure DevOps syntax: the id goes inside them, as in `@<6f1c0a2e-...>`. Azure DevOps turns that into a mention and notifies them. Post one general thread with `thread.json`, for example:
+
+```json
+{"comments": [{"parentCommentId": 0, "content": "@<identity-id> @<identity-id> The review comments are addressed in <sha>. Could you take another look?", "commentType": 1}], "status": "closed"}
+```
+
+```sh
+az devops invoke --org <org-url> --detect false --area git --resource pullRequestThreads --route-parameters project=<project> repositoryId=<repository-id> pullRequestId=<id> --http-method POST --in-file thread.json --api-version 7.1 --output json
+```
+
+Status `closed` keeps this note from counting as an unresolved thread; the mention still notifies.
+
+## Failing policy builds
+
+In `az repos pr policy list` (see "Merge"), a build policy has `context.buildId`; with `status` `rejected` its build failed. Other rejected policies (a required reviewer, a linked work item) are not CI. Read the build and the failed task's log:
+
+```sh
+az pipelines runs show --org <org-url> --detect false --project <project> --id <build-id> --output json
+az devops invoke --org <org-url> --detect false --area build --resource timeline --route-parameters project=<project> buildId=<build-id> --api-version 7.1 --output json
+az devops invoke --org <org-url> --detect false --area build --resource logs --route-parameters project=<project> buildId=<build-id> logId=<log-id> --accept-media-type text/plain --out-file <temp-dir>/task.log --api-version 7.1
+```
+
+A policy whose `context.isExpired` or `context.buildIsNotCurrent` is true ran on an older head: wait for the new build. In the timeline, `records` with `type` `Task` and `result` `failed` are the failed steps, and their `log.id` is the `<log-id>`. The log is plain text, written to `task.log`; read it, then delete it. When the timeline has no failed `Task` (the build never ran a step, for example because no agent was available), read the `issues` of its failed records and the build's `validationResults` from `az pipelines runs show` instead, and treat the failure as infrastructure.
+
+The base branch's latest result for the same pipeline (`definition.id` in the build):
+
+```sh
+az pipelines runs list --org <org-url> --detect false --project <project> --pipeline-ids <definition-id> --branch refs/heads/<base> --status completed --query-order QueueTimeDesc --top 1 --output json
+```
+
+A `result` of `failed` means it fails on the base too; no run, or any other result, means you cannot tell, so it does not count as failing there.
+
 ## Update a behind branch
 
 Azure DevOps has no update-branch call, so use the local merge in "Update behind branches". Push with `git push origin HEAD:<branch>` (to `forkSource.repository.remoteUrl` for a fork).

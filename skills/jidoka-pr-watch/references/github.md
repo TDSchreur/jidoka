@@ -1,6 +1,6 @@
 # GitHub commands
 
-Commands for [jidoka-pr-watch](../SKILL.md) on GitHub, using the `gh` CLI signed in as the user. They work the same in Bash and PowerShell. Pass every comment body and GraphQL query through a file (`--body-file`, `-F name=@file`) instead of inline quoting, because multi-line text and quotes break differently in each shell. Write those files to a temporary directory outside the repository (`mktemp -d` on Linux, `$env:TEMP` on Windows) and delete them afterwards.
+Commands for [jidoka-pr-watch](../SKILL.md) on GitHub, using the `gh` CLI signed in as the user. They work the same in Bash and PowerShell. Pass every comment body, JSON body and GraphQL query through a file (`--body-file`, `--input`, `-F name=@file`) instead of inline quoting, because multi-line text and quotes break differently in each shell. Write those files to a temporary directory outside the repository (`mktemp -d` on Linux, `$env:TEMP` on Windows) and delete them afterwards.
 
 ## Who and where
 
@@ -87,6 +87,39 @@ gh api repos/<owner>/<name>/pulls/<number>/reviews --paginate
 ```sh
 gh pr comment <number> --body-file reply.md
 ```
+
+## Ask for another look
+
+Each reviewer's latest review is the newest entry for their `user.login` in the reviews list above; `state` `CHANGES_REQUESTED` means it still asks for changes. Leave out bots (`user.type` `Bot`). Write `reviewers.json` holding `{"reviewers": ["<login>", "<login>"]}` and re-request their review:
+
+```sh
+gh api repos/<owner>/<name>/pulls/<number>/requested_reviewers --method POST --input reviewers.json
+```
+
+This works for a reviewer who already reviewed: it asks them again.
+
+## Failing checks
+
+```sh
+gh pr checks <number> --json name,bucket,link,workflow
+```
+
+`bucket` `fail` is a failed check; `pending` is not finished yet, and `cancel` is reported, not fixed. For a GitHub Actions check, `link` is `https://github.com/<owner>/<name>/actions/runs/<run-id>/job/<job-id>`; read the failed steps' log with:
+
+```sh
+gh run view <run-id> --repo <owner>/<name> --log-failed
+```
+
+A check from another service links elsewhere and has no log here: follow its link only to read, and report it when you cannot tell what failed.
+
+The base branch's latest results, to see whether the same check fails there too:
+
+```sh
+gh api repos/<owner>/<name>/commits/<base>/check-runs --method GET -f per_page=100
+gh api repos/<owner>/<name>/commits/<base>/status
+```
+
+Match the check by `check_runs[].name` (its `conclusion` `failure` or `timed_out` means it fails there) or by `statuses[].context` (`state` `failure` or `error`). No result for the check on the base means you cannot tell, so it does not count as failing there.
 
 ## Update a behind branch
 

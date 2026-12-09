@@ -39,6 +39,26 @@ git diff origin/<target>...origin/<source> -- <path>
 
 The description is `description`; `status` is `active`, `completed` (merged) or `abandoned`. Work item details: `az boards work-item show --org <org-url> --detect false --id <wi> --output json`. In threads, ignore `isDeleted: true` and system threads (every comment `commentType: "system"`). For a pull request from a fork (`forkSource` set), fetch from `forkSource.repository.remoteUrl` instead, or fetch `refs/pull/<id>/merge` from origin and diff its two parents.
 
+## Earlier review
+
+```sh
+az devops invoke --org <org-url> --detect false --area git --resource pullRequestIterations --route-parameters project=<project> repositoryId=<repository-id> pullRequestId=<id> --api-version 7.1 --output json
+```
+
+In the threads (see "Read one"), the user's comments are those whose `author.uniqueName` matches the signed-in user, case-insensitively. None means a first review. Otherwise take the newest `publishedDate` among them. Each iteration in the response's `value` is one push to the pull request, with `id`, `createdDate` and `sourceRefCommit.commitId`: the newest iteration created before that comment is the one the user saw, and its `sourceRefCommit.commitId` is the last reviewed commit.
+
+The user's earlier threads are those whose first comment (`id` 1) is the user's and whose `status` is `active` or `pending`. Reply to one with `reply.json` holding `{"content": "<reply>", "parentCommentId": 1, "commentType": 1}`:
+
+```sh
+az devops invoke --org <org-url> --detect false --area git --resource pullRequestThreadComments --route-parameters project=<project> repositoryId=<repository-id> pullRequestId=<id> threadId=<thread-id> --http-method POST --in-file reply.json --api-version 7.1 --output json
+```
+
+Resolve an addressed thread with `status.json` holding `{"status": "fixed"}`:
+
+```sh
+az devops invoke --org <org-url> --detect false --area git --resource pullRequestThreads --route-parameters project=<project> repositoryId=<repository-id> pullRequestId=<id> threadId=<thread-id> --http-method PATCH --in-file status.json --api-version 7.1 --output json
+```
+
 ## Post the comments
 
 One thread per comment. For an inline comment, `thread.json`:
@@ -55,7 +75,7 @@ One thread per comment. For an inline comment, `thread.json`:
 }
 ```
 
-`filePath` starts with `/`. For the summary, leave out `threadContext`.
+`filePath` starts with `/` and must be one of the pull request's changed files (`git diff --name-only <merge-base> <head>`). For the summary, leave out `threadContext`.
 
 ```sh
 az devops invoke --org <org-url> --detect false --area git --resource pullRequestThreads --route-parameters project=<project> repositoryId=<repository-id> pullRequestId=<id> --http-method POST --in-file thread.json --api-version 7.1 --output json
