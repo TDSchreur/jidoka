@@ -21,6 +21,8 @@ Fix actionable findings in Reworks 1 and 2. Rework 3 can start without a decisio
 
 After Rework 3, or when a finding cannot be resolved, block and ask the user whether to do one more Rework, list the findings in the pull request and finish, or stop.
 
+For a confirmed unapproved compatibility break, the option to list it in the pull request and finish is unavailable. At the cap or whenever a decision is needed, ask the user whether to authorize a Rework to restore the contract, approve the break through a Rework to Define, or stop. Keep the Finding open while waiting. The requirement to resolve the break also applies when other Findings can be deferred.
+
 After any of these decisions, leave the run blocked if the user chose to stop. Otherwise do these steps in this order, because the Rework takes every Finding that is still open:
 
 1. Resume with `jidoka run resume <id> --source "<user's decision>"`.
