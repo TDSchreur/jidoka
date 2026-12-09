@@ -501,12 +501,17 @@ mod tests {
     fn observer_commands_claim_no_run() {
         let ids = HashSet::from(["1"]);
         let claimed = |command: &str| named_runs(command, &ids, &mut Variables::new()).claimed;
+        // `--agent-home` must be absolute on the platform the test runs on.
+        let agent_home = if cfg!(windows) { "C:/h" } else { "/h" };
+        let with_agent_home = format!(
+            "jidoka run update 1 --finding review - Rename --session s-1234567 --agent-home copilot={agent_home}"
+        );
         for command in [
             "jidoka run inspect 1",
             "jidoka run inspect 1 --json",
             "jidoka run update 1 --finding review - 'Rename it'",
             r#"jidoka run update 1 --finding review - "Rename it" --review-comment https://github.com/o/r/pull/7#discussion_r11"#,
-            "jidoka run update 1 --finding review - Rename --session s-1234567 --agent-home copilot=/h",
+            with_agent_home.as_str(),
         ] {
             assert!(claimed(command).is_empty(), "{command}");
         }
