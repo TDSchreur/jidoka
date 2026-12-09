@@ -1,10 +1,14 @@
 ## Check reviews
 
-Run `jidoka-compat-review` (the `compatibility` check listed by `run next`) in parallel with `jidoka-code-review`.
+Run `jidoka-compat-review` (the `compatibility` check listed by `run next`) in parallel with `jidoka-code-review`. Follow the Compatibility review instructions from `run next`, including the step for the configured contract-diff command.
 
 Use `jidoka-security-review` on the same range as the code review when the change meaningfully affects a security boundary or sensitive data flow, such as authorization, or handling secrets or untrusted input across a boundary; a touched file or dependency alone is not sufficient. Otherwise skip it and say why. Honor an explicit user request for a security review. Follow Model routing when supplied for Check: it says which model and effort `jidoka-code-review`'s agents and `jidoka-compat-review` use.
 
-Record every issue a check reports as a Finding, those you will fix and those you judge not worth fixing: `jidoka run update <id> --finding <check> <location|-> "<text>"` (repeat `--finding`; `<check>` is a name listed by `run next`, or `security` for `jidoka-security-review`, `<location>` is a file and line or `-`). Findings from the Standards and Spec reviews of `jidoka-code-review` go under the `code-review` check. Jidoka records the reviewed commit. Record only what the checks reported; do not invent findings. Resolve each Finding that is not being fixed in Check with `--finding-status <finding-id>=dismissed:<reason>` (not a real problem) or `<finding-id>=deferred:<reason>` (a real problem left unfixed on purpose); a reason is required for both.
+Record Findings with `jidoka run update <id> --finding <check> <location|-> "<text>"`. Repeat `--finding` as needed, using a check name listed by `run next` or `security` for `jidoka-security-review`, and a file and line or `-` for the location. Jidoka records the reviewed commit.
+
+For `compatibility`, follow the Finding rules in the Compatibility review instructions from `run next`.
+
+For all other checks, record what the checks reported, including issues you judge not worth fixing. Use `code-review` for Findings from the Standards and Spec reviews. Resolve Findings you will leave unfixed with `--finding-status <finding-id>=dismissed:<reason>` for an issue that is not real, or `<finding-id>=deferred:<reason>` for a real issue left unfixed on purpose. Give a reason in both cases.
 
 Wait until every check you started in Check (for example both the Standards and Spec reviews of `jidoka-code-review`, the compatibility review, and a security review) has reported, and record all their findings, before starting a Rework. A check result that still arrives after the Rework started is recorded in Build (after a Rework to Define, once the run is back in Build) with `jidoka run update <id> --finding <check> <location|-> "<text>"`; it joins the current Rework in Build. The recorded Stage exit keeps the Findings and classifications from the time the Rework started. If the current Rework is Rework 3 classified `wording` (with no recorded decision for behavior fixes) and the late finding needs a behavior fix, leave it open for the next Check to seek the user's decision before fixing it.
 

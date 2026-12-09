@@ -23,12 +23,13 @@ Before going further, confirm the fixed point resolves (`git rev-parse <fixed-po
 
 ### 2. Identify the spec source
 
-Look for the originating spec, in this order:
+Use the spec source supplied by the caller, including a saved plan path, a tracker reference, or the spec itself. Fetch a supplied tracker reference using the tracker workflow. If you cannot read the supplied source, report the problem and ask for it before judging approvals.
+
+When the caller supplies no spec source, look for the originating spec in this order:
 
 1. Issue references in the commit messages (`#123`, `Closes #45`, etc.), fetched via the workflow in the tracker doc.
-2. A path the user passed as an argument.
-3. A spec file under `docs/`, `specs/`, or `.scratch/` matching the branch name or feature.
-4. If nothing is found, ask the user where the spec is. If they say there isn't one, review without it: every break is reported as `approved: no spec`.
+2. A spec file under `docs/`, `specs/`, or `.scratch/` matching the branch name or feature.
+3. If nothing is found, ask the user where the spec is. If they say there isn't one, review without it and report every break as `approved: no spec`.
 
 Approval comes only from the spec's Compatibility section (or, in a spec without one, a passage that names the break explicitly). A spec that asks for a rename approves the new name, not dropping the old one.
 
