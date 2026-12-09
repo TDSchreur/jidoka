@@ -43,7 +43,7 @@ The dashboard reads token counts from your agents' session logs and shows them p
 
 ## Pauses and requests for attention
 
-The dashboard checks the coordinator logs of Claude Code, Codex and Copilot for user-input requests and finished responses while a run is active, and marks the run blocked with "Agent stopped; it may need you" under **Needs you**. The dashboard clears its own block when the session resumes; manual blocks and finished runs are untouched.
+The dashboard checks the coordinator logs of Claude Code, Codex and Copilot for user-input requests and finished responses while a run is active, and marks the run blocked with "Agent stopped; it may need you" under **Needs you**. The dashboard clears its own block when the session resumes; manual blocks and finished runs are untouched. Recording only `review` Findings on a run, as a pull request watch does when it hands over review comments, does not count as the agent resuming, so a stopped run stays blocked.
 
 Codex can finish a coordinator turn while a subagent still works, and in the logs of [issue #448](https://github.com/TDSchreur/jidoka/issues/448) child messages did not start a new turn, so a finished Codex turn counts as needing attention even with a child outstanding (observed, not guaranteed; [ADR 0002](adr/0002-codex-attention-and-subagents.md)).
 

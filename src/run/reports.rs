@@ -44,6 +44,11 @@ pub(crate) struct ReportsUpdate {
 }
 
 impl ReportsUpdate {
+    /// Whether the update records no reports.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ticket_reports.is_empty() && self.run_reports.is_empty()
+    }
+
     /// Reads `--ticket-report` or `--run-report` and the values after it.
     pub(super) fn parse_option<'a>(
         &mut self,
