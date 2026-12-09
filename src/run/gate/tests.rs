@@ -78,6 +78,13 @@ pub(super) fn run(stage: Stage) -> Run {
         .insert(Stage::Finish, "Implemented the task".into());
     run
 }
+/// A passing `checks-recorded` result for the compatibility check.
+fn compatibility() -> Record {
+    Record {
+        check: Some("compatibility".to_owned()),
+        ..result(Gate::ChecksRecorded, true)
+    }
+}
 fn result(gate: Gate, passed: bool) -> Record {
     Record {
         gate,
@@ -361,6 +368,7 @@ fn full_run_walks_stages_and_rework_with_ticket_verification() {
     update(&["--ticket-status", &format!("{reopened}=done")]);
     advance().unwrap();
     gate(result(Gate::ChecksRecorded, true)).unwrap();
+    gate(compatibility()).unwrap();
     let error = advance().unwrap_err();
     assert!(error.contains("F1 are open"), "{error}");
     assert!(gate(result(Gate::NoActionableFindings, true)).is_err());
@@ -405,6 +413,9 @@ fn a_rework_from_finish_needs_fresh_check_gates_and_ci_on_the_new_head() {
                 .record_gate("1", |run| record(run, result(gate, true), &git))
                 .unwrap();
         }
+        store
+            .record_gate("1", |run| record(run, compatibility(), &git))
+            .unwrap();
     };
     pass_check();
     advance_stored(&store, &git, &host()).unwrap();
@@ -627,6 +638,27 @@ fn a_finding_opened_after_review_blocks_next_and_advance() {
 }
 
 #[test]
+fn a_compatibility_finding_is_accepted_and_the_gate_names_the_missing_check() {
+    let git = FakeGit(RefCell::new("abc1234".into()));
+    let mut run = run(Stage::Check);
+    run.mode = Some(Mode::Balanced);
+    record_on(&mut run, result(Gate::ChecksRecorded, true), &git).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("runs.json");
+    std::fs::write(&path, serde_json::to_vec(&[&run]).unwrap()).unwrap();
+    let store = crate::run::RunStore::open(&path).unwrap();
+    let update =
+        crate::run::parse_update(&["--finding", "compatibility", "-", "Route removed"]).unwrap();
+    let run = store.update_with("1", update, &git).unwrap().unwrap();
+    assert_eq!(run.findings[0].check, "compatibility");
+    let error = advance_stored(&store, &git, &host()).unwrap_err();
+    assert!(
+        error.contains("Check compatibility has no passing result on HEAD"),
+        "{error}"
+    );
+}
+
+#[test]
 fn named_gate_failures_show_their_evidence_for_the_current_pass() {
     let git = FakeGit(RefCell::new("abc1234".into()));
     for (stage, gate, subject) in [
@@ -837,6 +869,7 @@ fn review_modes_verify_the_final_commit_after_review_and_rework() {
                 .contains("checks-recorded")
         );
         record_on(&mut run, result(Gate::ChecksRecorded, true), &git).unwrap();
+        record_on(&mut run, compatibility(), &git).unwrap();
         advance_on(&mut run, &git, &host()).unwrap();
         assert_eq!(run.stage, Stage::Finish);
     }
@@ -1081,6 +1114,7 @@ fn check_requires_recorded_passing_results() {
     let mut run = run(Stage::Check);
     run.mode = Some(Mode::Balanced);
     record_on(&mut run, result(Gate::ChecksRecorded, true), &git).unwrap();
+    record_on(&mut run, compatibility(), &git).unwrap();
     record_on(&mut run, result(Gate::NoActionableFindings, false), &git).unwrap();
     assert!(advance_on(&mut run, &git, &host()).is_err());
     record_on(&mut run, result(Gate::NoActionableFindings, true), &git).unwrap();
@@ -1165,6 +1199,7 @@ fn stale_check_evidence_blocks_guidance_and_advance() {
     ] {
         record_on(&mut run, result(gate, true), &git).unwrap();
     }
+    record_on(&mut run, compatibility(), &git).unwrap();
     let next = crate::run::next::build(&run, &git).unwrap();
     let next_json = serde_json::to_value(next).unwrap();
     let gates = &next_json["gates"];
@@ -1234,6 +1269,7 @@ fn advance_rejects_head_change_during_check_selection() {
     let mut run = run(Stage::Check);
     run.mode = Some(Mode::Balanced);
     record_on(&mut run, result(Gate::ChecksRecorded, true), &steady).unwrap();
+    record_on(&mut run, compatibility(), &steady).unwrap();
     record_on(&mut run, result(Gate::NoActionableFindings, true), &steady).unwrap();
     record_on(&mut run, result(Gate::Verified, true), &steady).unwrap();
     let error = advance_on(&mut run, &MovingHead(std::cell::Cell::new(0)), &host()).unwrap_err();

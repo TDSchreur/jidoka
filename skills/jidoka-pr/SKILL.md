@@ -1,6 +1,6 @@
 ---
 name: jidoka-pr
-description: "Write a pull request description that reviewers can scan quickly: a visual summary (diagram, diff-sketch or tree), before-and-after evidence, and merge danger (one-way or two-way door, blast radius). Use whenever drafting or rewriting a pull request or merge request description."
+description: "Write a pull request description that reviewers can scan quickly: a visual summary (diagram, diff-sketch or tree), before-and-after evidence, and merge danger (one-way or two-way door, blast radius). Use whenever drafting, rewriting or refreshing a pull request or merge request description, also after new commits on an open pull request."
 metadata:
   credits:
     skill: show-me
@@ -12,6 +12,8 @@ metadata:
 Before drafting, look for the repository's own pull request template on the base branch. Run `git fetch origin <base>`, then read it from the remote, not the working tree, since the local branch may be behind: `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/`, `docs/pull_request_template.md` or `pull_request_template.md` (Azure Repos: `.azuredevops/pull_request_template.md`). Use `git show origin/<base>:<path>` or `git ls-tree` to read it.
 
 When the repository has a template, fill it in: keep its headings, order and checklist, and replace placeholders with real content. Add the visual, evidence, merge danger and review content below only where the template has no place for it, as extra sections at the end. Otherwise draft the PR body from the built-in template below. Return only the final description.
+
+When the pull request already exists, refresh its description instead of starting over (see "Refresh").
 
 Built-in template for the PR body:
 
@@ -36,6 +38,8 @@ Built-in template for the PR body:
 
 <optional: description>
 
+<optional: approved breaking changes, or "No public contract changed.">
+
 **Blast Radius:** <one-word description>
 
 <optional: potential ramifications of merge>
@@ -44,6 +48,18 @@ Built-in template for the PR body:
 
 <optional: the reviews that ran and their outcome, skipped reviews with the reason, and remaining findings>
 ```
+
+## Refresh
+
+Read the current description from the host, not from memory, since people edit it: `gh pr view <number> --json body` on GitHub, or the `description` field of `az repos pr show --id <id> --org <org-url> --detect false --output json` on Azure DevOps.
+
+- Keep what a person wrote: notes, reviewer instructions, screenshots, ticked checklist boxes, and their edits inside generated sections. When you cannot tell who wrote a part, keep it.
+- Keep the template's sections, headings and order.
+- Rewrite only what the new commits changed: the Summary visual when the change's shape changed, and Evidence, Merge Danger and Review.
+- Evidence describes the change as it is now: keep the before-and-after pairs that still hold, replace the ones the new commits made wrong, and add pairs for what they added.
+- Review keeps the bullets of earlier rounds and adds one for each review that ran on the new commits.
+
+Return the whole updated description.
 
 ## Title
 
@@ -102,6 +118,18 @@ When the change edits agent skills, include a `**Skill check:**` line taken from
 ### Merge Danger
 
 Describe whether it's a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions are one-way doors.
+
+Approved breaking changes make the door one-way, because callers move once the change ships. They are breaks of a public contract (a route, schema, CLI flag, config key, file format, event or exported API that callers outside the repository rely on) that the spec's Compatibility section names or a compatibility review reported.
+
+List each break under the door, with what callers must do:
+
+```markdown
+- **Breaking:** `GET /orders` is renamed to `GET /purchase-orders`. Callers must switch to the new path; the old one returns 404.
+```
+
+When a compatibility review ran and found no public contract change, write the single line `No public contract changed.` instead.
+
+Otherwise leave contracts out.
 
 The blast radius is the potential impact or scope of the changes introduced by this PR. Consider all possibilities. Examples are layout shift, breakages for consumers, mobile responsiveness, etc.
 

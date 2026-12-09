@@ -112,6 +112,7 @@ fn main() {
         "jidoka-tdd",
         "jidoka-code-review",
         "jidoka-security-review",
+        "jidoka-compat-review",
         "jidoka-pr",
         "jidoka-run-report",
         "jidoka-setup",
@@ -120,6 +121,7 @@ fn main() {
         "jidoka-cross-repo-change",
         "jidoka-work-through-plan",
         "jidoka-pr-watch",
+        "jidoka-pr-review",
     ] {
         files(
             Path::new("skills"),

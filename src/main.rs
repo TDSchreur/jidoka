@@ -79,6 +79,9 @@ fn run_cli() -> Result<u8, Box<dyn std::error::Error>> {
         ["run", "next", rest @ ..] if names(rest) => {
             return execute::<run::next::NextCommand>(rest);
         }
+        ["run", "compat", rest @ ..] if names(rest) => {
+            return execute::<run::compat::CompatCommand>(rest);
+        }
         ["run", "gate", rest @ ..] if rest.len() >= 2 && names(rest) => {
             return execute::<run::gate::GateCommand>(rest);
         }

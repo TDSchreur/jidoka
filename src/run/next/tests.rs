@@ -87,6 +87,8 @@ fn balanced_check_offers_advance_with_applicable_checks() {
     assert_eq!(kinds, [("stage", Some(Stage::Finish))]);
     let checks = next.checks.unwrap();
     assert_eq!(checks.applicable[0].name, "code-review");
+    let applicable: Vec<_> = checks.applicable.iter().map(|c| c.name).collect();
+    assert_eq!(applicable, ["code-review", "compatibility"]);
 }
 
 #[test]

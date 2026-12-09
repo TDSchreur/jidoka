@@ -191,6 +191,7 @@ pub(crate) fn diagnose(project: &Path, agent: Option<Agent>, machine: &Machine) 
     // A warning never blocks, so this check stays out of `shared_ok`.
     let windows_lint = windows_lint_check(&root, machine);
     let verify_command = verify_command_check(&setup);
+    let compat_command = compat_command_check(&setup);
     let skills_version = skills_version_check(machine);
     let agents: Vec<AgentReport> = checked
         .into_iter()
@@ -206,6 +207,7 @@ pub(crate) fn diagnose(project: &Path, agent: Option<Agent>, machine: &Machine) 
         .collect();
     let shared_ok = project_checks.iter().all(Check::passed);
     project_checks.push(verify_command);
+    project_checks.push(compat_command);
     project_checks.extend(windows_lint);
     project_checks.extend(skills_version);
     let agents_ok = match agent {
@@ -465,6 +467,33 @@ fn verify_command_check(setup: &Path) -> Check {
             error.lines().next().unwrap_or_default(),
             FIX,
         ),
+    }
+}
+
+/// Whether `.jidoka/jidoka.toml` names the contract-diff command that `jidoka run compat` runs. Skipped without
+/// a `[compat]` table, which is optional; a warning when the table is wrong, because the command then refuses.
+fn compat_command_check(setup: &Path) -> Check {
+    use crate::verification::{CONFIG_FILE, parse_compat_config};
+    const ID: &str = "compat-command";
+    const FIX: &str = "Correct the `[compat]` table of `.jidoka/jidoka.toml` in the main checkout: `command` is the contract-diff command as an argument array, with `{base}` where the base commit goes, for example `command = [\"cargo\", \"semver-checks\", \"--baseline-rev\", \"{base}\"]`; or remove the table.";
+    const NONE: &str = "no [compat] table in .jidoka/jidoka.toml, so `jidoka run compat` runs no contract-diff command";
+    let path = setup.join(CONFIG_FILE);
+    if !path.exists() {
+        return Check::skipped(ID, NONE);
+    }
+    match read_doc(&path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))
+        .and_then(|text| parse_compat_config(&text, &path))
+    {
+        Ok(Some(config)) => Check::pass(
+            ID,
+            format!(
+                ".jidoka/jidoka.toml checks contracts with `{}`",
+                config.command().join(" ")
+            ),
+        ),
+        Ok(None) => Check::skipped(ID, NONE),
+        Err(error) => Check::warning(ID, error.lines().next().unwrap_or_default(), FIX),
     }
 }
 

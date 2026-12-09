@@ -267,18 +267,36 @@ fn a_session_claims_a_run_only_through_an_executed_update_command() {
             one(20, "n2", bash(&format!("cat notes.md # jidoka run stats {RUN_A}"))),
         ],
     );
-    // Any executed command that names the run claims it, not only an update.
+    // Any executed command that changes or checks the run claims it, not only an update.
     world.session(
-        "inspector",
+        "checker",
         &[one(
             30,
             "i1",
-            bash(&format!("jidoka run inspect {RUN_A} --json")),
+            bash(&format!("jidoka run check {RUN_A} --json")),
         )],
+    );
+    // An observer only reads the run (`run inspect`) or hands it review Findings: no claim.
+    world.session(
+        "observer",
+        &[
+            one(
+                40,
+                "o1",
+                bash(&format!("jidoka run inspect {RUN_A} --json")),
+            ),
+            one(
+                50,
+                "o2",
+                bash(&format!(
+                    "jidoka run update {RUN_A} --finding review - 'Rename it'"
+                )),
+            ),
+        ],
     );
     let target = run(RUN_A, 0, Some(100), &[]);
     let result = world.analyze(&target, std::slice::from_ref(&target));
-    assert_eq!(result.sessions, ["executed", "inspector"]);
+    assert_eq!(result.sessions, ["checker", "executed"]);
     assert_eq!(result.total.requests, 3);
 }
 

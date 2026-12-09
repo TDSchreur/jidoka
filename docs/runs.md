@@ -49,7 +49,7 @@ A run records the context a new session needs to continue it: references and sho
 | `--unticketed`, `--clear-tickets` | Declare work without tickets, or remove the plan. Listing tickets replaces an unticketed plan. |
 | `--run-report <skill\|activity> "<text>"` (repeat) | A short report on the run, with the current stage and server time. |
 | `--ticket-report "<reference>" <skill\|activity> "<text>"` (repeat) | The same for a listed ticket. |
-| `--finding <check> <location\|-> "<text>"` (repeat) | An open [Finding](../GLOSSARY.md) from a check (a name `run next` lists, `security`, `review` for pull request or human review, or `user` for a direct request from the user), in Check, in Build during a Rework, or in Finish of Full and Balanced (also while blocked; Fast has no Rework and refuses it). A done run takes only `review` and `user` Findings, in Full and Balanced while its pull request can still take a Rework from done ([ADR-0044](adr/0044-a-rework-can-start-from-done-while-the-pull-request-is-open.md)); otherwise it refuses them. Ids F1, F2, ... per run; the reviewed commit (HEAD) and time are captured. |
+| `--finding <check> <location\|-> "<text>"` (repeat) | An open [Finding](../GLOSSARY.md) from a check (a name `run next` lists, such as `code-review` or `compatibility`, `security`, `review` for pull request or human review, or `user` for a direct request from the user), in Check, in Build during a Rework, or in Finish of Full and Balanced (also while blocked; Fast has no Rework and refuses it). A done run takes only `review` and `user` Findings, in Full and Balanced while its pull request can still take a Rework from done ([ADR-0044](adr/0044-a-rework-can-start-from-done-while-the-pull-request-is-open.md)); otherwise it refuses them. Ids F1, F2, ... per run; the reviewed commit (HEAD) and time are captured. |
 | `--review-comment <link>` | Right after a `--finding review ...`: the pull request comment that Finding came from ([ADR-0043](adr/0043-a-finding-records-its-review-comment.md)). Accepted links: a GitHub pull request URL ending in `#discussion_r<id>` (review thread comment), `#issuecomment-<id>` (conversation comment) or `#pullrequestreview-<id>` (review body), or an Azure DevOps pull request URL ending in `?discussionId=<thread-id>&commentId=<comment-id>`. The link must be on the run's recorded pull request. Jidoka compares links the way `run find` compares pull requests, so another spelling of the same comment counts as the same: a Finding whose comment is already on the run is not recorded, and `run update` names the Finding that has it without failing the rest of the update. The run record shows it as `review_comment: {url, replied_at, answered_at, answer_error}`: the last three record whether `jidoka pr open` replied to the comment, answered it (replied and resolved) or failed, after the Finding was fixed ([Pull requests and CI](pull-requests.md)). `run inspect` and the dashboard show the link. |
 | `--finding-status <id>=<open\|fixed\|dismissed\|deferred>[:<reason>]` (repeat) | A Finding's outcome. `dismissed` and `deferred` need a reason, the others refuse one; `fixed` records HEAD as the fix commit. In Build during a Rework only `fixed` is allowed; in Finish `fixed` is refused, because fixes come from a Rework. A done run refuses `open`, but still takes `dismissed` and `deferred`. |
 | `--summary <stage>=<text>` | A short summary per stage, kept after later stages begin. |
@@ -77,6 +77,7 @@ jidoka run advance <id> --summary finish="<what was completed>"
 | --- | --- |
 | `run next <id> [--json]` | Prints the current stage, instructions, open gates, allowed moves (next stage, and a Rework from Check or Finish while a Finding is open), summaries, tickets and the stage's routed model and effort. A done Full or Balanced run whose pull request can still take review follow-ups gets the Finish instructions and its Rework move, with a note that says so. In Check it also lists applicable and skipped checks (selection needs a readable diff from the base commit to HEAD) with their instructions, gates and routes. |
 | `run gate <id> <gate> <pass\|fail> [--evidence "<text>"]` | Records a gate result for the current stage and Rework; a later result replaces an earlier one. |
+| `run compat <id>` | Runs the project's contract-diff command against the base commit for the compatibility Review and records the outcome ([Compatibility command](#compatibility-command)). |
 | `run advance <id>` | Checks the gates and moves on, or marks Finish done. Prints `Advanced run <id>` and the next stage's instructions (`--json`: the `run next --json` object). |
 | `run block`, `run resume`, `run rework` | See below. |
 | `run inspect <id> [--json]` | Prints context, Findings with their source (the check name, such as `from review`), Reworks, model routing and events. Each Rework shows its number, origin (`check` or `finish`), destination (`build` or `define`), the `head` it started at, classification, included Findings and decision; one saved before origin and destination were stored shows as from `check` to `build`, without a head. It also prints `Agent` with the run's agent verdict, as `run find` describes. `--json` also carries `agent` and `pause` (the same values as `run find`, next to the stored run fields; the text shows `Pause` when set), `ci_outcomes` (the CI verdicts `pr wait` and the CI gate saw: time, stage, head, outcome; [ADR-0038](adr/0038-the-run-record-keeps-a-capped-list-of-ci-outcomes.md)) and `routing_verdicts`. |
@@ -196,6 +197,29 @@ Each command is an argument array started directly, without a shell, so it behav
 6. records pass or fail from the exit status, bound to that commit, with command, exit status, duration and log path.
 
 A failure prints the last 40 lines of the log and records `fail`. A command past `timeout-minutes` is stopped (whole process tree) and recorded as `fail`. Ctrl-C stops the tree, records nothing and exits 130. See [ADR-0028](adr/0028-jidoka-runs-the-verification-command-for-the-verified-gates.md).
+
+### Compatibility command
+
+A project can also name a deterministic contract-diff command in the same file, for the compatibility Review in Check. The `[compat]` table is optional and independent of `[verify]`:
+
+```toml
+[compat]
+command = ["oasdiff", "breaking", "--fail-on", "ERR", "{base}:openapi.yaml", "openapi.yaml"] # required in the table
+windows-command = ["pwsh", "-File", "compat.ps1", "{base}"]                                 # optional: falls back to command
+```
+
+Other examples: `["cargo", "semver-checks", "--baseline-rev", "{base}"]` for a Rust library crate, `["buf", "breaking", "--against", ".git#ref={base}"]` for protobuf. Commands are argument arrays started without a shell, and unknown keys are refused, as for `[verify]`.
+
+`jidoka run compat <id>`:
+
+1. prints that no command is configured and exits 0, recording nothing, when the main checkout's `.jidoka/jidoka.toml` has no `[compat]` table;
+2. needs the run's worktree and base commit;
+3. replaces `{base}` in every argument with the run's base commit (the full SHA) and also sets `JIDOKA_BASE_COMMIT` to it;
+4. runs the command in the worktree, uncommitted changes included, with stdin closed and the 30-minute timeout, logging to `logs/<run-id>/compat-<time>.log` in the [data folder](../README.md#where-runs-are-stored);
+5. records an `activity` run report with the command, how it ended, the base, HEAD and the log path;
+6. prints the log's last 40 lines and the outcome.
+
+Exit 0 means the tool found no break, and `run compat` exits 0. Any other exit, or the timeout, means the tool reported a break or failed: `run compat` exits non-zero, and the agent records each reported break the spec does not approve as a Finding under `compatibility`. Ctrl-C stops the tree, records nothing and exits 130. `jidoka doctor` shows the table as the `compat-command` check. See [ADR-0051](adr/0051-a-configured-contract-diff-command-runs-in-the-compatibility-review.md).
 
 ## Change groups
 

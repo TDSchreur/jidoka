@@ -106,6 +106,57 @@ fn commands_fall_back_per_platform() {
 }
 
 #[test]
+fn a_compat_table_is_read_on_its_own_and_falls_back_per_platform() {
+    let path = Path::new(CONFIG_FILE);
+    let only = "[compat]\ncommand = [\"oasdiff\", \"{base}:api.yaml\"]\n";
+    let compat = parse_compat_config(only, path).unwrap().unwrap();
+    for windows in [false, true] {
+        assert_eq!(
+            compat.command_for(windows),
+            argv(&["oasdiff", "{base}:api.yaml"])
+        );
+    }
+    assert_eq!(compat.command(), compat.command_for(cfg!(windows)));
+    // The verified gates still refuse a file with only [compat].
+    let error = config(only).unwrap_err();
+    assert!(error.contains("has no `[verify] command`"), "{error}");
+
+    let both = "[verify]\ncommand = [\"make\"]\n[compat]\ncommand = [\"diff\"]\nwindows-command = [\"win-diff\"]\n";
+    let compat = parse_compat_config(both, path).unwrap().unwrap();
+    assert_eq!(compat.command_for(false), argv(&["diff"]));
+    assert_eq!(compat.command_for(true), argv(&["win-diff"]));
+    assert_eq!(config(both).unwrap().command(Scope::Full), argv(&["make"]));
+
+    for text in ["", "[verify]\ncommand = [\"make\"]\n"] {
+        assert!(
+            parse_compat_config(text, path).unwrap().is_none(),
+            "{text:?}"
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    assert!(read_compat_config(dir.path()).unwrap().is_none());
+}
+
+#[test]
+fn an_empty_compat_command_or_unknown_key_is_refused() {
+    for (text, expected) in [
+        ("[compat]\ncommand = []\n", "`[compat] command`"),
+        (
+            "[compat]\ncommand = [\"diff\"]\nwindows-command = [\"\"]\n",
+            "`[compat] windows-command`",
+        ),
+        (
+            "[compat]\ncommand = [\"diff\"]\ntimeout-minutes = 5\n",
+            "timeout-minutes",
+        ),
+        ("[compat]\nwindows-command = [\"diff\"]\n", "command"),
+    ] {
+        let error = parse_compat_config(text, Path::new(CONFIG_FILE)).unwrap_err();
+        assert!(error.contains(expected), "{text:?}: {error}");
+    }
+}
+
+#[test]
 fn timeout_is_read_in_minutes() {
     let config = config("[verify]\ncommand = [\"make\"]\ntimeout-minutes = 5\n").unwrap();
     assert_eq!(config.timeout(), Duration::from_secs(300));
@@ -120,6 +171,7 @@ fn successful_command_writes_its_output_to_the_log() {
         dir.path(),
         &log,
         Duration::from_secs(60),
+        &[],
     )
     .unwrap();
     assert!(outcome.success, "{outcome:?}");
@@ -127,6 +179,33 @@ fn successful_command_writes_its_output_to_the_log() {
     assert!(!outcome.timed_out);
     let output = fs::read_to_string(&log).unwrap();
     assert!(output.contains("git version"), "{output}");
+}
+
+#[test]
+fn the_command_gets_the_given_environment_variables() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("verify.log");
+    let print = if cfg!(windows) {
+        argv(&[
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "$env:JIDOKA_TEST_VALUE",
+        ])
+    } else {
+        argv(&["sh", "-c", "printf '%s\\n' \"$JIDOKA_TEST_VALUE\""])
+    };
+    let outcome = run(
+        &print,
+        dir.path(),
+        &log,
+        Duration::from_secs(60),
+        &[("JIDOKA_TEST_VALUE", "abc123")],
+    )
+    .unwrap();
+    assert!(outcome.success, "{outcome:?}");
+    let output = fs::read_to_string(&log).unwrap();
+    assert!(output.contains("abc123"), "{output}");
 }
 
 #[test]
@@ -138,6 +217,7 @@ fn failing_command_reports_its_exit_code_and_stderr() {
         dir.path(),
         &log,
         Duration::from_secs(60),
+        &[],
     )
     .unwrap();
     assert!(!outcome.success, "{outcome:?}");
@@ -173,6 +253,7 @@ fn command_running_past_the_timeout_is_killed() {
         dir.path(),
         &log,
         Duration::from_millis(200),
+        &[],
     )
     .unwrap();
     assert!(outcome.timed_out, "{outcome:?}");
@@ -263,7 +344,14 @@ impl Drop for Started {
 fn start_with_grandchild(dir: &Path) -> Started {
     let pid_file = dir.join("grandchild.pid");
     let command = command_with_grandchild(&pid_file);
-    let mut child = start(&command[0], &command[1..], dir, &dir.join("verify.log")).unwrap();
+    let mut child = start(
+        &command[0],
+        &command[1..],
+        dir,
+        &dir.join("verify.log"),
+        &[],
+    )
+    .unwrap();
     let mut grandchild = None;
     eventually(|| {
         grandchild = fs::read_to_string(&pid_file)
@@ -328,6 +416,7 @@ fn unknown_program_is_an_error() {
         dir.path(),
         &dir.path().join("verify.log"),
         Duration::from_secs(60),
+        &[],
     )
     .unwrap_err();
     let RunError::Failed(message) = error else {
@@ -366,6 +455,7 @@ fn bare_name_of_a_cmd_launcher_on_path_starts() {
         dir.path(),
         &log,
         Duration::from_secs(60),
+        &[],
     )
     .unwrap();
     assert_eq!(outcome.exit_code, Some(3), "{outcome:?}");

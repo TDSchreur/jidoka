@@ -29,12 +29,13 @@ pub(crate) const MAX_VARIABLES: usize = 256;
 /// The runs a command line names, in two sets.
 #[derive(Default)]
 pub(crate) struct RunNames {
-    /// The runs it claims: `run update`, `run sync`, `run inspect`, `run check`, `run stats`, `pr open`,
-    /// `pr sync` or `pr wait` followed by the id.
+    /// The runs it claims: `run update`, `run sync`, `run check`, `run stats`, `pr open`, `pr sync` or
+    /// `pr wait` followed by the id. `run inspect` and a `run update` that only records `review` Findings
+    /// claim nothing: they come from observers such as a pull request watch (#753, ADR-0047).
     pub(crate) claimed: HashSet<String>,
     /// The runs it drives: `run update`, `run sync`, `run advance`, `run block`, `run resume`,
     /// `run rework`, `pr open`, `pr sync` or `pr wait` followed by the id. Only commands that change the
-    /// run's state count, never a read such as `run inspect`.
+    /// run's state count, never a read such as `run inspect` or an observer's review-only `run update`.
     pub(crate) driven: HashSet<String>,
 }
 
@@ -74,20 +75,22 @@ pub(crate) fn named_runs(
         let words = command_words(&segment.text);
         let program = words.first().map(|word| program_name(word));
         let subcommand = (words.get(1), words.get(2));
-        let drives = matches!(
-            subcommand,
-            (
-                Some(&"run"),
-                Some(&("update" | "sync" | "advance" | "block" | "resume" | "rework"))
-            ) | (Some(&"pr"), Some(&("open" | "sync" | "wait")))
-        );
-        let claims = matches!(
-            subcommand,
-            (
-                Some(&"run"),
-                Some(&("update" | "sync" | "inspect" | "check" | "stats"))
-            ) | (Some(&"pr"), Some(&("open" | "sync" | "wait")))
-        );
+        let observer = matches!(subcommand, (Some(&"run"), Some(&"update")))
+            && words.get(4..).is_some_and(is_review_only_update);
+        let drives = !observer
+            && matches!(
+                subcommand,
+                (
+                    Some(&"run"),
+                    Some(&("update" | "sync" | "advance" | "block" | "resume" | "rework"))
+                ) | (Some(&"pr"), Some(&("open" | "sync" | "wait")))
+            );
+        let claims = !observer
+            && matches!(
+                subcommand,
+                (Some(&"run"), Some(&("update" | "sync" | "check" | "stats")))
+                    | (Some(&"pr"), Some(&("open" | "sync" | "wait")))
+            );
         if let (Some("jidoka"), true, Some(id)) = (program, claims || drives, words.get(3)) {
             let id = id.trim_end_matches([')', '}', ';']);
             let id = match id.strip_prefix('$') {
@@ -107,6 +110,12 @@ pub(crate) fn named_runs(
         }
     }
     found
+}
+
+/// Whether the options of a `run update` parse and only record `review` Findings. Options that do not parse
+/// are not review-only, so such an update still claims.
+fn is_review_only_update(options: &[&str]) -> bool {
+    crate::run::parse_update(options).is_ok_and(|update| update.only_review_findings())
 }
 
 /// The run ids in `ids` that a Jidoka command in `command` claims; see [`named_runs`].
@@ -486,5 +495,42 @@ mod tests {
             assert!(named.driven.contains("1"), "{command}");
             assert_eq!(named.claimed.contains("1"), claims, "{command}");
         }
+    }
+
+    #[test]
+    fn observer_commands_claim_no_run() {
+        let ids = HashSet::from(["1"]);
+        let claimed = |command: &str| named_runs(command, &ids, &mut Variables::new()).claimed;
+        // `--agent-home` must be absolute on the platform the test runs on.
+        let agent_home = if cfg!(windows) { "C:/h" } else { "/h" };
+        let with_agent_home = format!(
+            "jidoka run update 1 --finding review - Rename --session s-1234567 --agent-home copilot={agent_home}"
+        );
+        for command in [
+            "jidoka run inspect 1",
+            "jidoka run inspect 1 --json",
+            "jidoka run update 1 --finding review - 'Rename it'",
+            r#"jidoka run update 1 --finding review - "Rename it" --review-comment https://github.com/o/r/pull/7#discussion_r11"#,
+            with_agent_home.as_str(),
+        ] {
+            assert!(claimed(command).is_empty(), "{command}");
+        }
+        for command in [
+            "jidoka run update 1 --activity x",
+            "jidoka run update 1",
+            "jidoka run update 1 --finding user - 'Log it'",
+            "jidoka run update 1 --finding review - 'Rename it' --activity x",
+            "jidoka run update 1 --finding review",
+            "jidoka run update 1 --no-such-option",
+        ] {
+            assert!(claimed(command).contains("1"), "{command}");
+        }
+        let driven = named_runs(
+            "jidoka run update 1 --finding review - Rename",
+            &ids,
+            &mut Variables::new(),
+        )
+        .driven;
+        assert!(driven.is_empty());
     }
 }
