@@ -120,6 +120,7 @@ fn main() {
         "jidoka-cross-repo-change",
         "jidoka-work-through-plan",
         "jidoka-pr-watch",
+        "jidoka-pr-review",
     ] {
         files(
             Path::new("skills"),

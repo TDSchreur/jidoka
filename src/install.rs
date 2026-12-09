@@ -9,7 +9,7 @@ use std::{
 include!(concat!(env!("OUT_DIR"), "/bundled_skills.rs"));
 
 /// Skills maintained in this project, installed without a third-party license.
-const LOCAL_SKILLS: [&str; 13] = [
+const LOCAL_SKILLS: [&str; 14] = [
     "jidoka",
     "jidoka-full",
     "jidoka-procedures",
@@ -23,6 +23,7 @@ const LOCAL_SKILLS: [&str; 13] = [
     "jidoka-cross-repo-change",
     "jidoka-work-through-plan",
     "jidoka-pr-watch",
+    "jidoka-pr-review",
 ];
 
 /// The error for an agent name that is not one of `Agent::ALL`.
@@ -901,6 +902,13 @@ mod tests {
                 .is_file()
         );
         assert!(!root.join("jidoka-pr-watch/LICENSE").exists());
+        assert!(root.join("jidoka-pr-review/SKILL.md").is_file());
+        assert!(root.join("jidoka-pr-review/references/github.md").is_file());
+        assert!(
+            root.join("jidoka-pr-review/references/azure-devops.md")
+                .is_file()
+        );
+        assert!(!root.join("jidoka-pr-review/LICENSE").exists());
         install_to(root).unwrap();
         let leftovers: Vec<_> = fs::read_dir(root)
             .unwrap()
