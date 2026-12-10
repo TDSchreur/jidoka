@@ -192,33 +192,84 @@ impl Clock for RealClock {
 pub(crate) fn activity_text(waited: &Waited) -> String {
     match waited.outcome {
         Outcome::Passed => "CI passed".into(),
-        Outcome::Failed => {
-            // A few names are enough for the dashboard; a matrix can fail dozens of jobs.
-            let names: Vec<String> = waited
-                .checks
-                .iter()
-                .filter(|check| check.bucket == "fail")
-                .map(|check| {
-                    shown(&check.name)
-                        .chars()
-                        .take(MAX_CHECK_NAME_CHARS)
-                        .collect()
-                })
-                .collect();
-            let more = names.len().saturating_sub(3);
-            let listed = names[..names.len() - more].join(", ");
-            if more > 0 {
-                format!("CI failed: {listed} and {more} more")
-            } else {
-                format!("CI failed: {listed}")
-            }
-        }
+        Outcome::Failed => format!("CI failed: {}", failed_names(&waited.checks)),
         Outcome::Cancelled => "CI cancelled".into(),
         Outcome::Timeout => "CI timed out".into(),
         Outcome::HeadChanged => "Head commit changed while waiting for CI".into(),
         Outcome::NoCi => "No CI checks".into(),
-        Outcome::NotOpen => "Pull request is not open".into(),
+        Outcome::NotOpen => {
+            merged_text(waited).unwrap_or_else(|| "Pull request is not open".into())
+        }
     }
+}
+
+/// The names of the failed checks, a few of them; a matrix can fail dozens of jobs and the dashboard
+/// needs no more.
+fn failed_names(checks: &[CheckResult]) -> String {
+    let names: Vec<String> = checks
+        .iter()
+        .filter(|check| check.bucket == "fail")
+        .map(|check| {
+            shown(&check.name)
+                .chars()
+                .take(MAX_CHECK_NAME_CHARS)
+                .collect()
+        })
+        .collect();
+    let more = names.len().saturating_sub(3);
+    let listed = names[..names.len() - more].join(", ");
+    if more > 0 {
+        format!("{listed} and {more} more")
+    } else {
+        listed
+    }
+}
+
+/// What the checks of a pull request that merged at the watched head said: `Passed`, `Failed` or
+/// `Cancelled` once they all ended, `None` while one is still pending, when there are none, or when the
+/// pull request did not merge.
+pub(crate) fn merged_verdict(waited: &Waited) -> Option<Outcome> {
+    if waited.outcome != Outcome::NotOpen || waited.state != PrState::Merged {
+        return None;
+    }
+    let any = |bucket: &str| waited.checks.iter().any(|check| check.bucket == bucket);
+    if any("pending") || waited.checks.iter().all(|check| check.bucket == "skipping") {
+        return None;
+    }
+    if any("fail") {
+        Some(Outcome::Failed)
+    } else if any("cancel") {
+        Some(Outcome::Cancelled)
+    } else {
+        Some(Outcome::Passed)
+    }
+}
+
+/// The first line for a pull request that merged while its checks were watched; `None` without checks.
+fn merged_text(waited: &Waited) -> Option<String> {
+    if waited.state != PrState::Merged || waited.checks.is_empty() {
+        return None;
+    }
+    let total = waited.checks.len();
+    Some(match merged_verdict(waited) {
+        Some(Outcome::Passed) => format!("Pull request merged after all {total} checks passed"),
+        Some(Outcome::Failed) => format!(
+            "Pull request merged with failed checks: {}",
+            failed_names(&waited.checks)
+        ),
+        Some(_) => "Pull request merged with cancelled checks".into(),
+        None => {
+            let pending = waited
+                .checks
+                .iter()
+                .filter(|check| check.bucket == "pending")
+                .count();
+            if pending == 0 {
+                return None;
+            }
+            format!("Pull request merged with {pending} of {total} checks still running")
+        }
+    })
 }
 
 /// The commit `branch` has on origin, when the worktree's `HEAD` is that commit; `None` otherwise, or when
@@ -369,8 +420,14 @@ pub(crate) fn wait(
             (progress.borrow_mut())(text);
         })
         .map_err(|problem| problem.0)?;
-    if is_ci_verdict(waited.outcome)
-        && let Err(error) = recorder.ci_outcome(id, &waited.head, waited.outcome)
+    // A pull request that merged at the watched head keeps the verdict its checks gave.
+    let verdict = if is_ci_verdict(waited.outcome) {
+        Some(waited.outcome)
+    } else {
+        merged_verdict(&waited)
+    };
+    if let Some(verdict) = verdict
+        && let Err(error) = recorder.ci_outcome(id, &waited.head, verdict)
     {
         (progress.borrow_mut())(&format!("The CI outcome could not be recorded: {error}"));
     }

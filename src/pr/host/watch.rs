@@ -31,7 +31,8 @@ pub(super) struct Snapshot {
     pub(super) state: PrState,
     /// The head commit.
     pub(super) head: String,
-    /// The checks of the head; none when the pull request is not open.
+    /// The checks of the head; none when the pull request is closed. A merged one has them when the host
+    /// could read them.
     pub(super) checks: Vec<CheckResult>,
     /// Whether any check applies to the pull request. Without one it has no CI, once checks had time to
     /// appear.
@@ -105,7 +106,10 @@ pub(super) fn watch(
     let waited = loop {
         let mut seen = look(pr, clock, deadline, progress)?;
         if !is_open(seen.state) {
-            seen.checks.clear();
+            // Only a merge of the watched head keeps its checks: they say what CI showed before it.
+            if seen.state != PrState::Merged || seen.head != head {
+                seen.checks.clear();
+            }
             break ended(Outcome::NotOpen, seen, BaseState::Unknown);
         }
         if seen.head != head {

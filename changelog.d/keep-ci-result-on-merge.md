@@ -1,0 +1,3 @@
+## Fixed
+
+- `jidoka pr wait` keeps the checks of a pull request that merged at the watched head, on GitHub and Azure DevOps. The output lists them and its first line says whether they all passed before the merge, failed, were cancelled or were still running. The outcome stays `not-open` with exit status 7, and `--json` now carries the `checks`. When every check had ended, the run records that CI result for the head; a pending check is named and nothing is recorded. A closed pull request, a changed head or checks that cannot be read behave as before. On Azure DevOps a status that needs the synthetic merge commit stays pending after completion.

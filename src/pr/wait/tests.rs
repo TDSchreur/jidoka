@@ -173,3 +173,52 @@ fn a_run_remembers_each_ci_outcome_once_per_head_up_to_the_cap() {
     }
     assert_eq!(run.ci_outcomes.len(), crate::run::MAX_CI_OUTCOMES);
 }
+
+#[test]
+fn a_pull_request_merged_after_its_checks_passed_records_that_ci_outcome() {
+    let (_dir, run) = run(Some(PR), RunStatus::Running);
+    let recorder = Recorder::default();
+    let host = host(PrState::Merged).ended_with_checks(&[("build", "pass"), ("lint", "skipping")]);
+    let (waited, _) = wait_for(&run, &host, &recorder);
+    let waited = waited.unwrap();
+    assert_eq!((waited.outcome, waited.exit_code), (Outcome::NotOpen, 7));
+    assert_eq!(
+        recorder.activities.into_inner(),
+        ["Pull request merged after all 2 checks passed"]
+    );
+    assert_eq!(
+        recorder.outcomes.into_inner(),
+        [("abc1234".to_owned(), Outcome::Passed)]
+    );
+}
+
+#[test]
+fn a_pull_request_merged_with_a_check_pending_names_it_and_records_nothing() {
+    let (_dir, run) = run(Some(PR), RunStatus::Running);
+    let recorder = Recorder::default();
+    let host = host(PrState::Merged).ended_with_checks(&[("build", "pass"), ("ci-ok", "pending")]);
+    let (waited, _) = wait_for(&run, &host, &recorder);
+    let waited = waited.unwrap();
+    assert!(render(&waited).contains("pending   ci-ok"));
+    assert_eq!(
+        recorder.activities.into_inner(),
+        ["Pull request merged with 1 of 2 checks still running"]
+    );
+    assert!(recorder.outcomes.into_inner().is_empty());
+}
+
+#[test]
+fn a_pull_request_merged_with_a_failed_check_records_and_names_it() {
+    let (_dir, run) = run(Some(PR), RunStatus::Running);
+    let recorder = Recorder::default();
+    let host = host(PrState::Merged).ended_with_checks(&[("build", "fail"), ("lint", "pass")]);
+    wait_for(&run, &host, &recorder).0.unwrap();
+    assert_eq!(
+        recorder.activities.into_inner(),
+        ["Pull request merged with failed checks: build"]
+    );
+    assert_eq!(
+        recorder.outcomes.into_inner(),
+        [("abc1234".to_owned(), Outcome::Failed)]
+    );
+}

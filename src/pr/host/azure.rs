@@ -83,12 +83,18 @@ impl Adapter for Azure {
     }
 
     /// The pull request's state and live head are read before and after its checks; a pull request that is
-    /// no longer active has no checks and keeps its last source commit as its head.
+    /// no longer active keeps its last source commit as its head. A completed one still reads its checks,
+    /// best effort; an abandoned one has none.
     fn snapshot(&self, tools: &dyn Tools, url: &str) -> Result<Snapshot, ToolProblem> {
         let pr = AzurePr::parse(url)?;
         let before = pr.fetch(tools)?;
         if !is_active(&before)? {
-            return ended(&before);
+            let mut ended = ended(&before)?;
+            if ended.state == PrState::Merged {
+                ended.checks = completed_checks(&pr, tools, &before, url);
+                ended.applies = !ended.checks.is_empty();
+            }
+            return Ok(ended);
         }
         let source = pr.watch_source(&before)?;
         let head = pr.live_head(tools, &source)?;
@@ -465,6 +471,28 @@ fn ended(data: &Value) -> Result<Snapshot, ToolProblem> {
         applies: false,
         base: Some(BaseState::Unknown),
     })
+}
+
+/// The checks of a completed pull request at its last source commit. The source branch may be gone, so
+/// the commit is not looked up live. A check that cannot be read gives no checks: the pull request is
+/// merged either way. A merge status cannot be confirmed after completion, so it stays pending.
+fn completed_checks(pr: &AzurePr, tools: &dyn Tools, data: &Value, url: &str) -> Vec<CheckResult> {
+    let Some(head) = calculated_source(data) else {
+        return Vec::new();
+    };
+    let read = pr
+        .watch_source(data)
+        .and_then(|source| checks_for(pr, tools, data, &source, head, url));
+    read.unwrap_or_default()
+        .into_iter()
+        .map(|check| match check {
+            AzureCheck::Ordinary(check) => check,
+            AzureCheck::MergeStatus(mut check) => {
+                check.bucket = "pending".into();
+                check
+            }
+        })
+        .collect()
 }
 
 /// Azure's `active`, `completed` and `abandoned`, with `isDraft` for an active draft.

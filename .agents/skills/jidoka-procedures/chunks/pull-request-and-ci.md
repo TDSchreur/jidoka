@@ -25,7 +25,7 @@ Run `jidoka pr wait <run-id>`. It follows the checks of the pull request's curre
 - `timeout` (4): checks were still running at the end of `--timeout` (default 30 minutes).
 - `head-changed` (5): the pull request got a new head commit while waiting, so the results say nothing about it; run the command again.
 - `no-ci` (6): no check appeared within 90 seconds (or `--timeout` when shorter), so the project has no CI.
-- `not-open` (7): the pull request was merged or closed.
+- `not-open` (7): the pull request was merged or closed. When it merged, the output lists the checks the host still had for the head and its first line says what they showed (all passed, some failed or were cancelled, or some still running); once they all ended, the run records that result.
 
 Exit status 1 is a problem with the tools or the run (no `gh` or `az`, not signed in, no network, no pull request recorded); its message says what to do. It also says whether the branch is up to date, behind its base or in conflict. It never merges, pushes or updates the branch, and `passed` does not mark Finish done. On `not-open` it brings the run in line with the pull request, as `jidoka run sync <run-id>` does: a merged pull request clears the activity and marks Finish done, unless it merged during a Rework without the Rework's fixes, which blocks the run with a reason that says so; a closed one clears it and blocks the run with the reason "PR closed without merge". The dashboard does the same within about a minute, and its "Check PR" button at once. `--fail-fast` gives `failed` as soon as one check fails.
 
@@ -55,7 +55,7 @@ On `failed`, read the failure details it printed (`jidoka pr wait --json` has th
 - For `cancelled` or `timeout`, look at the checks it lists; if the cause is not something you can fix, treat it as a failure you cannot fix.
 - A failure you cannot fix (infrastructure problem, missing permission, flaky external dependency) blocks the run with that reason.
 - On `no-ci`, skip the watch and say so.
-- On `not-open`, report that the pull request was merged or closed and stop; the run has already followed it. When it says the pull request merged during a Rework, ask the user to choose: a follow-up pull request (resume the run with `jidoka run resume <run-id> --source "<the user's choice>"` and continue it; in Finish, `jidoka pr open` opens the new pull request from the branch), or discarding the run (`jidoka run cleanup <run-id> --discard` from the main checkout).
+- On `not-open`, report that the pull request was merged or closed and, when it merged, what its checks showed (name any that failed, were cancelled or were still running) and stop; the run has already followed it. When it says the pull request merged during a Rework, ask the user to choose: a follow-up pull request (resume the run with `jidoka run resume <run-id> --source "<the user's choice>"` and continue it; in Finish, `jidoka pr open` opens the new pull request from the branch), or discarding the run (`jidoka run cleanup <run-id> --discard` from the main checkout).
 
 ### Reporting the result
 

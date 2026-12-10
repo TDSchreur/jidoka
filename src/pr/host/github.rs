@@ -70,6 +70,9 @@ impl Adapter for GitHub {
         let (checks, after) = if matches!(state, PrState::Open | PrState::Draft) {
             // The pull request is read again after its checks, so the checks belong to the head it reports.
             (read_checks(tools, url)?, view(tools, url, WATCH_FIELDS)?)
+        } else if state == PrState::Merged {
+            // The checks of a merged pull request are best effort: it is merged either way.
+            (read_checks(tools, url).unwrap_or_default(), before)
         } else {
             (Vec::new(), before)
         };

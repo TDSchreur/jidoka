@@ -698,6 +698,8 @@ pub(crate) struct FakeHost {
     created: Result<String, String>,
     /// The CI outcome `watch` gives an open pull request.
     ci: crate::pr::wait::Outcome,
+    /// The checks `watch` reports for a pull request that is no longer open.
+    ended_checks: Vec<crate::pr::wait::CheckResult>,
     /// The base of a pull request `recorded` reads, and whether it comes from origin's repository.
     recorded_as: (String, bool),
     /// What `reply_to_review_comment` gives: nothing, or its problem.
@@ -717,6 +719,7 @@ impl FakeHost {
             open: std::sync::Mutex::new(vec![None]),
             created: Err("The fake host opens no pull request.".into()),
             ci: crate::pr::wait::Outcome::Passed,
+            ended_checks: Vec::new(),
             recorded_as: ("develop".into(), true),
             replied: Ok(()),
             resolved: Ok(()),
@@ -730,6 +733,19 @@ impl FakeHost {
             created: Ok(url.into()),
             ..Self::new(Vec::new())
         }
+    }
+
+    /// `watch` reports `checks` (name, bucket) for a pull request that is no longer open.
+    pub(crate) fn ended_with_checks(mut self, checks: &[(&str, &str)]) -> Self {
+        self.ended_checks = checks
+            .iter()
+            .map(|(name, bucket)| crate::pr::wait::CheckResult {
+                name: (*name).into(),
+                bucket: (*bucket).into(),
+                link: format!("https://example.com/{name}"),
+            })
+            .collect();
+        self
     }
 
     /// `open` is open already.
@@ -926,7 +942,11 @@ impl PrHost for FakeHost {
             head: head.commit,
             new_head: None,
             base: BaseState::UpToDate,
-            checks: Vec::new(),
+            checks: if outcome == Outcome::NotOpen {
+                self.ended_checks.clone()
+            } else {
+                Vec::new()
+            },
             failures: Vec::new(),
             state: head.state,
         };
