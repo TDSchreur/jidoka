@@ -674,15 +674,34 @@ impl GitHubRepo {
 /// The owner and repository a remote URL of any GitHub host names, in its HTTPS, SSH or scp-like
 /// (`git@host:owner/repo`) spelling, with or without `.git`.
 pub(crate) fn remote_owner_repo(remote: &str) -> Option<(&str, &str)> {
-    let path = match remote
+    owner_repo(split_remote(remote)?.1)
+}
+
+/// Splits an HTTPS, HTTP, SSH or scp-like (`git@host:owner/repo`) remote into its host and the path after it.
+/// The host is lower case, without user or port.
+///
+/// `None` for a remote that names no host, such as a local path. Every reader of a remote goes through here,
+/// so they all agree on what a remote looks like.
+fn split_remote(remote: &str) -> Option<(String, &str)> {
+    let (authority, path) = match remote
         .strip_prefix("https://")
         .or_else(|| remote.strip_prefix("http://"))
         .or_else(|| remote.strip_prefix("ssh://"))
     {
-        Some(rest) => rest.split_once('/')?.1,
-        None => remote.split_once(':')?.1,
+        Some(rest) => rest.split_once('/')?,
+        None => {
+            let (authority, path) = remote.split_once(':')?;
+            // A single letter is a Windows drive (`C:\repo`), not a host.
+            if authority.len() == 1 {
+                return None;
+            }
+            (authority, path)
+        }
     };
-    owner_repo(path)
+    // Drop the user (`git@`) and the port (`:22`).
+    let host = authority.rsplit('@').next()?.split(':').next()?;
+    let valid = !host.is_empty() && !host.contains(['/', '\\']);
+    valid.then(|| (host.to_ascii_lowercase(), path))
 }
 
 /// The owner and repository of a remote's `owner/repo` path, with or without `.git` or a trailing slash.
@@ -708,40 +727,17 @@ pub(super) fn is_remote(remote: &str) -> bool {
         })
 }
 
-/// The lower-case host name of an HTTPS, HTTP, SSH or scp-like (`git@host:owner/repo`) remote, without user
-/// or port. `None` for a remote that names no host, such as a local path.
+/// The lower-case host name of a remote, without user or port. `None` for a remote that names no host, such
+/// as a local path.
 pub(crate) fn remote_host(remote: &str) -> Option<String> {
-    let authority = match remote
-        .strip_prefix("https://")
-        .or_else(|| remote.strip_prefix("http://"))
-        .or_else(|| remote.strip_prefix("ssh://"))
-    {
-        Some(rest) => rest
-            .split_once('/')?
-            .0
-            .rsplit('@')
-            .next()?
-            .split(':')
-            .next()?,
-        None => remote.split_once(':')?.0.rsplit('@').next()?,
-    };
-    let valid = !authority.is_empty() && !authority.contains(['/', '\\']);
-    valid.then(|| authority.to_ascii_lowercase())
+    Some(split_remote(remote)?.0)
 }
 
 /// The repository path of a github.com remote, after the host; `None` for a remote of another host. The user
-/// and port in an HTTPS or SSH URL are ignored.
+/// and port in a remote are ignored.
 fn remote_path(remote: &str) -> Option<&str> {
-    if let Some(path) = remote.strip_prefix("git@github.com:") {
-        return Some(path);
-    }
-    let rest = remote
-        .strip_prefix("https://")
-        .or_else(|| remote.strip_prefix("http://"))
-        .or_else(|| remote.strip_prefix("ssh://"))?;
-    let (authority, path) = rest.split_once('/')?;
-    let host = authority.rsplit('@').next()?.split(':').next()?;
-    host.eq_ignore_ascii_case("github.com").then_some(path)
+    let (host, path) = split_remote(remote)?;
+    (host == "github.com").then_some(path)
 }
 
 /// The GitHub (or GitHub Enterprise) pull request a link points to, as `<repository>/pull/<number>`: a link to

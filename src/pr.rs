@@ -1,6 +1,8 @@
-//! Pull requests. `host` reads and writes them on GitHub and Azure DevOps; `workspace` holds the checks that
-//! `pr open` and `pr sync` share; `open`, `sync`, `wait` and `host_command` are the `jidoka pr` commands; and `state` is the
-//! pull request state a Run follows, which `run sync` and the dashboard read.
+//! Pull requests on GitHub and Azure DevOps.
+//!
+//! - `open`, `sync`, `wait` and `host_command` are the `jidoka pr open`, `sync`, `wait` and `host` commands.
+//! - `host` reads and writes pull requests; `workspace` holds the checks `open` and `sync` share.
+//! - `state` is the pull request state a Run follows, which `run sync` and the dashboard read.
 
 pub(crate) mod host;
 pub(crate) mod host_command;

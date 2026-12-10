@@ -52,7 +52,7 @@ The workflows' shared Pull request and CI procedure names the tool for each host
 
 ## Naming the host
 
-`jidoka pr host [--json]` prints the pull request host of origin in the current repository, worked out the way `jidoka pr open` does it. Skills use it instead of parsing the URL. For GitHub (github.com, `*.ghe.com`, or any host with `jidoka.prProvider github`) it prints `provider` `github` with `host`, `owner`, `repository` and `origin`; for Azure Repos `provider` `azure` with `organization`, `project`, `repository` and `origin`. Credentials in an HTTP(S) origin are left out. It exits 1 with what to fix when origin is missing, its host is unknown or it names no single repository.
+`jidoka pr host [--json]` prints the pull request host of origin in the current repository, worked out the way `jidoka pr open` does it. Skills use it instead of parsing the URL. For GitHub (github.com, `*.ghe.com`, or any host with `jidoka.prProvider github`) it prints `provider` `github` with `host`, `owner`, `repository` and `origin`; for Azure Repos `provider` `azure` with `organization`, `project`, `repository` and `origin`. Credentials in an HTTP(S) origin are left out. It exits 1 when origin is missing (saying so), when its host is unknown (saying how to fix it) or when it names no single repository.
 
 ## Watching CI
 
