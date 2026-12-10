@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> Partly superseded by [ADR-0052](0052-jidoka-fast-takes-a-rework-from-finish-back-to-build.md): a done `jidoka-fast` run takes review follow-ups and a Rework under the same conditions, so the "Allow it in `jidoka-fast`" rejection below no longer holds, and `jidoka-pr-watch` hands comments on a done Fast run to the run. The rest of this decision stands.
+
 # A Rework can start from done while the pull request is open
 
 A review comment that arrived after a run was done, while its pull request was still open, had no home: a done run took no Findings and could not start a Rework, so the only path was a new run that split one change over two pull requests. We decided that in `jidoka-full` and `jidoka-balanced` a done run can take such a review follow-up. It accepts new `review` and `user` Findings, and `jidoka run rework` starts from it, when it was completed in Finish by CI, a skipped CI check or an override (not by a merge), its worktree was not cleaned up and a pull request is recorded. The Rework also reads the pull request's state live from the host when it is requested, before the run store is locked, and needs it open or a draft; a read failure refuses it with the host's message. The Rework sets the run back to `running` in the destination stage, clears `completion` and `finished_at`, and records the cleared `finished_at` as `done_at` on its Rework record, with `from: finish`. The earlier exit to done stays in `stage_exits`. All other Rework rules of [ADR-0042](0042-a-rework-can-start-from-finish-and-return-to-define.md) and [ADR-0006](0006-reworks-are-capped-and-the-user-decides-past-the-cap.md) are unchanged, including the shared count of three.

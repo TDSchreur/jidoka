@@ -4,6 +4,8 @@ status: accepted
 
 > Amended by [ADR-0044](0044-a-rework-can-start-from-done-while-the-pull-request-is-open.md): in `jidoka-full` and `jidoka-balanced` a Rework can also start from a done run whose pull request is still open.
 
+> Partly superseded by [ADR-0052](0052-jidoka-fast-takes-a-rework-from-finish-back-to-build.md): `jidoka-fast` now also takes Findings in Finish and a Rework from Finish, back to Build only, so the "Allowing it in Fast too" rejection below no longer holds. The rest of this decision stands.
+
 # A Rework can start from Finish and return to Define
 
 A run in Finish could only move to done. When pull request review or a late spec clarification from the user meant the open pull request had to change, the agent could start a new run, which lost the run's history and split one change across two pull requests. It could also commit outside the stage machine, which left the pull request claiming a Check that the new commits never had ([issue #707](https://github.com/TDSchreur/jidoka/issues/707)). We decided that `jidoka run rework` can also start from Finish in `jidoka-full` and `jidoka-balanced`. With `--to define` it returns to Define instead of Build, from Check or from Finish, so the spec can be edited before Build. Finish records Findings under any check name, and two new names give the source: `review` for pull request or human review, and `user` for a direct request from the user. Each Rework records the stage it started from, the stage it went to, and `HEAD` at that moment. Records written before this change load as from Check to Build.

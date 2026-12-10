@@ -429,7 +429,7 @@ fn a_review_comment_that_does_not_fit_is_refused_and_changes_nothing() {
 }
 
 #[test]
-fn fast_refuses_findings_in_finish() {
+fn fast_finish_takes_a_finding_and_a_rework_back_to_build_only() {
     let dir = TestDir::new();
     let path = dir.0.path().join("runs.json");
     let store = RunStore::open(&path).unwrap();
@@ -441,13 +441,43 @@ fn fast_refuses_findings_in_finish() {
     };
     update(&["--mode", "jidoka-fast", "--worktree", "/work/wt"]).unwrap();
     advance_to(&store, id, Stage::Finish);
+    let recorded = update(&["--finding", "user", "-", "Rename the flag"])
+        .unwrap()
+        .unwrap();
+    assert_eq!(recorded.findings[0].id, "F1");
+    assert_eq!(recorded.findings[0].state, FindingState::Open);
+
     let saved = std::fs::read(&path).unwrap();
-    let error = update(&["--finding", "review", "-", "Rename the flag"]).unwrap_err();
+    let to_define = parse_lifecycle(
+        "rework",
+        &[
+            "--to",
+            "define",
+            "--finding",
+            "F1=behavior",
+            "--decision",
+            "User asked",
+        ],
+    )
+    .unwrap();
+    let error = store.transition_with(id, to_define, &FixedGit).unwrap_err();
     assert!(
-        error.to_string().contains("jidoka-fast has no Rework"),
+        error
+            .to_string()
+            .contains("a jidoka-fast Rework returns to build only, not define"),
         "{error}"
     );
     assert_eq!(std::fs::read(&path).unwrap(), saved);
+
+    let request = parse_lifecycle("rework", &["--finding", "F1=wording"]).unwrap();
+    let moved = store
+        .transition_with(id, request, &FixedGit)
+        .unwrap()
+        .unwrap();
+    assert_eq!((moved.stage, moved.rework), (Stage::Build, Some(1)));
+    let record = &moved.rework_history[0];
+    assert_eq!((record.from, record.to), (Stage::Finish, Stage::Build));
+    assert_eq!(moved.findings[0].rework, Some(1));
 }
 
 #[test]
@@ -610,6 +640,33 @@ fn a_done_run_with_an_open_pull_request_takes_a_review_finding_and_a_rework() {
 }
 
 #[test]
+fn a_done_fast_run_with_an_open_pull_request_takes_a_review_finding_and_a_rework_to_build() {
+    let dir = TestDir::new();
+    let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
+    let id = done_in_finish(&store, "jidoka-fast", Some(RUN_PR));
+    let late = parse_update(&[
+        "--finding",
+        "review",
+        "-",
+        "Rename it",
+        "--review-comment",
+        RUN_PR_COMMENT,
+    ]);
+    store.update_with(&id, late.unwrap(), &FixedGit).unwrap();
+    let host = crate::pr::host::FakeHost::states(&[crate::pr::state::PrState::Open]);
+    let request = parse_lifecycle("rework", &["--finding", "F1=behavior"]).unwrap();
+    let reworked = store
+        .transition_live(&id, request, &FixedGit, &host)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (reworked.status, reworked.stage, reworked.rework),
+        (RunStatus::Running, Stage::Build, Some(1))
+    );
+    assert!(reworked.completion.is_none());
+}
+
+#[test]
 fn a_rework_from_done_is_refused_when_the_run_or_its_pull_request_cannot_take_it() {
     use crate::pr::{host::FakeHost, state::PrState};
     let dir = TestDir::new();
@@ -623,7 +680,7 @@ fn a_rework_from_done_is_refused_when_the_run_or_its_pull_request_cannot_take_it
         let id = new_run(&store, "task").id;
         let setup = parse_update(&[
             "--mode",
-            "jidoka-full",
+            "jidoka-fast",
             "--worktree",
             "/work/wt",
             "--pr",
@@ -638,7 +695,7 @@ fn a_rework_from_done_is_refused_when_the_run_or_its_pull_request_cannot_take_it
             .unwrap();
         id
     };
-    let cleaned_up = done_in_finish(&store, "jidoka-full", Some(RUN_PR));
+    let cleaned_up = done_in_finish(&store, "jidoka-fast", Some(RUN_PR));
     store
         .transition(
             &cleaned_up,
@@ -648,17 +705,12 @@ fn a_rework_from_done_is_refused_when_the_run_or_its_pull_request_cannot_take_it
             },
         )
         .unwrap();
-    let open_pr = || {
-        let id = done_in_finish(&store, "jidoka-balanced", Some(RUN_PR));
+    let open_pr = |mode| {
+        let id = done_in_finish(&store, mode, Some(RUN_PR));
         record_late_finding(&id);
         id
     };
     let cases = [
-        (
-            done_in_finish(&store, "jidoka-fast", Some(RUN_PR)),
-            FakeHost::states(&[PrState::Open]),
-            "jidoka-fast has no Rework",
-        ),
         (
             merged,
             FakeHost::states(&[PrState::Open]),
@@ -675,17 +727,22 @@ fn a_rework_from_done_is_refused_when_the_run_or_its_pull_request_cannot_take_it
             "it has no pull request",
         ),
         (
-            open_pr(),
+            open_pr("jidoka-balanced"),
             FakeHost::states(&[PrState::Merged]),
             "its pull request is merged",
         ),
         (
-            open_pr(),
+            open_pr("jidoka-fast"),
+            FakeHost::states(&[PrState::Merged]),
+            "its pull request is merged",
+        ),
+        (
+            open_pr("jidoka-fast"),
             FakeHost::states(&[PrState::Closed]),
             "its pull request is closed",
         ),
         (
-            open_pr(),
+            open_pr("jidoka-balanced"),
             FakeHost::new(vec![Err("gh: not signed in".into())]),
             "Could not read the pull request https://github.com/o/r/pull/7: gh: not signed in",
         ),
@@ -697,6 +754,9 @@ fn a_rework_from_done_is_refused_when_the_run_or_its_pull_request_cannot_take_it
             .transition_live(&id, request, &FixedGit, &host)
             .unwrap_err();
         assert!(error.to_string().contains(expected), "{expected}: {error}");
+        if !expected.starts_with("Could not read") {
+            assert!(error.to_string().contains("start a new run"), "{error}");
+        }
         assert_eq!(std::fs::read(&path).unwrap(), saved, "{expected}");
         let run = store.get(&id).unwrap().unwrap();
         assert_eq!(run.status, RunStatus::Done, "{expected}");
@@ -851,7 +911,7 @@ fn a_rework_to_define_from_check_or_finish_needs_a_behavior_finding_and_a_decisi
 }
 
 #[test]
-fn fast_refuses_a_rework_in_build_and_finish() {
+fn fast_refuses_a_rework_from_build() {
     let dir = TestDir::new();
     let path = dir.0.path().join("runs.json");
     let store = RunStore::open(&path).unwrap();
@@ -864,17 +924,71 @@ fn fast_refuses_a_rework_in_build_and_finish() {
             &FixedGit,
         )
         .unwrap();
-    for stage in [Stage::Build, Stage::Finish] {
-        advance_to(&store, id, stage);
-        let saved = std::fs::read(&path).unwrap();
-        let request = parse_lifecycle("rework", &["--finding", "F1=behavior"]).unwrap();
-        let error = store.transition_with(id, request, &BrokenGit).unwrap_err();
-        assert!(
-            error.to_string().contains("jidoka-fast has no Rework"),
-            "{error}"
-        );
-        assert_eq!(std::fs::read(&path).unwrap(), saved);
+    advance_to(&store, id, Stage::Build);
+    let saved = std::fs::read(&path).unwrap();
+    let request = parse_lifecycle("rework", &["--finding", "F1=behavior"]).unwrap();
+    let error = store.transition_with(id, request, &BrokenGit).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Rework starts from check or finish"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+}
+
+#[test]
+fn fast_reworks_share_the_cap_and_the_decision_rule() {
+    let dir = TestDir::new();
+    let path = dir.0.path().join("runs.json");
+    let store = RunStore::open(&path).unwrap();
+    let run = new_run(&store, "task");
+    let id = run.id.as_str();
+    let update = |options: &[&str]| {
+        store
+            .update_with(id, parse_update(options).unwrap(), &FixedGit)
+            .unwrap()
+            .unwrap()
+    };
+    let rework = |options: &[&str]| {
+        store.transition_with(id, parse_lifecycle("rework", options).unwrap(), &FixedGit)
+    };
+    update(&["--mode", "jidoka-fast", "--worktree", "/work/wt"]);
+    advance_to(&store, id, Stage::Finish);
+    for count in 1..=2 {
+        update(&["--finding", "review", "-", "Typo"]);
+        let moved = rework(&["--finding", &format!("F{count}=behavior")])
+            .unwrap()
+            .unwrap();
+        assert_eq!((moved.stage, moved.rework), (Stage::Build, Some(count)));
+        update(&["--finding-status", &format!("F{count}=fixed")]);
+        advance_to(&store, id, Stage::Finish);
     }
+    update(&["--finding", "user", "-", "Also log it"]);
+    let saved = std::fs::read(&path).unwrap();
+    let undecided = rework(&["--finding", "F3=behavior"]).unwrap_err();
+    assert!(
+        undecided
+            .to_string()
+            .contains("Rework 3 requires the user's decision"),
+        "{undecided}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+    let third = rework(&["--finding", "F3=wording"]).unwrap().unwrap();
+    assert_eq!(third.rework, Some(3));
+    update(&["--finding-status", "F3=fixed"]);
+    advance_to(&store, id, Stage::Finish);
+
+    update(&["--finding", "review", "-", "Typo"]);
+    let fourth = rework(&["--finding", "F4=wording"]).unwrap_err();
+    assert!(
+        fourth
+            .to_string()
+            .contains("Rework 4 requires the user's decision"),
+        "{fourth}"
+    );
+    let decided = rework(&["--finding", "F4=wording", "--decision", "User asked"]);
+    assert_eq!(decided.unwrap().unwrap().rework, Some(4));
 }
 
 #[test]

@@ -258,8 +258,9 @@ fn stage_chunk(path: &str) -> Option<&'static str> {
 /// The stage text for a pass that a Rework led into, by its path under `stages/`.
 ///
 /// A Define pass entered through a Rework and the Build pass after it get their own notes; in
-/// `jidoka-full`, a Build pass entered straight from a Rework gets the guidance on reopening tickets. A
-/// Finish pass after a Rework from Finish gets the note on updating the open pull request.
+/// `jidoka-full`, a Build pass entered straight from a Rework gets the guidance on reopening tickets, and
+/// in `jidoka-fast` the guidance on fixing only the Rework's Findings. A Finish pass after a Rework from
+/// Finish gets the note on updating the open pull request; `jidoka-fast` has its own, as no review ran.
 fn rework_note(run: &Run, mode: Mode) -> Option<&'static str> {
     let reworked = |exit: &StageExit| matches!(exit.outcome, ExitOutcome::Rework { .. });
     let mut exits = run.stage_exits.iter().rev();
@@ -270,13 +271,18 @@ fn rework_note(run: &Run, mode: Mode) -> Option<&'static str> {
             Some("rework/build-after-define.md")
         }
         Stage::Build if reworked(last) && mode == Mode::Full => Some("full/build-rework.md"),
+        Stage::Build if reworked(last) && mode == Mode::Fast => Some("fast/build-rework.md"),
         Stage::Finish
             if run
                 .stage_exits
                 .iter()
                 .any(|exit| exit.stage == Stage::Finish && reworked(exit)) =>
         {
-            Some("rework/finish.md")
+            Some(if mode == Mode::Fast {
+                "fast/finish-rework.md"
+            } else {
+                "rework/finish.md"
+            })
         }
         Stage::Define | Stage::Build | Stage::Check | Stage::Finish => None,
     }
@@ -374,7 +380,7 @@ pub(crate) fn reviews_for(
     }
 }
 
-/// The Rework move `run next` lists; it goes to Build, and `--to define` is named in its hint.
+/// The Rework move `run next` lists; it goes to Build, and outside `jidoka-fast` its hint names `--to define`.
 fn rework_move(run: &Run, mode: Mode) -> Option<Move> {
     let rework = stages::rework(mode, run.stage, run.status, Stage::Build).ok()?;
     run.open_findings().next()?;
@@ -636,8 +642,16 @@ pub(crate) fn render(next: &Next) -> String {
         let target = mv.to.map_or("done", Stage::name);
         out.push_str(&format!("\nMove to {target} ({})\n", mv.kind));
         if let Some(number) = mv.rework {
+            let (to, destination) = if next.mode == Mode::Fast {
+                ("", "a jidoka-fast Rework returns to build only")
+            } else {
+                (
+                    "[--to <build|define>] ",
+                    "--to define needs a behavior Finding and --decision",
+                )
+            };
             out.push_str(&format!(
-                "  Rework {number}: jidoka run rework {} [--to <build|define>] --finding <id>=<wording|behavior> ... [--decision <text>] (one for each open Finding; --to define needs a behavior Finding and --decision)\n",
+                "  Rework {number}: jidoka run rework {} {to}--finding <id>=<wording|behavior> ... [--decision <text>] (one for each open Finding; {destination})\n",
                 next.run
             ));
         } else {

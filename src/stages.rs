@@ -86,22 +86,20 @@ pub(crate) fn next(mode: Mode, stage: Stage, status: RunStatus) -> Result<Transi
 
 /// The move from Check or Finish back to `to`, Build or Define, to act on open Findings.
 ///
+/// `jidoka-fast` has no Check, so its Rework starts from Finish, and it returns to Build only (ADR-0052).
 /// The cap on Reworks and what a return to Define requires are policies of the workflow and are not
 /// enforced here.
 ///
 /// # Errors
 ///
-/// Returns a message when the mode is `jidoka-fast`, which has no Rework, when the run is blocked or
-/// done, when `stage` is not Check or Finish, or when `to` is not Build or Define.
+/// Returns a message when the run is blocked or done, when `stage` is not Check or Finish of `mode`, or
+/// when `to` is not Build or Define, or is Define in `jidoka-fast`.
 pub(crate) fn rework(
     mode: Mode,
     stage: Stage,
     status: RunStatus,
     to: Stage,
 ) -> Result<Transition, String> {
-    if mode == Mode::Fast {
-        return Err("jidoka-fast has no Rework".into());
-    }
     if status == RunStatus::Blocked {
         return Err(
             "the run is blocked; resume it with `jidoka run resume` first, then start the Rework"
@@ -112,6 +110,7 @@ pub(crate) fn rework(
     if !(status == RunStatus::Done && stage == Stage::Finish) {
         ensure_running(status)?;
     }
+    position(mode, stage)?;
     if !matches!(stage, Stage::Check | Stage::Finish) {
         return Err(format!(
             "Rework starts from check or finish, not {}",
@@ -123,6 +122,9 @@ pub(crate) fn rework(
             "a Rework returns to build or define, not {}",
             to.name()
         ));
+    }
+    if mode == Mode::Fast && to == Stage::Define {
+        return Err("a jidoka-fast Rework returns to build only, not define; a follow-up that changes the spec needs a new jidoka-balanced run".into());
     }
     Ok(Transition {
         to: Destination::Stage(to),
@@ -150,7 +152,7 @@ fn position(mode: Mode, stage: Stage) -> Result<usize, String> {
 fn exit_gates(mode: Mode, stage: Stage) -> &'static [Gate] {
     match (mode, stage) {
         (_, Stage::Define) => &[],
-        (Mode::Fast, Stage::Build) => &[Gate::TicketsDone, Gate::Verified],
+        (Mode::Fast, Stage::Build) => &[Gate::TicketsDone, Gate::Verified, Gate::NoOpenFindings],
         (Mode::Balanced, Stage::Build) => &[Gate::TicketsDone],
         (Mode::Full, Stage::Build) => &[Gate::TicketsDone, Gate::TicketsVerified],
         (_, Stage::Check) => &[
@@ -158,10 +160,7 @@ fn exit_gates(mode: Mode, stage: Stage) -> &'static [Gate] {
             Gate::NoActionableFindings,
             Gate::Verified,
         ],
-        (Mode::Fast, Stage::Finish) => &[Gate::FinishSummary, Gate::CiPassed],
-        (Mode::Balanced | Mode::Full, Stage::Finish) => {
-            &[Gate::FinishSummary, Gate::NoOpenFindings, Gate::CiPassed]
-        }
+        (_, Stage::Finish) => &[Gate::FinishSummary, Gate::NoOpenFindings, Gate::CiPassed],
     }
 }
 
@@ -204,16 +203,35 @@ mod tests {
     fn fast_has_no_check_stage() {
         let error = next(Mode::Fast, Stage::Check, RUNNING).unwrap_err();
         assert!(error.contains("jidoka-fast has no check stage"), "{error}");
-        for stage in [Stage::Build, Stage::Finish] {
-            let error = rework(Mode::Fast, stage, RUNNING, Stage::Build).unwrap_err();
-            assert!(error.contains("jidoka-fast has no Rework"), "{error}");
+        let error = rework(Mode::Fast, Stage::Check, RUNNING, Stage::Build).unwrap_err();
+        assert!(error.contains("jidoka-fast has no check stage"), "{error}");
+    }
+
+    #[test]
+    fn a_fast_rework_returns_from_finish_to_build_only() {
+        for status in [RUNNING, RunStatus::Done] {
+            let back = rework(Mode::Fast, Stage::Finish, status, Stage::Build).unwrap();
+            assert_eq!(back.to, Destination::Stage(Stage::Build));
+            let error = rework(Mode::Fast, Stage::Finish, status, Stage::Define).unwrap_err();
+            assert!(
+                error.contains("a jidoka-fast Rework returns to build only, not define"),
+                "{error}"
+            );
         }
+        let error = rework(Mode::Fast, Stage::Build, RUNNING, Stage::Build).unwrap_err();
+        assert!(
+            error.contains("Rework starts from check or finish"),
+            "{error}"
+        );
     }
 
     #[test]
     fn build_gates_differ_by_mode() {
         let gates = |mode| next(mode, Stage::Build, RUNNING).unwrap().gates;
-        assert_eq!(gates(Mode::Fast), [Gate::TicketsDone, Gate::Verified]);
+        assert_eq!(
+            gates(Mode::Fast),
+            [Gate::TicketsDone, Gate::Verified, Gate::NoOpenFindings]
+        );
         assert_eq!(gates(Mode::Balanced), [Gate::TicketsDone]);
         assert_eq!(
             gates(Mode::Full),
@@ -235,11 +253,7 @@ mod tests {
                 ]
             );
         }
-        assert_eq!(
-            next(Mode::Fast, Stage::Finish, RUNNING).unwrap().gates,
-            [Gate::FinishSummary, Gate::CiPassed]
-        );
-        for mode in [Mode::Balanced, Mode::Full] {
+        for mode in [Mode::Fast, Mode::Balanced, Mode::Full] {
             assert_eq!(
                 next(mode, Stage::Finish, RUNNING).unwrap().gates,
                 [Gate::FinishSummary, Gate::NoOpenFindings, Gate::CiPassed]
