@@ -1020,6 +1020,24 @@ fn both_hosts_read_the_checks_of_a_merged_but_not_of_a_closed_pull_request() {
 }
 
 #[test]
+fn azure_reads_the_checks_of_a_completed_pull_request_without_its_deleted_source_branch() {
+    let mut azure = AzureWatch::new(&[("build", "pass")]);
+    azure.status = azure_state(PrState::Merged);
+    azure.refs = json!([]);
+    let tools = Script::printing_for(move |call| azure.print(call));
+    let snapshot = azure::Azure.snapshot(&tools, AZURE_PR).unwrap();
+    assert_eq!(snapshot.state, PrState::Merged);
+    assert_eq!(buckets(&snapshot), [("build", "pass")]);
+    let calls = tools.calls.take();
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("az repos ref list")),
+        "{calls:?}"
+    );
+}
+
+#[test]
 fn a_failure_reading_the_checks_of_a_merged_pull_request_still_gives_not_open() {
     // GitHub: `gh pr checks` fails after the pull request was read.
     let tools = Script::printing_for(|call| {
