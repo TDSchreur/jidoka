@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0054
 ---
 
 # `jidoka-pr-watch` continues stopped runs only on opt-in
