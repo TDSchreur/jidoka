@@ -673,7 +673,7 @@ impl GitHubRepo {
 
 /// The owner and repository a remote URL of any GitHub host names, in its HTTPS, SSH or scp-like
 /// (`git@host:owner/repo`) spelling, with or without `.git`.
-fn remote_owner_repo(remote: &str) -> Option<(&str, &str)> {
+pub(crate) fn remote_owner_repo(remote: &str) -> Option<(&str, &str)> {
     let path = match remote
         .strip_prefix("https://")
         .or_else(|| remote.strip_prefix("http://"))
@@ -697,9 +697,36 @@ fn owner_repo(path: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// Whether `remote` is a github.com origin URL in any of its usual spellings.
+/// Whether `remote` is a GitHub origin URL in any of its usual spellings: github.com, or a `*.ghe.com` host
+/// (GitHub Enterprise Cloud with data residency). A GitHub Enterprise Server host has any name and needs
+/// `jidoka.prProvider`.
 pub(super) fn is_remote(remote: &str) -> bool {
     remote_path(remote).is_some()
+        || remote_host(remote).is_some_and(|host| {
+            host.strip_suffix(".ghe.com")
+                .is_some_and(|name| !name.is_empty())
+        })
+}
+
+/// The lower-case host name of an HTTPS, HTTP, SSH or scp-like (`git@host:owner/repo`) remote, without user
+/// or port. `None` for a remote that names no host, such as a local path.
+pub(crate) fn remote_host(remote: &str) -> Option<String> {
+    let authority = match remote
+        .strip_prefix("https://")
+        .or_else(|| remote.strip_prefix("http://"))
+        .or_else(|| remote.strip_prefix("ssh://"))
+    {
+        Some(rest) => rest
+            .split_once('/')?
+            .0
+            .rsplit('@')
+            .next()?
+            .split(':')
+            .next()?,
+        None => remote.split_once(':')?.0.rsplit('@').next()?,
+    };
+    let valid = !authority.is_empty() && !authority.contains(['/', '\\']);
+    valid.then(|| authority.to_ascii_lowercase())
 }
 
 /// The repository path of a github.com remote, after the host; `None` for a remote of another host. The user

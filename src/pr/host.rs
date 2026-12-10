@@ -8,7 +8,7 @@ mod github;
 mod watch;
 
 pub(crate) use azure::AzureRepo;
-pub(crate) use github::GitHubRepo;
+pub(crate) use github::{GitHubRepo, remote_host, remote_owner_repo};
 
 use crate::{
     git::last_line,
@@ -597,7 +597,7 @@ pub(crate) fn detect_host(git: &dyn Fn(&[&str]) -> Option<String>) -> Result<Ori
     Ok(Origin { url: remote, host })
 }
 
-fn unknown_origin() -> ToolProblem {
+pub(crate) fn unknown_origin() -> ToolProblem {
     ToolProblem("Cannot identify the repository provider from origin; set git config jidoka.prProvider github for a GitHub Enterprise repository.".into())
 }
 

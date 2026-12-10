@@ -111,6 +111,7 @@ fn run_cli() -> Result<u8, Box<dyn std::error::Error>> {
         ["run", rest @ ..] if matches!(rest, ["block" | "resume" | "rework", _, ..]) => {
             return execute::<cli::LifecycleCommand>(rest);
         }
+        ["pr", "host", rest @ ..] => return execute::<pr::host_command::HostCommand>(rest),
         ["pr", "wait", rest @ ..] if names(rest) => return execute::<pr::wait::WaitCommand>(rest),
         ["pr", "open", rest @ ..] if names(rest) => return execute::<pr::open::OpenCommand>(rest),
         ["pr", "sync", rest @ ..] if names(rest) => return execute::<pr::sync::SyncCommand>(rest),
