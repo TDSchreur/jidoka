@@ -90,6 +90,8 @@ Status `running` or `blocked`. Make no commits, rebases, CI fixes or merges, wha
 
 A behind branch (the update-branches chore on) is updated when the run's `agent` verdict is `stopped` with a `pause` of `agent_stopped`, `usage_limit` or `null`, the run's worktree (the `worktree` field of `jidoka run inspect <id> --json`) has no uncommitted changes, and the merge has no conflict. Follow "Update behind branches" in that worktree, so the run continues from what you pushed. Leave it to the run and report it when the verdict is `active`, compacting or `unknown`, when the merge conflicts, or when the worktree has uncommitted changes. This applies at any stage.
 
+On a pass that does both, update the branch first and start the continuation afterwards, from the updated head. While a continuation agent you started is still working on the run, do no branch update on its pull request (see "Continue a stopped run").
+
 ### A done run
 
 A run can own a pull request after it is done, as long as the pull request is open and the run was not cleaned up. Its change is finished, so the chores go on as for a pull request no run owns: rebase away merge conflicts and, with the chores on, fix failing CI, update a behind branch and merge, where "Merge" adds one condition for it. Do them in the run's own worktree (the existing worktree for the branch), so the run continues from what you pushed; when that worktree has uncommitted changes, do no chores on this pull request this pass and report it. Handle the review comments as in "Review comments", except that a comment that deserves a fix is never fixed here:
