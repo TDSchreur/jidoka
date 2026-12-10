@@ -116,8 +116,11 @@ fn frontmatter_files() -> Vec<PathBuf> {
     found
 }
 
+const MAX_DESCRIPTION_CHARS: usize = 1024;
+
 /// Agents such as Copilot CLI refuse a skill whose frontmatter is not valid YAML, for example a
-/// plain `description:` that contains `: `. Quote such values.
+/// plain `description:` that contains `: `. Quote such values. Copilot CLI also refuses a
+/// description of more than 1024 characters.
 #[test]
 fn frontmatter_is_valid_yaml_with_name_and_description() {
     let files = frontmatter_files();
@@ -139,6 +142,14 @@ fn frontmatter_is_valid_yaml_with_name_and_description() {
                 path.display()
             );
         }
+        let length = parsed["description"]
+            .as_str()
+            .map_or(0, |text| text.chars().count());
+        assert!(
+            length <= MAX_DESCRIPTION_CHARS,
+            "the description of {} has {length} characters; Copilot CLI refuses more than {MAX_DESCRIPTION_CHARS}",
+            path.display()
+        );
     }
 }
 
