@@ -285,7 +285,8 @@ fn a_claude_subagent_driving_the_run_is_not_subagent_usage_but_one_reading_it_is
     let main =
         json!({"type": "user", "timestamp": iso(1), "message": {"role": "user", "content": "go"}})
             .to_string();
-    for (command, coordinator) in [(command(), true), (read_command(), false)] {
+    let fixer = format!("jidoka run update {RUN} --finding-status F1=fixed");
+    for (command, coordinator) in [(command(), true), (read_command(), false), (fixer, false)] {
         let (claims, subagent) = read_recorded(
             &[
                 ("claude/projects/slug/s1.jsonl", vec![main.clone()]),

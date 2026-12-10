@@ -77,7 +77,10 @@ pub(crate) fn named_runs(
         let subcommand = (words.get(1), words.get(2));
         let observer = matches!(subcommand, (Some(&"run"), Some(&"update")))
             && words.get(4..).is_some_and(is_review_only_update);
+        let worker = matches!(subcommand, (Some(&"run"), Some(&"update")))
+            && words.get(4..).is_some_and(is_worker_update);
         let drives = !observer
+            && !worker
             && matches!(
                 subcommand,
                 (
@@ -116,6 +119,13 @@ pub(crate) fn named_runs(
 /// are not review-only, so such an update still claims.
 fn is_review_only_update(options: &[&str]) -> bool {
     crate::run::parse_update(options).is_ok_and(|update| update.only_review_findings())
+}
+
+/// Whether the options of a `run update` parse and only record worker progress (fixed Findings, ticket
+/// statuses, reports, activity). Such an update still claims but does not drive (#776).
+fn is_worker_update(options: &[&str]) -> bool {
+    !options.is_empty()
+        && crate::run::parse_update(options).is_ok_and(|update| update.only_worker_progress())
 }
 
 /// The run ids in `ids` that a Jidoka command in `command` claims; see [`named_runs`].
@@ -494,6 +504,32 @@ mod tests {
             let named = named_runs(command, &HashSet::from(["1"]), &mut Variables::new());
             assert!(named.driven.contains("1"), "{command}");
             assert_eq!(named.claimed.contains("1"), claims, "{command}");
+        }
+    }
+
+    #[test]
+    fn only_worker_progress_updates_claim_without_driving() {
+        let ids = HashSet::from(["1"]);
+        for (command, drives) in [
+            ("jidoka run update 1 --finding-status F1=fixed", false),
+            (
+                "jidoka run update 1 --ticket-status '#7=done' --activity x",
+                false,
+            ),
+            ("jidoka run update 1 --ticket-report '#7' skill 'ok'", false),
+            ("jidoka run update 1 --finding-status F1=dismissed:no", true),
+            (
+                "jidoka run update 1 --finding-status F1=fixed --summary 'x'",
+                true,
+            ),
+            (
+                "jidoka run update 1 --pr https://github.com/o/r/pull/7",
+                true,
+            ),
+        ] {
+            let named = named_runs(command, &ids, &mut Variables::new());
+            assert!(named.claimed.contains("1"), "{command}");
+            assert_eq!(named.driven.contains("1"), drives, "{command}");
         }
     }
 
