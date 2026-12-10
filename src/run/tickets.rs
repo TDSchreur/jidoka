@@ -49,6 +49,11 @@ impl TicketsUpdate {
         self.tickets.is_keep() && !self.unticketed && self.ticket_status.is_empty()
     }
 
+    /// Whether the update leaves the ticket list alone and at most sets ticket statuses.
+    pub(super) fn only_statuses(&self) -> bool {
+        self.tickets.is_keep() && !self.unticketed
+    }
+
     /// Reads `--ticket`, `--clear-tickets`, `--unticketed` or `--ticket-status` and the values after it.
     pub(super) fn parse_option<'a>(
         &mut self,

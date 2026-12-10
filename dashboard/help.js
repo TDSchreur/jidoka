@@ -186,8 +186,9 @@ function Stages({ reworkCap }) {
     <${Topic} title="Rework">
       <p>
         A <strong>Rework</strong> is a return from Check or Finish to Build to fix findings, followed by another Check that covers
-        only the fixes. Full and Balanced only; Fast has no Rework. The agent records each issue as a finding before it sends the Run back. A
-        finding’s source is the check that raised it, such as <${Code}>code-review<//> or <${Code}>security<//>, or${' '}
+        only the fixes. In Fast, which has no Check, a Rework starts from Finish and returns to Build only, then straight to Finish.
+        The agent records each issue as a finding before it sends the Run back. A finding’s source is the check that raised it,
+        such as <${Code}>code-review<//> or <${Code}>security<//>, or${' '}
         <${Code}>review<//> for pull request or human review and <${Code}>user<//> for your own request. When a finding changes
         the spec, <${Code}>jidoka run rework ${'<id>'} --to define<//> returns the Run to Define with your decision: the agent
         edits the spec, adds new tickets, and Build and Check run again. Open a Run to see its findings and their sources on the

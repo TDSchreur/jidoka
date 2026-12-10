@@ -470,6 +470,75 @@ fn a_rework_from_finish_needs_fresh_check_gates_and_ci_on_the_new_head() {
 }
 
 #[test]
+fn a_fast_rework_fixes_its_findings_in_build_and_returns_straight_to_finish() {
+    use crate::run::{RunStore, parse_lifecycle, parse_update};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("runs.json");
+    let git = FakeGit(RefCell::new("abc1234".into()));
+    std::fs::write(&path, serde_json::to_vec(&vec![run(Stage::Build)]).unwrap()).unwrap();
+    let store = RunStore::open(&path).unwrap();
+    let update = |options: &[&str]| {
+        store
+            .update_with("1", parse_update(options).unwrap(), &git)
+            .unwrap()
+            .unwrap()
+    };
+    let verify = || {
+        store
+            .record_gate("1", |run| record(run, result(Gate::Verified, true), &git))
+            .unwrap();
+    };
+    update(&["--unticketed"]);
+    verify();
+    advance_stored(&store, &git, &host()).unwrap();
+    update(&["--finding", "review", "-", "Rename the flag"]);
+    let error = advance_stored(&store, &git, &host()).unwrap_err();
+    assert!(
+        error.contains("no-open-findings: Findings F1 are open"),
+        "{error}"
+    );
+
+    let reworked = store
+        .transition_with(
+            "1",
+            parse_lifecycle("rework", &["--finding", "F1=wording"]).unwrap(),
+            &git,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!((reworked.stage, reworked.rework), (Stage::Build, Some(1)));
+    *git.0.borrow_mut() = "def5678".into();
+    verify();
+    let error = advance_stored(&store, &git, &host()).unwrap_err();
+    assert!(
+        error.contains("no-open-findings: Findings F1 are open"),
+        "{error}"
+    );
+    assert!(
+        error.contains("--finding-status <finding-id>=fixed"),
+        "{error}"
+    );
+    update(&["--finding-status", "F1=fixed"]);
+    advance_stored(&store, &git, &host()).unwrap();
+
+    let finishing = store.get("1").unwrap().unwrap();
+    assert_eq!(finishing.stage, Stage::Finish);
+    let next = serde_json::to_value(crate::run::next::build(&finishing, &git).unwrap()).unwrap();
+    let instructions = next["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains("Update that pull request; do not open a new one"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("say that no review ran on the follow-up"),
+        "{instructions}"
+    );
+    assert!(!instructions.contains("list every Check pass"));
+    advance_stored(&store, &git, &host_at(pr::state::PrState::Open, "def5678")).unwrap();
+    assert_eq!(store.get("1").unwrap().unwrap().status, RunStatus::Done);
+}
+
+#[test]
 fn define_after_a_rework_keeps_its_number_and_the_old_check_gates_stay_stale() {
     use crate::run::{RunStore, parse_lifecycle, parse_update};
     let directory = tempfile::tempdir().unwrap();

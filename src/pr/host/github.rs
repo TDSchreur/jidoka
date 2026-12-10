@@ -70,6 +70,9 @@ impl Adapter for GitHub {
         let (checks, after) = if matches!(state, PrState::Open | PrState::Draft) {
             // The pull request is read again after its checks, so the checks belong to the head it reports.
             (read_checks(tools, url)?, view(tools, url, WATCH_FIELDS)?)
+        } else if state == PrState::Merged {
+            // The checks of a merged pull request are best effort: it is merged either way.
+            (read_checks(tools, url).unwrap_or_default(), before)
         } else {
             (Vec::new(), before)
         };
@@ -673,16 +676,35 @@ impl GitHubRepo {
 
 /// The owner and repository a remote URL of any GitHub host names, in its HTTPS, SSH or scp-like
 /// (`git@host:owner/repo`) spelling, with or without `.git`.
-fn remote_owner_repo(remote: &str) -> Option<(&str, &str)> {
-    let path = match remote
+pub(crate) fn remote_owner_repo(remote: &str) -> Option<(&str, &str)> {
+    owner_repo(split_remote(remote)?.1)
+}
+
+/// Splits an HTTPS, HTTP, SSH or scp-like (`git@host:owner/repo`) remote into its host and the path after it.
+/// The host is lower case, without user or port.
+///
+/// `None` for a remote that names no host, such as a local path. Every reader of a remote goes through here,
+/// so they all agree on what a remote looks like.
+fn split_remote(remote: &str) -> Option<(String, &str)> {
+    let (authority, path) = match remote
         .strip_prefix("https://")
         .or_else(|| remote.strip_prefix("http://"))
         .or_else(|| remote.strip_prefix("ssh://"))
     {
-        Some(rest) => rest.split_once('/')?.1,
-        None => remote.split_once(':')?.1,
+        Some(rest) => rest.split_once('/')?,
+        None => {
+            let (authority, path) = remote.split_once(':')?;
+            // A single letter is a Windows drive (`C:\repo`), not a host.
+            if authority.len() == 1 {
+                return None;
+            }
+            (authority, path)
+        }
     };
-    owner_repo(path)
+    // Drop the user (`git@`) and the port (`:22`).
+    let host = authority.rsplit('@').next()?.split(':').next()?;
+    let valid = !host.is_empty() && !host.contains(['/', '\\']);
+    valid.then(|| (host.to_ascii_lowercase(), path))
 }
 
 /// The owner and repository of a remote's `owner/repo` path, with or without `.git` or a trailing slash.
@@ -697,24 +719,28 @@ fn owner_repo(path: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// Whether `remote` is a github.com origin URL in any of its usual spellings.
+/// Whether `remote` is a GitHub origin URL in any of its usual spellings: github.com, or a `*.ghe.com` host
+/// (GitHub Enterprise Cloud with data residency). A GitHub Enterprise Server host has any name and needs
+/// `jidoka.prProvider`.
 pub(super) fn is_remote(remote: &str) -> bool {
     remote_path(remote).is_some()
+        || remote_host(remote).is_some_and(|host| {
+            host.strip_suffix(".ghe.com")
+                .is_some_and(|name| !name.is_empty())
+        })
+}
+
+/// The lower-case host name of a remote, without user or port. `None` for a remote that names no host, such
+/// as a local path.
+pub(crate) fn remote_host(remote: &str) -> Option<String> {
+    Some(split_remote(remote)?.0)
 }
 
 /// The repository path of a github.com remote, after the host; `None` for a remote of another host. The user
-/// and port in an HTTPS or SSH URL are ignored.
+/// and port in a remote are ignored.
 fn remote_path(remote: &str) -> Option<&str> {
-    if let Some(path) = remote.strip_prefix("git@github.com:") {
-        return Some(path);
-    }
-    let rest = remote
-        .strip_prefix("https://")
-        .or_else(|| remote.strip_prefix("http://"))
-        .or_else(|| remote.strip_prefix("ssh://"))?;
-    let (authority, path) = rest.split_once('/')?;
-    let host = authority.rsplit('@').next()?.split(':').next()?;
-    host.eq_ignore_ascii_case("github.com").then_some(path)
+    let (host, path) = split_remote(remote)?;
+    (host == "github.com").then_some(path)
 }
 
 /// The GitHub (or GitHub Enterprise) pull request a link points to, as `<repository>/pull/<number>`: a link to

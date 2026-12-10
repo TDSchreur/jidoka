@@ -1,0 +1,3 @@
+## Rework
+
+This Build follows a Rework from Finish; follow this section instead of implementing the request or tickets again. Fix only the Findings the Rework includes (`jidoka run inspect <id>` lists them); tickets already done stay done. Commit each fix and mark the Findings it resolves with `jidoka run update <id> --finding-status <finding-id>=fixed`; Build cannot end while a Finding is open. Then check the diff since the run's base commit against the compatibility line again, as Fast: Build above describes, and run `jidoka run gate <id> verified` on the final commit. Advance straight to Finish: `jidoka-fast` has no Check, so no review runs on the fixes.

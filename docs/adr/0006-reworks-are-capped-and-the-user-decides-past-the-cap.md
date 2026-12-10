@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> Partly superseded by [ADR-0053](0053-jidoka-fast-takes-a-rework-from-finish-back-to-build.md): `jidoka-fast` now has Reworks, from Finish back to Build only, with the same cap and decision rule. The rest of this decision stands.
+
 # Check sends findings back to Build as a capped Rework
 
 Check used to fix findings in place and, when one could not be resolved, mark the run blocked and stop before Finish. There was no explicit return to Build, no limit on fix rounds, and the dashboard could not show that a run was reworking ([issue #35](https://github.com/TDSchreur/jidoka/issues/35)). We decided that actionable findings send the run back to Build for a **Rework** using the mode's build approach, followed by another Check. The cap started at two Reworks ([PR #38](https://github.com/TDSchreur/jidoka/pull/38)) and is now three ([PR #258](https://github.com/TDSchreur/jidoka/pull/258)); the PRs do not record why it was raised. Past the cap the agent asks the user to choose: one more Rework, finish with the findings listed in the pull request, or stop. The Fast mode has no Check and no Reworks.

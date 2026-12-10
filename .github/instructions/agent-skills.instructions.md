@@ -12,6 +12,7 @@ applyTo: 'skills/**,.agents/skills/**'
 - Preserve user intent and existing permission boundaries. Make dependencies and expected outputs clear.
 - Skills bundled by `jidoka install` (listed in `build.rs`) are used on any project. Do not name this repository's scripts, branches, tools or conventions in them; keep those in `AGENTS.md`, the README or `.github/instructions/`. A test in `src/install.rs` enforces this.
 - Keep the frontmatter valid YAML: quote a `description` that contains `: ` (Copilot CLI refuses to load the skill otherwise) or ` #` (it starts a comment and silently cuts the description). `cargo test --test agent_config` catches the first, not the second.
+- Keep the `description` at 1024 characters or fewer; Copilot CLI refuses to load the skill otherwise. `cargo test --test agent_config` checks it.
 - Validate frontmatter and check that referenced files exist. Treat copied upstream skills as third-party code; preserve their attribution and license.
 
 ## Changing a skill

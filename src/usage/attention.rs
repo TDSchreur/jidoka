@@ -179,13 +179,20 @@ impl Parser {
                 }
                 None
             }
-            // The result of a shell the user moved to the background names it by `shellId`.
-            Some("tool.execution_complete")
-                if data["result"]["content"]
-                    .as_str()
-                    .is_some_and(|text| text.contains("moved to background")) =>
-            {
-                if let Some(id) = data["result"]["structuredContent"]["shellId"].as_str() {
+            // A result that says the work went to the background marks it, whatever the call's mode:
+            // a task names its tool call, a shell names itself by `shellId`.
+            Some("tool.execution_complete") => {
+                let text = data["result"]["content"].as_str()?;
+                if text.starts_with("Agent started in background") {
+                    self.background
+                        .insert(data["toolCallId"].as_str()?.to_owned());
+                } else if text.contains("moved to background")
+                    || text.contains("started in background with shellId")
+                    || text.contains("started in detached background with shellId")
+                {
+                    let id = data["result"]["structuredContent"]["shellId"]
+                        .as_str()
+                        .or_else(|| shell_id_in(text))?;
                     self.background.insert(format!("shell:{id}"));
                 }
                 None
@@ -226,6 +233,14 @@ impl Parser {
             _ => None,
         }
     }
+}
+
+/// The shell id in a result such as `<command started in background with shellId: prwait ...`: the
+/// word after `shellId: `, up to whitespace or `>`.
+fn shell_id_in(text: &str) -> Option<&str> {
+    let (_, rest) = text.split_once("shellId: ")?;
+    let id = rest.split(|c: char| c.is_whitespace() || c == '>').next()?;
+    (!id.is_empty()).then_some(id)
 }
 
 /// The signals of one Claude Code coordinator transcript; see [`signals`].
@@ -485,6 +500,51 @@ mod tests {
         ];
         records.extend(final_turn());
         records.push(json!({"type":"system.notification","data":{"kind":{"type":"shell_completed","shellId":"41","exitCode":0}}}));
+        records.extend(final_turn());
+        assert_eq!(kinds(copilot_signals, &records), [Signal::Finished]);
+    }
+
+    #[test]
+    fn copilot_task_without_mode_defers_finished_when_the_result_says_background() {
+        let mut records = vec![
+            json!({"type":"tool.execution_start","data":{"toolCallId":"t1","toolName":"task","arguments":{}}}),
+            json!({"type":"tool.execution_complete","data":{"toolCallId":"t1","success":true,"result":{"content":"Agent started in background with agent_id: a1. You'll be notified."}}}),
+        ];
+        records.extend(final_turn());
+        records
+            .push(json!({"type":"subagent.completed","agentId":"a1","data":{"toolCallId":"t1"}}));
+        records.extend(final_turn());
+        assert_eq!(kinds(copilot_signals, &records), [Signal::Finished]);
+    }
+
+    #[test]
+    fn copilot_synchronous_task_still_finishes() {
+        let mut records = vec![
+            json!({"type":"tool.execution_start","data":{"toolCallId":"t1","toolName":"task","arguments":{}}}),
+            json!({"type":"tool.execution_complete","data":{"toolCallId":"t1","success":true,"result":{"content":"All done."}}}),
+        ];
+        records.extend(final_turn());
+        assert_eq!(kinds(copilot_signals, &records), [Signal::Finished]);
+    }
+
+    #[test]
+    fn copilot_async_shell_defers_finished_until_it_completes() {
+        let mut records = vec![
+            json!({"type":"tool.execution_complete","data":{"toolCallId":"s1","success":true,"result":{"content":"<command started in background with shellId: prwait. Wait for it.>","structuredContent":{"shellId":"prwait"}}}}),
+        ];
+        records.extend(final_turn());
+        records.push(json!({"type":"system.notification","data":{"kind":{"type":"shell_completed","shellId":"prwait","exitCode":0}}}));
+        records.extend(final_turn());
+        assert_eq!(kinds(copilot_signals, &records), [Signal::Finished]);
+    }
+
+    #[test]
+    fn copilot_detached_shell_id_is_read_from_the_text() {
+        let mut records = vec![
+            json!({"type":"tool.execution_complete","data":{"toolCallId":"s1","success":true,"result":{"content":"<command started in detached background with shellId: d7>"}}}),
+        ];
+        records.extend(final_turn());
+        records.push(json!({"type":"system.notification","data":{"kind":{"type":"shell_detached_completed","shellId":"d7"}}}));
         records.extend(final_turn());
         assert_eq!(kinds(copilot_signals, &records), [Signal::Finished]);
     }

@@ -104,7 +104,7 @@ fn full_build_requires_tickets_and_finish_ends_in_done() {
 }
 
 #[test]
-fn finish_offers_a_rework_only_with_an_open_finding_outside_fast() {
+fn finish_offers_a_rework_only_with_an_open_finding() {
     let kinds = |mode, findings: Vec<crate::run::Finding>| {
         let mut finishing = run(mode, Stage::Finish, None);
         finishing.findings = findings;
@@ -115,14 +115,52 @@ fn finish_offers_a_rework_only_with_an_open_finding_outside_fast() {
             .collect::<Vec<_>>()
     };
     let open = || vec![crate::run::tests::finding("F1")];
-    for mode in [Mode::Balanced, Mode::Full] {
+    for mode in [Mode::Fast, Mode::Balanced, Mode::Full] {
         assert_eq!(
             kinds(mode, open()),
             [("done", None), ("rework", Some(Stage::Build))]
         );
         assert_eq!(kinds(mode, Vec::new()), [("done", None)]);
     }
-    assert_eq!(kinds(Mode::Fast, open()), [("done", None)]);
+}
+
+#[test]
+fn the_rework_hint_names_define_only_outside_fast() {
+    for (mode, names_define) in [(Mode::Fast, false), (Mode::Balanced, true)] {
+        let mut finishing = run(mode, Stage::Finish, None);
+        finishing.findings = vec![crate::run::tests::finding("F1")];
+        let text = render(&build(&finishing).unwrap());
+        let hint = text
+            .lines()
+            .find(|line| line.starts_with("  Rework 1: jidoka run rework 1 "))
+            .unwrap_or_else(|| panic!("no Rework hint: {text}"));
+        assert_eq!(hint.contains("define"), names_define, "{hint}");
+    }
+}
+
+#[test]
+fn a_fast_build_after_a_rework_gets_the_fast_rework_note() {
+    const FAST_NOTE: &str = "This Build follows a Rework from Finish";
+    let mut finishing = run(Mode::Fast, Stage::Finish, None);
+    assert!(!build(&finishing).unwrap().instructions.contains(FAST_NOTE));
+    finishing.findings = vec![crate::run::tests::finding("F1")];
+    let exit = crate::run::Exit::Rework {
+        findings: vec![crate::run::ClassifiedFinding {
+            id: "F1".into(),
+            classification: crate::run::FindingClassification::Wording,
+        }],
+        decision: None,
+        to: Stage::Build,
+        head: "def".into(),
+    };
+    finishing.leave(exit, 1).unwrap();
+    let text = build(&finishing).unwrap().instructions;
+    assert!(text.contains(FAST_NOTE), "{text}");
+    assert!(
+        text.contains("--finding-status <finding-id>=fixed"),
+        "{text}"
+    );
+    assert!(!text.contains("Reopen only the listed tickets"), "{text}");
 }
 
 #[test]
