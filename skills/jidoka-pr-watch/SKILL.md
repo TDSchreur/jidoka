@@ -86,9 +86,9 @@ Read `agent` as the verdict on the run's agent. Use it as given; do not compare 
 Status `running` or `blocked`. Make no commits, rebases, CI fixes or merges, whatever the chores that are on; a merge conflict is reported for the run to handle, and failing CI is left to the run's own Finish stage. The one exception is a behind branch, below.
 
 - **Stage `finish`**: handle the review comments as in "Review comments", but never fix one: hand each comment that deserves a fix to the run (see "Hand a comment to the run").
-- **Any other stage**: the run is still building or checking its change. Leave the pull request alone: no Findings, replies or pushes, and no branch update.
+- **Any other stage**: the run is still building or checking its change. Leave the pull request alone: no Findings, replies or pushes, except the branch update below.
 
-A behind branch (the update-branches chore on) is updated when the run's `agent` verdict is `stopped` with a `pause` of `agent_stopped`, `usage_limit` or `null`, the run's worktree (the `worktree` field of `jidoka run inspect <id> --json`) has no uncommitted changes, and the merge has no conflict. Follow "Update behind branches" in that worktree, so the run continues from what you pushed. Leave it to the run and report it when the verdict is `active`, compacting or `unknown`, when the merge conflicts, or when the worktree has uncommitted changes. This applies at any stage; nothing else changes for the other stages.
+A behind branch (the update-branches chore on) is updated when the run's `agent` verdict is `stopped` with a `pause` of `agent_stopped`, `usage_limit` or `null`, the run's worktree (the `worktree` field of `jidoka run inspect <id> --json`) has no uncommitted changes, and the merge has no conflict. Follow "Update behind branches" in that worktree, so the run continues from what you pushed. Leave it to the run and report it when the verdict is `active`, compacting or `unknown`, when the merge conflicts, or when the worktree has uncommitted changes. This applies at any stage.
 
 ### A done run
 
