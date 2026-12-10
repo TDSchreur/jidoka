@@ -810,6 +810,37 @@ impl UpdateRun {
             && routing.model_routing.is_keep()
     }
 
+    /// Whether the update only records what a delegated worker records: Findings marked `fixed`, ticket
+    /// statuses, reports and the activity note. A subagent that does only this is not the run's coordinator
+    /// (#776); any other field is the owner's.
+    pub(crate) fn only_worker_progress(&self) -> bool {
+        // Destructured so that a new field must be considered here.
+        let Self {
+            activity: _,
+            mode,
+            worktree,
+            branch,
+            base_commit,
+            spec,
+            pr,
+            tickets,
+            reports: _,
+            findings,
+            summaries,
+            sessions: _,
+            agent_homes: _,
+            routing,
+        } = self;
+        findings.only_fixed()
+            && [worktree, branch, base_commit, spec, pr]
+                .iter()
+                .all(|field| field.is_keep())
+            && mode.is_keep()
+            && tickets.only_statuses()
+            && summaries.is_empty()
+            && routing.model_routing.is_keep()
+    }
+
     pub(crate) fn validate(&self) -> Result<(), String> {
         self.activity.validate(MAX_NOTE_BYTES)?;
         if matches!(self.mode, FieldUpdate::Clear) {
