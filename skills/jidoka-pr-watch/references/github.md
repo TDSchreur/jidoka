@@ -4,8 +4,9 @@ Commands for [jidoka-pr-watch](../SKILL.md) on GitHub, using the `gh` CLI signed
 
 ## Who and where
 
-- Signed-in user: `gh api user --jq .login`.
-- Repository: `gh repo view --json owner,name`.
+- Host: the `host` that `jidoka pr host --json` prints (`github.com`, a `*.ghe.com` host or a GitHub Enterprise Server host). Every `gh api` call below passes `--hostname <host>`; `gh pr` commands read the host from the git remote. When `gh auth status --hostname <host>` shows the user is not signed in, tell them to run `gh auth login --hostname <host>` and stop.
+- Signed-in user: `gh api --hostname <host> user --jq .login`.
+- Repository: the `owner` and `repository` that `jidoka pr host --json` prints.
 
 ## Watched pull requests
 
@@ -42,7 +43,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
 ```
 
 ```sh
-gh api graphql -F query=@threads.graphql -f owner=<owner> -f name=<name> -F number=<number>
+gh api --hostname <host> graphql -F query=@threads.graphql -f owner=<owner> -f name=<name> -F number=<number>
 ```
 
 Page with `-f after=<endCursor>` while `hasNextPage` is true. Keep threads with `isResolved: false`. `comments(last: 50)` returns the newest comments, so the last node is always the latest comment, even on a longer thread; an `author.__typename` of `Bot` marks a bot. Each comment's `url` (ending in `#discussion_r<id>`) links to that one comment and is its `--review-comment` link for a Finding on a run that owns the pull request.
@@ -58,7 +59,7 @@ mutation($thread: ID!, $body: String!) {
 ```
 
 ```sh
-gh api graphql -F query=@reply.graphql -f thread=<thread-id> -F body=@reply.md
+gh api --hostname <host> graphql -F query=@reply.graphql -f thread=<thread-id> -F body=@reply.md
 ```
 
 Resolve a fixed thread, saving the mutation as `resolve.graphql`:
@@ -72,14 +73,14 @@ mutation($thread: ID!) {
 ```
 
 ```sh
-gh api graphql -F query=@resolve.graphql -f thread=<thread-id>
+gh api --hostname <host> graphql -F query=@resolve.graphql -f thread=<thread-id>
 ```
 
 ## Conversation comments and review bodies
 
 ```sh
 gh pr view <number> --json comments
-gh api repos/<owner>/<name>/pulls/<number>/reviews --paginate
+gh api --hostname <host> repos/<owner>/<name>/pulls/<number>/reviews --paginate
 ```
 
 `comments` are the top-level conversation; each review carries its `body`, `state`, `user.login` and `submitted_at`. Ignore reviews with an empty body: their content is in the review threads above. Neither can be resolved. A conversation comment's `url` (ending in `#issuecomment-<id>`) is its `--review-comment` link for a Finding, and so is a review's `html_url` (ending in `#pullrequestreview-<id>`). Answer one with:
@@ -93,7 +94,7 @@ gh pr comment <number> --body-file reply.md
 Each reviewer's latest review is the newest entry for their `user.login` in the reviews list above; `state` `CHANGES_REQUESTED` means it still asks for changes. Leave out bots (`user.type` `Bot`). Write `reviewers.json` holding `{"reviewers": ["<login>", "<login>"]}` and re-request their review:
 
 ```sh
-gh api repos/<owner>/<name>/pulls/<number>/requested_reviewers --method POST --input reviewers.json
+gh api --hostname <host> repos/<owner>/<name>/pulls/<number>/requested_reviewers --method POST --input reviewers.json
 ```
 
 This works for a reviewer who already reviewed: it asks them again.
@@ -104,10 +105,10 @@ This works for a reviewer who already reviewed: it asks them again.
 gh pr checks <number> --json name,bucket,link,workflow
 ```
 
-`bucket` `fail` is a failed check; `pending` is not finished yet, and `cancel` is reported, not fixed. For a GitHub Actions check, `link` is `https://github.com/<owner>/<name>/actions/runs/<run-id>/job/<job-id>`; read the failed steps' log with:
+`bucket` `fail` is a failed check; `pending` is not finished yet, and `cancel` is reported, not fixed. For a GitHub Actions check, `link` is `https://<host>/<owner>/<name>/actions/runs/<run-id>/job/<job-id>`; read the failed steps' log with:
 
 ```sh
-gh run view <run-id> --repo <owner>/<name> --log-failed
+gh run view <run-id> --repo <host>/<owner>/<name> --log-failed
 ```
 
 A check from another service links elsewhere and has no log here: follow its link only to read, and report it when you cannot tell what failed.
@@ -115,8 +116,8 @@ A check from another service links elsewhere and has no log here: follow its lin
 The base branch's latest results, to see whether the same check fails there too:
 
 ```sh
-gh api repos/<owner>/<name>/commits/<base>/check-runs --method GET -f per_page=100
-gh api repos/<owner>/<name>/commits/<base>/status
+gh api --hostname <host> repos/<owner>/<name>/commits/<base>/check-runs --method GET -f per_page=100
+gh api --hostname <host> repos/<owner>/<name>/commits/<base>/status
 ```
 
 Match the check by `check_runs[].name` (its `conclusion` `failure` or `timed_out` means it fails there) or by `statuses[].context` (`state` `failure` or `error`). No result for the check on the base means you cannot tell, so it does not count as failing there.

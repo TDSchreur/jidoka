@@ -481,6 +481,26 @@ fn both_hosts_read_their_repository_from_every_remote_spelling() {
 }
 
 #[test]
+fn remote_host_drops_user_and_port_and_ignores_local_paths() {
+    for (remote, host) in [
+        ("https://user:pw@GitHub.com/acme/platform", "github.com"),
+        (
+            "ssh://git@acme.ghe.com:2222/acme/platform.git",
+            "acme.ghe.com",
+        ),
+        (
+            "git@github.example.com:acme/platform.git",
+            "github.example.com",
+        ),
+    ] {
+        assert_eq!(remote_host(remote).as_deref(), Some(host), "{remote}");
+    }
+    for remote in [r"C:\git\platform", "/srv/git/platform.git", "platform"] {
+        assert_eq!(remote_host(remote), None, "{remote}");
+    }
+}
+
+#[test]
 fn a_remote_of_another_host_belongs_to_neither() {
     for remote in [
         "https://gitlab.com/acme/platform",

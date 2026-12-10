@@ -4,8 +4,9 @@ Commands for [jidoka-pr-review](../SKILL.md) on GitHub, using the `gh` CLI signe
 
 ## Who and where
 
-- Signed-in user: `gh api user --jq .login`
-- Repository: `gh repo view --json owner,name`
+- Host: the `host` that `jidoka pr host --json` prints (`github.com`, a `*.ghe.com` host or a GitHub Enterprise Server host). Every `gh api` call below passes `--hostname <host>`; `gh pr` commands read the host from the git remote. When `gh auth status --hostname <host>` shows the user is not signed in, tell them to run `gh auth login --hostname <host>` and stop.
+- Signed-in user: `gh api --hostname <host> user --jq .login`
+- Repository: the `owner` and `repository` that `jidoka pr host --json` prints
 
 ## List pull requests
 
@@ -28,12 +29,12 @@ git grep -n <symbol> review/pr-<number>
 
 The scratch ref works for pull requests from forks too. Delete it when done: `git update-ref -d refs/remotes/review/pr-<number>`.
 
-`gh pr view` fails with "Could not resolve to a PullRequest" when the number is an issue; `gh issue view <n> --json title,state,closedByPullRequestsReferences` then shows it and the pull requests that closed it. Linked issues: `gh issue view <n> --json title,body`. Existing inline review comments: `gh api repos/<owner>/<name>/pulls/<number>/comments --paginate`.
+`gh pr view` fails with "Could not resolve to a PullRequest" when the number is an issue; `gh issue view <n> --json title,state,closedByPullRequestsReferences` then shows it and the pull requests that closed it. Linked issues: `gh issue view <n> --json title,body`. Existing inline review comments: `gh api --hostname <host> repos/<owner>/<name>/pulls/<number>/comments --paginate`.
 
 ## Earlier review
 
 ```sh
-gh api repos/<owner>/<name>/pulls/<number>/reviews --paginate
+gh api --hostname <host> repos/<owner>/<name>/pulls/<number>/reviews --paginate
 ```
 
 Keep the reviews whose `user.login` is the user and whose `state` is not `PENDING` (an unsubmitted draft). None means a first review. Otherwise the newest by `submitted_at` is the last review, and its `commit_id` is the last reviewed commit.
@@ -63,7 +64,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
 ```
 
 ```sh
-gh api graphql -F query=@threads.graphql -f owner=<owner> -f name=<name> -F number=<number>
+gh api --hostname <host> graphql -F query=@threads.graphql -f owner=<owner> -f name=<name> -F number=<number>
 ```
 
 Page with `-f after=<endCursor>` while `hasNextPage` is true. The user's earlier threads are those with `isResolved: false` whose `opener` comment's author is the user. `line` is `null` on an outdated thread; `originalLine` is where it was written.
@@ -79,7 +80,7 @@ mutation($thread: ID!, $body: String!) {
 ```
 
 ```sh
-gh api graphql -F query=@reply.graphql -f thread=<thread-id> -F body=@reply.md
+gh api --hostname <host> graphql -F query=@reply.graphql -f thread=<thread-id> -F body=@reply.md
 ```
 
 Resolve an addressed thread, saving the mutation as `resolve.graphql`:
@@ -93,7 +94,7 @@ mutation($thread: ID!) {
 ```
 
 ```sh
-gh api graphql -F query=@resolve.graphql -f thread=<thread-id>
+gh api --hostname <host> graphql -F query=@resolve.graphql -f thread=<thread-id>
 ```
 
 ## Post the review
@@ -113,7 +114,7 @@ Write `review.json` (in a temp directory outside the repository):
 ```
 
 ```sh
-gh api repos/<owner>/<name>/pulls/<number>/reviews --method POST --input review.json
+gh api --hostname <host> repos/<owner>/<name>/pulls/<number>/reviews --method POST --input review.json
 ```
 
 `line` is the line number in the new file and must be inside a diff hunk (the skill checks this before the draft); otherwise GitHub rejects the whole review with 422 "Line could not be resolved". Then move that comment into `body` and post again. A code suggestion is a fenced block with the language `suggestion` holding the replacement lines. The response's `html_url` is the review link.

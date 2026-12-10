@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> Partly superseded by [ADR-0052](0052-github-enterprise-cloud-hosts-are-recognised-by-name-and-skills-ask-jidoka-for-the-host.md): `*.ghe.com` remotes are now recognized by host name.
+
 # One remote parser per host accepts https, http and ssh and ignores the port
 
 Jidoka had two ways to tell whether a git remote is a github.com repository, and they disagreed. `pr_host::is_github_remote` (used by `jidoka pr open` and `jidoka doctor` to pick the pull request host) took https, http, ssh and scp-style remotes, but only with no port or port 22 or 443. The knowledge repo's own `github_repo` parser (used to build web links to change specs) took any scheme, including `git://`, and any port. We decided that each host has one remote parser in the pull request host module, `GitHubRepo::from_remote` next to `AzureRepo::from_remote` (now in `src/pr/host/`), and that every caller uses it. The GitHub parser accepts `https://`, `http://`, `ssh://` and scp-style `git@github.com:` remotes and ignores the user and port. This ADR records [PR #613](https://github.com/TDSchreur/jidoka/pull/613) after the fact: that pull request made the decision without one.
