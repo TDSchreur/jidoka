@@ -97,7 +97,7 @@ flowchart TB
     check -.->|Rework: findings, at most 3| build
     finish -.->|Rework: review or user findings, same cap| build
     check -.->|Rework --to define: spec change| define
-    finish -.->|Rework --to define: spec change| define
+    finish -.->|Full or Balanced, Rework --to define: spec change| define
     gates --> pr
     implfast -->|/jidoka-fast self-checks in Build| pr
 ```

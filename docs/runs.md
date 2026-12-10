@@ -75,7 +75,7 @@ jidoka run advance <id> --summary finish="<what was completed>"
 
 | Command | Does |
 | --- | --- |
-| `run next <id> [--json]` | Prints the current stage, instructions, open gates, allowed moves (next stage, and a Rework from Check or Finish while a Finding is open), summaries, tickets and the stage's routed model and effort. A done Full or Balanced run whose pull request can still take review follow-ups gets the Finish instructions and its Rework move, with a note that says so. In Check it also lists applicable and skipped checks (selection needs a readable diff from the base commit to HEAD) with their instructions, gates and routes. |
+| `run next <id> [--json]` | Prints the current stage, instructions, open gates, allowed moves (next stage, and a Rework from Check or Finish while a Finding is open), summaries, tickets and the stage's routed model and effort. A done run with a recorded mode whose pull request can still take review follow-ups gets the Finish instructions and its Rework move, with a note that says so. In Check it also lists applicable and skipped checks (selection needs a readable diff from the base commit to HEAD) with their instructions, gates and routes. |
 | `run gate <id> <gate> <pass\|fail> [--evidence "<text>"]` | Records a gate result for the current stage and Rework; a later result replaces an earlier one. |
 | `run compat <id>` | Runs the project's contract-diff command against the base commit for the compatibility Review and records the outcome ([Compatibility command](#compatibility-command)). |
 | `run advance <id>` | Checks the gates and moves on, or marks Finish done. Prints `Advanced run <id>` and the next stage's instructions (`--json`: the `run next --json` object). |
