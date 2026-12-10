@@ -2,7 +2,7 @@
 
 use super::find::pull_request_key;
 use super::review_comment::{CommentLink, ReviewComment};
-use super::{Finding, FindingState, MAX_TEXT_BYTES, Mode, Run, RunStatus, Stage, check_text};
+use super::{Finding, FindingState, MAX_TEXT_BYTES, Run, RunStatus, Stage, check_text};
 use serde::{Deserialize, Serialize};
 
 /// The security review runs in Check outside the check catalog, so its Findings name it separately.
@@ -23,7 +23,7 @@ const MAX_FINDINGS_PER_RUN: usize = 1000;
 macro_rules! help {
     () => {
         concat!(
-            "  --finding <check> <location|-> <text> (repeat; in Check, in Finish of jidoka-full and jidoka-balanced, or in Build during a Rework; on a done run only review and user, in jidoka-full and jidoka-balanced while it can still start a Rework; records an issue as an open Finding, F1, F2, ...; check review is for pull request or human review and user for a direct request from the user)\n",
+            "  --finding <check> <location|-> <text> (repeat; in Check, in Finish, or in Build during a Rework; on a done run only review and user, while it can still start a Rework; records an issue as an open Finding, F1, F2, ...; check review is for pull request or human review and user for a direct request from the user)\n",
             "  --review-comment <link> (right after a --finding of check review: the pull request comment it came from; a comment already recorded on the run is skipped and the Finding that has it named)\n",
             "  --finding-status <id>=<open|fixed|dismissed|deferred>[:<reason>] (repeat; dismissed and deferred need a reason; fixed also in Build during a Rework but never in Finish; open never on a done run)\n"
         )
@@ -47,13 +47,10 @@ fn finding_checks() -> impl Iterator<Item = &'static str> {
 const DONE_REOPENS_NO_FINDINGS: &str =
     "a done run reopens no Findings; record the follow-up as a new review or user Finding";
 
-/// Refuses Findings in Finish unless the mode has a Rework to fix them.
+/// Refuses Findings in Finish until the run has a mode; every mode has a Rework to fix them (ADR-0053).
 fn ensure_finish_takes_findings(run: &Run) -> Result<(), String> {
     match run.mode {
-        Some(Mode::Full | Mode::Balanced) => Ok(()),
-        Some(Mode::Fast) => {
-            Err("jidoka-fast has no Rework, so Finish takes no Findings or outcomes".into())
-        }
+        Some(_) => Ok(()),
         None => Err("Record the run's mode first".into()),
     }
 }

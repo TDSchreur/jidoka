@@ -92,8 +92,8 @@ Status `running` or `blocked`. Make no commits, rebases, branch updates, CI fixe
 
 A run can own a pull request after it is done, as long as the pull request is open and the run was not cleaned up. Its change is finished, so the chores go on as for a pull request no run owns: rebase away merge conflicts and, with the opt-ins on, fix failing CI, update a behind branch and merge, where "Merge" adds one condition for it. Do them in the run's own worktree (the existing worktree for the branch), so the run continues from what you pushed; when that worktree has uncommitted changes, do no chores on this pull request this pass and report it. Handle the review comments as in "Review comments", except that a comment that deserves a fix is never fixed here:
 
-- **Mode `jidoka-full` or `jidoka-balanced`**: hand it to the run (see "Hand a comment to the run"). Continuing the run starts a Rework from done.
-- **Mode `jidoka-fast` or `null`**: the run cannot take a Rework. Record nothing and do not reply to the comment; report it and say it needs a new run.
+- **Mode `jidoka-full`, `jidoka-balanced` or `jidoka-fast`**: hand it to the run (see "Hand a comment to the run"). Continuing the run starts a Rework from done.
+- **Mode `null`**: the run cannot take a Rework. Record nothing and do not reply to the comment; report it and say it needs a new run.
 
 ### Hand a comment to the run
 
@@ -109,8 +109,8 @@ jidoka run update <id> --finding review <location> "<text>" --review-comment "<l
 
 A comment that deserves a fix on a done run's pull request is **waiting** until someone deals with it, and the pull request is not merged while one waits. Decide it each pass from what the host and the run show, never from memory alone, so a later pass or a new session decides the same way:
 
-- **Done `jidoka-full` or `jidoka-balanced` run**: after the hand-off, read `jidoka run inspect <id> --json`. Each entry of `findings` with `state` `open` and a `review_comment` is a waiting comment, whatever kind of comment it came from. It stops waiting once the run fixes it in a Rework or the user dismisses or defers it.
-- **Done `jidoka-fast` or `null`-mode run**: nothing is recorded, so each comment this pass reported as needing a new run is waiting. It stops waiting once the user deals with it on the host: resolves its thread, answers last in it, or follows a top-level comment with one of their own (see "Skip without replying").
+- **Done run with a mode**: after the hand-off, read `jidoka run inspect <id> --json`. Each entry of `findings` with `state` `open` and a `review_comment` is a waiting comment, whatever kind of comment it came from. It stops waiting once the run fixes it in a Rework or the user dismisses or defers it.
+- **Done `null`-mode run**: nothing is recorded, so each comment this pass reported as needing a new run is waiting. It stops waiting once the user deals with it on the host: resolves its thread, answers last in it, or follows a top-level comment with one of their own (see "Skip without replying").
 - A hand-off that failed or was refused this pass also holds the merge for this pass.
 
 ### Either way
@@ -131,9 +131,9 @@ Give each note once per run and set of open Findings, kept in the in-session rec
 Continue-stopped-runs opt-in only. After the hand-off, on the same pass, start one fresh agent for each eligible run. A run is eligible when all of these hold:
 
 - it has at least one open Finding with a `review_comment` (`jidoka run inspect <id> --json`, field `findings`);
-- its `agent` verdict is `stopped` with a `pause` of `agent_stopped` or `usage_limit`, or it is `none` on a done run in mode `jidoka-full` or `jidoka-balanced`.
+- its `agent` verdict is `stopped` with a `pause` of `agent_stopped` or `usage_limit`, or it is `none` on a done run with a mode (`jidoka-full`, `jidoka-balanced` or `jidoka-fast`).
 
-Never continue a run whose verdict is `active`, compacting or `unknown`, one a block the agent set holds (it waits for the user's decision), one in mode `jidoka-fast` or `null`, or one already continued for the same open Findings with an unchanged verdict.
+Never continue a run whose verdict is `active`, compacting or `unknown`, one a block the agent set holds (it waits for the user's decision), one in mode `null`, or one already continued for the same open Findings with an unchanged verdict.
 
 Keep one continuation per run at a time. Record the run id, the Finding ids, the verdict and the time started, and start no other until the verdict or the open Findings differ from what you recorded. Compare the verdict by its note in "Either way", so a change of pause reason, or from a pause to done, is no change. A run that is stopped or done again with the same open Findings counts as unchanged: report it for the user instead of starting again, since the continuation did not get through them.
 
@@ -228,7 +228,7 @@ Repeat passes at the interval until a stop condition holds.
 
 ## Report
 
-After each pass, give the user a short report: one line per pull request that needed work, with what was rebased, updated, merged, fixed (thread and commit), declined (thread and the reply), reviewers asked to look again, CI fixed (check and commit), CI failures not fixed (check and reason: also fails on the base branch, flaky or infrastructure, needs secrets or CI configuration, already tried on this head, or could not be fixed), comments a done run cannot take (run id, and that they need a new run), a run continued ("continued run <id> for Findings <ids>", in the background or the foreground), a run not continued ("not continued, because <reason>": the verdict is active or unknown, the run waits for your decision, it is Fast or has no mode, it was already continued for these Findings, or the opt-in is off), a merge held for waiting comments (which ones, and what releases them), left alone because its ownership could not be checked (with the error), and reported for their decision, plus anything that failed.
+After each pass, give the user a short report: one line per pull request that needed work, with what was rebased, updated, merged, fixed (thread and commit), declined (thread and the reply), reviewers asked to look again, CI fixed (check and commit), CI failures not fixed (check and reason: also fails on the base branch, flaky or infrastructure, needs secrets or CI configuration, already tried on this head, or could not be fixed), comments a done run cannot take (run id, and that they need a new run), a run continued ("continued run <id> for Findings <ids>", in the background or the foreground), a run not continued ("not continued, because <reason>": the verdict is active or unknown, the run waits for your decision, it has no mode, it was already continued for these Findings, or the opt-in is off), a merge held for waiting comments (which ones, and what releases them), left alone because its ownership could not be checked (with the error), and reported for their decision, plus anything that failed.
 
 For comments handed to a Jidoka run, give the run id and the comments recorded as Findings, and, on the passes "Either way" gives its note, say which of these cases it is:
 

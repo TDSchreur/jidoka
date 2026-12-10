@@ -2,8 +2,8 @@
 
 use super::{
     CiOutcome, ClassifiedFinding, Completion, FindingClassification, FindingState, MAX_NOTE_BYTES,
-    MAX_REPORTS_PER_RUN, MAX_REWORK, MAX_TEXT_BYTES, Mode, ReportKind, Run, RunReport, RunStatus,
-    Stage, Ticket, check_text,
+    MAX_REPORTS_PER_RUN, MAX_REWORK, MAX_TEXT_BYTES, ReportKind, Run, RunReport, RunStatus, Stage,
+    Ticket, check_text,
 };
 use crate::{
     pr::state::PrStatus,
@@ -663,9 +663,9 @@ impl Run {
 
     /// Refuses review follow-ups on a done run that can no longer take them (ADR-0044).
     ///
-    /// New `review` and `user` Findings and a Rework need `jidoka-full` or `jidoka-balanced`, a done run that still
-    /// holds its pull request (see [`Self::released_pull_request`]) and a pull request recorded. A Rework also needs
-    /// the pull request open, read live, which this does not check.
+    /// New `review` and `user` Findings and a Rework need a recorded mode, any of the three (ADR-0053), a done run that
+    /// still holds its pull request (see [`Self::released_pull_request`]) and a pull request recorded. A Rework also
+    /// needs the pull request open, read live, which this does not check.
     ///
     /// # Errors
     ///
@@ -673,8 +673,7 @@ impl Run {
     pub(crate) fn check_takes_late_review(&self) -> Result<(), String> {
         let why = match self.mode {
             None => Some("it has no recorded mode"),
-            Some(Mode::Fast) => Some("jidoka-fast has no Rework"),
-            Some(Mode::Full | Mode::Balanced) => self
+            Some(_) => self
                 .released_pull_request()
                 .or_else(|| self.pr.is_none().then_some("it has no pull request")),
         };

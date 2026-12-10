@@ -1,0 +1,3 @@
+## Back in Finish after a Rework
+
+This Finish pass follows a Rework that started in Finish, so the run's pull request is already open. Update that pull request; do not open a new one. Rewrite the whole description file, then run `jidoka pr open` as Pull request and CI below describes, with the pull request's current title: it pushes the new commits and replaces the open pull request's description, and leaves the title as it is. In the description's Review section, list every Rework with its origin, destination, decision and the Findings it fixed, and say that no review ran on the follow-up: `jidoka-fast` has no Check. `jidoka run inspect <id> --json` has the Reworks in `rework_history`.
