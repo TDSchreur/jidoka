@@ -337,18 +337,60 @@ fn a_merged_or_closed_pull_request_is_not_watched_and_its_state_is_reported() {
         assert!(sleeps(&watched).is_empty());
         assert_eq!(watched.activity, ["Pull request is not open"]);
     }
+}
 
-    // A pull request that merges while its checks run ends the wait the same way.
+#[test]
+fn a_pull_request_merged_at_the_watched_head_keeps_its_checks() {
+    let merged = |head: &str, checks: &[(&str, &str)]| Snapshot {
+        state: PrState::Merged,
+        ..open(head, checks)
+    };
+    // The merge comes right after the last check passed.
+    let all_passed = [("build", "pass"), ("ci-ok", "pass")];
+    let snapshots = vec![
+        open("aaa", &[("build", "pending")]),
+        merged("aaa", &all_passed),
+    ];
+    let watched = run(snapshots, &Options::default());
+    let waited = &watched.waited;
+    assert_eq!(
+        (waited.outcome, waited.exit_code, waited.state),
+        (Outcome::NotOpen, 7, PrState::Merged)
+    );
+    assert_eq!(waited.checks.len(), 2);
+    assert_eq!(
+        watched.activity.last().unwrap(),
+        "Pull request merged after all 2 checks passed"
+    );
+
+    // A check that had not finished is named, not counted as passed.
     let snapshots = vec![
         open("aaa", &[]),
-        open("aaa", &[("build", "pending")]),
-        in_state(PrState::Merged, "aaa"),
+        merged("aaa", &[("build", "pass"), ("ci-ok", "pending")]),
     ];
-    let waited = run(snapshots, &Options::default()).waited;
+    let watched = run(snapshots, &Options::default());
     assert_eq!(
-        (waited.outcome, waited.state),
-        (Outcome::NotOpen, PrState::Merged)
+        watched.activity.last().unwrap(),
+        "Pull request merged with 1 of 2 checks still running"
     );
+    assert!(render(&watched.waited).contains("pending   ci-ok"));
+
+    // Checks of another commit say nothing about the watched one.
+    let snapshots = vec![open("aaa", &[]), merged("bbb", &all_passed)];
+    assert!(run(snapshots, &Options::default()).waited.checks.is_empty());
+
+    // A closed pull request has no checks, and a changed head still ends the wait as before.
+    let snapshots = vec![
+        open("aaa", &[]),
+        Snapshot {
+            state: PrState::Closed,
+            ..open("aaa", &all_passed)
+        },
+    ];
+    assert!(run(snapshots, &Options::default()).waited.checks.is_empty());
+    let snapshots = vec![open("aaa", &[]), open("bbb", &all_passed)];
+    let waited = run(snapshots, &Options::default()).waited;
+    assert_eq!(waited.outcome, Outcome::HeadChanged);
     assert!(waited.checks.is_empty());
 }
 

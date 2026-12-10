@@ -66,7 +66,7 @@ The workflows' shared Pull request and CI procedure names the tool for each host
 | `timeout` | 4 | Checks were still running at `--timeout` (default 30 minutes, from 1 second to 24 hours, written as `90s`, `30m` or `2h`). |
 | `head-changed` | 5 | The pull request got a new head commit while waiting. No check results are reported; run the command again. |
 | `no-ci` | 6 | No check appeared within 90 seconds, or within `--timeout` when that is shorter. |
-| `not-open` | 7 | The pull request is merged or closed. |
+| `not-open` | 7 | The pull request is merged or closed. A merged one lists the checks of the watched head and says what they showed before the merge; the run records that result only when every check had ended; with a check still running nothing is recorded. |
 
 Each failed check also has a `base_result` (`failing`, `passing` or `unknown`, in `--json` and as "also fails on the base branch", "passes on the base branch" or "base result unknown" in the text): whether the same check fails on the pull request's base branch. On GitHub it matches the check by name against the check runs and commit statuses of the base branch's head commit (three calls in all, whatever the number of failures). On Azure Repos it reads the latest finished run of the same pipeline on the target branch, for at most three pipelines; a posted status or other policy has no pipeline and gives `unknown`. A lookup that fails never changes the outcome or the exit status; the result is `unknown`.
 

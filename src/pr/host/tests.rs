@@ -1003,16 +1003,84 @@ fn both_hosts_report_a_pull_request_without_checks_as_one_no_check_applies_to() 
 }
 
 #[test]
-fn both_hosts_read_no_checks_of_a_merged_or_closed_pull_request() {
+fn both_hosts_read_the_checks_of_a_merged_but_not_of_a_closed_pull_request() {
     for case in [github(), azure()] {
-        for state in [PrState::Merged, PrState::Closed] {
-            let (snapshot, calls) = snapshot(&case, state, &[("build", "pass")], false);
-            assert_eq!(snapshot.state, state, "{}", case.url);
-            assert_eq!(snapshot.head, WATCH_HEAD);
-            assert!(snapshot.checks.is_empty());
-            assert_eq!(calls.len(), 1, "{calls:?}");
-        }
+        let (merged, _) = snapshot(&case, PrState::Merged, &[("build", "pass")], false);
+        assert_eq!(merged.state, PrState::Merged, "{}", case.url);
+        assert_eq!(merged.head, WATCH_HEAD);
+        assert_eq!(buckets(&merged), [("build", "pass")], "{}", case.url);
+        assert!(merged.applies);
+
+        let (closed, calls) = snapshot(&case, PrState::Closed, &[("build", "pass")], false);
+        assert_eq!(closed.state, PrState::Closed, "{}", case.url);
+        assert_eq!(closed.head, WATCH_HEAD);
+        assert!(closed.checks.is_empty());
+        assert_eq!(calls.len(), 1, "{calls:?}");
     }
+}
+
+#[test]
+fn azure_reads_the_checks_of_a_completed_pull_request_without_its_deleted_source_branch() {
+    let mut azure = AzureWatch::new(&[("build", "pass")]);
+    azure.status = azure_state(PrState::Merged);
+    azure.refs = json!([]);
+    let tools = Script::printing_for(move |call| azure.print(call));
+    let snapshot = azure::Azure.snapshot(&tools, AZURE_PR).unwrap();
+    assert_eq!(snapshot.state, PrState::Merged);
+    assert_eq!(buckets(&snapshot), [("build", "pass")]);
+    let calls = tools.calls.take();
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("az repos ref list")),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn a_failure_reading_the_checks_of_a_merged_pull_request_still_gives_not_open() {
+    // GitHub: `gh pr checks` fails after the pull request was read.
+    let tools = Script::printing_for(|call| {
+        if call.starts_with("gh pr checks") {
+            "not json".into()
+        } else {
+            (github().watch)(PrState::Merged, &[], false, call)
+        }
+    });
+    let snapshot = Hosts::<Script>::adapter(github().url)
+        .unwrap()
+        .snapshot(&tools, github().url)
+        .unwrap();
+    assert_eq!(snapshot.state, PrState::Merged);
+    assert!(snapshot.checks.is_empty());
+
+    // Azure DevOps: the iterations of the completed pull request cannot be read.
+    let tools = Script::printing_for(|call| {
+        if call.contains(" pullRequestIterations ") {
+            "not json".into()
+        } else {
+            let mut azure = AzureWatch::new(&[("build", "pass")]);
+            azure.status = azure_state(PrState::Merged);
+            azure.print(call)
+        }
+    });
+    let snapshot = azure::Azure.snapshot(&tools, AZURE_PR).unwrap();
+    assert_eq!(snapshot.state, PrState::Merged);
+    assert!(snapshot.checks.is_empty());
+    assert!(!snapshot.applies);
+}
+
+#[test]
+fn azure_cannot_confirm_a_merge_status_after_completion_so_it_stays_pending() {
+    let mut azure = azure_status_watch("succeeded", &[]);
+    azure.status = azure_state(PrState::Merged);
+    azure.statuses["value"][0]["targetUrl"] =
+        json!(format!("{AZURE_BUILD_LINK}&view=results%20summary"));
+    azure.builds["value"][0]["sourceBranch"] = json!("refs/pull/535/merge");
+    azure.builds["value"][0]["sourceVersion"] = json!("merge123");
+    let tools = Script::printing_for(move |call| azure.print(call));
+    let snapshot = azure::Azure.snapshot(&tools, AZURE_PR).unwrap();
+    assert_eq!(buckets(&snapshot), [("Pipeline: External scan", "pending")]);
 }
 
 const WATCH_HEAD: &str = "abc12340abc12340abc12340abc12340abc12340";
@@ -1443,6 +1511,7 @@ fn azure_fork_wait_reports_a_tool_problem_when_the_exact_live_ref_cannot_be_prov
 
 #[test]
 fn azure_fork_wait_needs_no_live_source_for_a_closed_or_merged_pull_request() {
+    // A completed pull request reads its checks best effort; this fork's source is not usable, so none.
     for state in [PrState::Merged, PrState::Closed] {
         let mut response = AzureWatch::new(&[]).with_fork();
         response.status = azure_state(state);
