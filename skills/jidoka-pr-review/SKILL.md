@@ -16,7 +16,7 @@ This skill reviews pull requests that **other people** opened in the current rep
 
 ## 1. Find the pull requests
 
-**Detect the host** from `git remote get-url origin`: `github.com` is GitHub, `dev.azure.com` or `*.visualstudio.com` is Azure DevOps. Read the matching reference for the exact commands: [references/github.md](references/github.md) or [references/azure-devops.md](references/azure-devops.md). Any other host: say it is not supported and stop.
+**Detect the host** with `jidoka pr host --json`: `provider` `github` is GitHub (including GitHub Enterprise), `azure` is Azure DevOps. Read the matching reference for the exact commands: [references/github.md](references/github.md) or [references/azure-devops.md](references/azure-devops.md). When the command fails, tell the user its message and stop.
 
 - If the user named a pull request (number, URL or branch), review that one. Check it first: when the number is an issue or work item rather than a pull request, say so, look for the pull request that closes it and ask; when the pull request is merged, closed or the user's own, say so and ask whether to review it anyway (a merged one gets a local draft only, since there is nothing left to merge).
 - Otherwise list open pull requests **not authored by the signed-in user**, drafts excluded. Put the ones that request the user's review first. Show a short table: number, title, author, age, size (files, +/-), and whether the user is a requested reviewer.
