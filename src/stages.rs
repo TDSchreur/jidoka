@@ -86,7 +86,7 @@ pub(crate) fn next(mode: Mode, stage: Stage, status: RunStatus) -> Result<Transi
 
 /// The move from Check or Finish back to `to`, Build or Define, to act on open Findings.
 ///
-/// `jidoka-fast` has no Check, so its Rework starts from Finish, and it returns to Build only (ADR-0052).
+/// `jidoka-fast` has no Check, so its Rework starts from Finish, and it returns to Build only (ADR-0053).
 /// The cap on Reworks and what a return to Define requires are policies of the workflow and are not
 /// enforced here.
 ///

@@ -4,7 +4,7 @@ status: accepted
 
 > Amended by [ADR-0044](0044-a-rework-can-start-from-done-while-the-pull-request-is-open.md): in `jidoka-full` and `jidoka-balanced` a Rework can also start from a done run whose pull request is still open.
 
-> Partly superseded by [ADR-0052](0052-jidoka-fast-takes-a-rework-from-finish-back-to-build.md): `jidoka-fast` now also takes Findings in Finish and a Rework from Finish, back to Build only, so the "Allowing it in Fast too" rejection below no longer holds. The rest of this decision stands.
+> Partly superseded by [ADR-0053](0053-jidoka-fast-takes-a-rework-from-finish-back-to-build.md): `jidoka-fast` now also takes Findings in Finish and a Rework from Finish, back to Build only, so the "Allowing it in Fast too" rejection below no longer holds. The rest of this decision stands.
 
 # A Rework can start from Finish and return to Define
 

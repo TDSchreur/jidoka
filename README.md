@@ -134,7 +134,7 @@ There is one data folder and one dashboard per user. The dashboard owns `runs.js
 | [Runs and the dashboard](docs/runs.md) | The dashboard, `jidoka run` commands, run context, continuing a run |
 | [Changes across repositories](docs/multi-repo.md) | Change groups: one spec, several runs and pull requests, prerequisites and milestones |
 | [Getting started with several repositories](docs/multi-repo-getting-started.md) | The knowledge repo and the two skills that guide a first cross-repo change |
-| [Pull requests and CI](docs/pull-requests.md) | `jidoka pr open`, `sync` and `wait` on GitHub and Azure Repos |
+| [Pull requests and CI](docs/pull-requests.md) | `jidoka pr open`, `sync`, `wait` and `host` on GitHub (including GitHub Enterprise) and Azure Repos |
 | [Token usage](docs/usage-tracking.md) | Token counts, estimated cost, pauses, request analysis |
 | [Model routing](docs/model-routing.md) | Choosing the model and effort per Stage |
 | [Checking readiness](docs/doctor.md) | What `jidoka doctor` checks |

@@ -2,7 +2,7 @@
 status: accepted
 ---
 
-> Partly superseded by [ADR-0052](0052-jidoka-fast-takes-a-rework-from-finish-back-to-build.md): `jidoka-fast` now has Reworks, from Finish back to Build only, with the same cap and decision rule. The rest of this decision stands.
+> Partly superseded by [ADR-0053](0053-jidoka-fast-takes-a-rework-from-finish-back-to-build.md): `jidoka-fast` now has Reworks, from Finish back to Build only, with the same cap and decision rule. The rest of this decision stands.
 
 # Check sends findings back to Build as a capped Rework
 

@@ -2,7 +2,7 @@
 status: accepted
 ---
 
-> Partly superseded by [ADR-0052](0052-jidoka-fast-takes-a-rework-from-finish-back-to-build.md): a done `jidoka-fast` run takes review follow-ups and a Rework under the same conditions, so the "Allow it in `jidoka-fast`" rejection below no longer holds, and `jidoka-pr-watch` hands comments on a done Fast run to the run. The rest of this decision stands.
+> Partly superseded by [ADR-0053](0053-jidoka-fast-takes-a-rework-from-finish-back-to-build.md): a done `jidoka-fast` run takes review follow-ups and a Rework under the same conditions, so the "Allow it in `jidoka-fast`" rejection below no longer holds, and `jidoka-pr-watch` hands comments on a done Fast run to the run. The rest of this decision stands.
 
 # A Rework can start from done while the pull request is open
 

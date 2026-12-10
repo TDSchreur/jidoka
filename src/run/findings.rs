@@ -47,7 +47,7 @@ fn finding_checks() -> impl Iterator<Item = &'static str> {
 const DONE_REOPENS_NO_FINDINGS: &str =
     "a done run reopens no Findings; record the follow-up as a new review or user Finding";
 
-/// Refuses Findings in Finish until the run has a mode; every mode has a Rework to fix them (ADR-0052).
+/// Refuses Findings in Finish until the run has a mode; every mode has a Rework to fix them (ADR-0053).
 fn ensure_finish_takes_findings(run: &Run) -> Result<(), String> {
     match run.mode {
         Some(_) => Ok(()),

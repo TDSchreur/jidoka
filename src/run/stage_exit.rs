@@ -663,7 +663,7 @@ impl Run {
 
     /// Refuses review follow-ups on a done run that can no longer take them (ADR-0044).
     ///
-    /// New `review` and `user` Findings and a Rework need a recorded mode, any of the three (ADR-0052), a done run that
+    /// New `review` and `user` Findings and a Rework need a recorded mode, any of the three (ADR-0053), a done run that
     /// still holds its pull request (see [`Self::released_pull_request`]) and a pull request recorded. A Rework also
     /// needs the pull request open, read live, which this does not check.
     ///
