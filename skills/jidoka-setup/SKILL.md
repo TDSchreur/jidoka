@@ -23,7 +23,7 @@ This is a prompt-driven skill, not a deterministic script. Explore, present what
 
 Look at the current repo to understand its starting state. Read whatever exists; don't assume:
 
-- `git remote -v` and `.git/config`: is this a GitHub repo? Which one? A remote on `dev.azure.com`, `ssh.dev.azure.com` or `*.visualstudio.com` is an Azure Repos repo.
+- `git remote -v` and `.git/config`: is this a GitHub repo? Which one? A remote on `dev.azure.com`, `ssh.dev.azure.com` or `*.visualstudio.com` is an Azure Repos repo. A remote on `codeberg.org`, or one for which `jidoka pr host --json` prints `provider` `forgejo`, is a Forgejo repo; ask whether a remote on an unrecognised host is a Forgejo server.
 - `AGENTS.md` and `CLAUDE.md` at the repo root: does either exist? Is there an `## Agent skills` section left by an earlier version of this skill in either?
 - `GLOSSARY.md` and `GLOSSARY-MAP.md` at the repo root, and the legacy `CONTEXT.md` / `CONTEXT-MAP.md`. If a legacy file exists, offer to `git mv` it to its `GLOSSARY` name and rewrite those names in `.jidoka/agents/domain.md`.
 - `docs/adr/` and any `src/*/docs/adr/` directories
@@ -46,7 +46,7 @@ Lead each section with the recommended answer so the user can accept it in a wor
 
 > Explainer: The "issue tracker" is where issues live for this repo. Skills like `jidoka-to-tickets`, `jidoka-triage`, and `jidoka-to-spec` read from and write to it. They need to know whether to call `gh issue create`, or write a markdown file under `.scratch/`. Pick the place you actually track work for this repo.
 
-Default posture: these skills were designed for GitHub. If a `git remote` points at GitHub, propose that. If a `git remote` points at Azure Repos, propose Azure Boards. Otherwise (or if the user prefers), offer these three, the only supported trackers:
+Default posture: these skills were designed for GitHub. If a `git remote` points at GitHub, propose that. If a `git remote` points at Azure Repos, propose Azure Boards. If it points at Forgejo, propose local markdown: Forgejo is not an issue tracker Jidoka supports, only a pull request host. For a self-hosted Forgejo server (any host other than `codeberg.org`), tell the user to run `git config jidoka.prProvider forgejo` so Jidoka opens pull requests there with `fj` (forgejo-cli), and `git config jidoka.forgejoUrl <web address>` when the server's web address differs from origin's host. Otherwise (or if the user prefers), offer these three, the only supported trackers:
 
 - **GitHub**: issues live in the repo's GitHub Issues (uses the `gh` CLI)
 - **Azure Boards**: issues live as work items in an Azure DevOps project (uses the `az` CLI with the `azure-devops` extension). Available for any repository host, including GitHub repos.

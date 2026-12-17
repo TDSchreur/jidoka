@@ -1165,3 +1165,53 @@ fn a_personal_access_token_counts_as_signed_in_and_is_never_shown() {
             .contains("tok3n-value")
     );
 }
+
+const FORGEJO_ORIGIN: &str = "git@codeberg.org:me/repo.git";
+
+#[test]
+fn a_forgejo_origin_without_fj_links_the_install_guide() {
+    let world = with_origin(World::ready(), FORGEJO_ORIGIN);
+    let report = world.report(None);
+    let host = provider_check(&report, "host").unwrap();
+    assert_eq!(host.status, Status::Pass);
+    assert!(
+        host.message.contains("Forgejo (codeberg.org/me/repo)"),
+        "{}",
+        host.message
+    );
+    let fj = provider_check(&report, "fj").unwrap();
+    assert_eq!(fj.status, Status::Warning);
+    assert!(
+        fj.fix
+            .as_deref()
+            .unwrap()
+            .contains("https://codeberg.org/forgejo-contrib/forgejo-cli#installation")
+    );
+    assert!(provider_check(&report, "sign-in").is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_forgejo_origin_reports_whether_fj_is_signed_in_to_the_server() {
+    let signed_in = with_origin(World::ready(), FORGEJO_ORIGIN);
+    fake_tool(signed_in.bin.path(), "fj", &["--host=codeberg.org whoami"]);
+    let report = signed_in.report(None);
+    assert_eq!(provider_check(&report, "fj").unwrap().status, Status::Pass);
+    assert_eq!(
+        provider_check(&report, "sign-in").unwrap().status,
+        Status::Pass
+    );
+    assert!(!render(&report).contains("secret-output"));
+
+    let signed_out = with_origin(World::ready(), FORGEJO_ORIGIN);
+    fake_tool(signed_out.bin.path(), "fj", &[]);
+    let report = signed_out.report(None);
+    let sign_in = provider_check(&report, "sign-in").unwrap();
+    assert_eq!(sign_in.status, Status::Warning);
+    assert_eq!(
+        sign_in.fix.as_deref(),
+        Some(
+            "Run `fj -H codeberg.org auth login`; if fj does not support `login` for this server, create an access token under Settings → Applications on the server and run `fj -H codeberg.org auth add-key <username>`."
+        )
+    );
+}

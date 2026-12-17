@@ -6,7 +6,7 @@
 
 use crate::{
     git::Git,
-    pr::host::{AzureRepo, GitHubRepo, encode_segment},
+    pr::host::{AzureRepo, GitHubRepo, Host, Origin, detect_host, encode_segment},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -121,7 +121,7 @@ pub(crate) fn run(words: &[&str]) -> Result<(), Failure> {
 /// # Errors
 ///
 /// A message when the file is in the knowledge repo but cannot be linked: no usable origin, an unsupported
-/// host, or the file is not pushed.
+/// host such as Forgejo (ADR-0055), or the file is not pushed.
 pub(crate) fn spec_link(
     spec: &str,
     knowledge: &Knowledge,
@@ -156,6 +156,14 @@ pub(crate) fn spec_link(
     let remote = git
         .git(&root, &["remote", "get-url", "origin"])
         .map_err(|_| "the knowledge repo has no origin remote".to_string())?;
+    // Forgejo is recognised the way `jidoka pr open` does it, also from `jidoka.prProvider forgejo`.
+    if let Ok(Origin {
+        host: Host::Forgejo(_),
+        ..
+    }) = detect_host(&|args| git.git(&root, args).ok())
+    {
+        return Err("the knowledge repo's origin is on Forgejo, and knowledge repo web links are not supported on Forgejo yet (ADR-0055)".into());
+    }
     let branch = default_branch(git, &root)?;
     ensure_pushed(git, &root, &relative, &branch)?;
     web_link(&remote, &branch, &relative).map(Some)
