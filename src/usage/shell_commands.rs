@@ -75,10 +75,11 @@ pub(crate) fn named_runs(
         let words = command_words(&segment.text);
         let program = words.first().map(|word| program_name(word));
         let subcommand = (words.get(1), words.get(2));
+        let options = words.get(4..).map(without_redirects);
         let observer = matches!(subcommand, (Some(&"run"), Some(&"update")))
-            && words.get(4..).is_some_and(is_review_only_update);
+            && options.as_deref().is_some_and(is_review_only_update);
         let worker = matches!(subcommand, (Some(&"run"), Some(&"update")))
-            && words.get(4..).is_some_and(is_worker_update);
+            && options.as_deref().is_some_and(is_worker_update);
         let drives = !observer
             && !worker
             && matches!(
@@ -117,6 +118,25 @@ pub(crate) fn named_runs(
 
 /// Whether the options of a `run update` parse and only record `review` Findings. Options that do not parse
 /// are not review-only, so such an update still claims.
+/// The words without shell redirects (`2>&1`, `>/dev/null`, `&>file`, or a bare `>` and its target word),
+/// which the shell consumes and `jidoka run update` never sees (#796).
+fn without_redirects<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    let mut kept = Vec::new();
+    let mut words = words.iter();
+    while let Some(&word) = words.next() {
+        let rest = word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+        if rest.starts_with(['>', '<']) {
+            // A bare operator (`>`, `2>`, `>>`, `<`) takes the next word as its target.
+            if rest.trim_start_matches(['>', '<']).is_empty() {
+                words.next();
+            }
+        } else {
+            kept.push(word);
+        }
+    }
+    kept
+}
+
 fn is_review_only_update(options: &[&str]) -> bool {
     crate::run::parse_update(options).is_ok_and(|update| update.only_review_findings())
 }
@@ -524,6 +544,27 @@ mod tests {
             ),
             (
                 "jidoka run update 1 --pr https://github.com/o/r/pull/7",
+                true,
+            ),
+            ("jidoka run update 1 --finding-status F1=fixed 2>&1", false),
+            (
+                "jidoka run update 1 --finding-status F1=fixed > /dev/null",
+                false,
+            ),
+            (
+                "jidoka run update 1 --finding-status F1=fixed 2>/dev/null",
+                false,
+            ),
+            (
+                "jidoka run update 1 --finding-status F1=fixed &>out.log",
+                false,
+            ),
+            (
+                "jidoka run update 1 --pr https://github.com/o/r/pull/7 2>&1",
+                true,
+            ),
+            (
+                "jidoka run update 1 --finding-status F1=fixed --summary 'a > b'",
                 true,
             ),
         ] {
