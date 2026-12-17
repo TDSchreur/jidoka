@@ -31,7 +31,7 @@ pub(crate) use verify::{TAIL_LINES, shortened};
 
 use crate::{
     git::Git,
-    pr::host::PrHost,
+    pr::host::{PrHost, unsupported_ci},
     run::{Exit, Run},
     stages::Gate,
 };
@@ -43,7 +43,8 @@ const RECORD_OR_RESOLVE_FINDINGS: &str = "record `jidoka run gate <id> no-action
 
 /// Evaluates the exit gates of the current Stage and returns their evidence as an accepted exit.
 ///
-/// Live CI is included when the gates name it. Where the exit leads is for [`Run::leave`] to decide.
+/// Live CI is included when the gates name it, unless the pull request's host has no CI Jidoka reads. Where the
+/// exit leads is for [`Run::leave`] to decide.
 ///
 /// # Errors
 ///
@@ -117,6 +118,12 @@ fn exit_with(run: &Run, git: &dyn Git, ci_check: CiCheck) -> Result<Exit, String
             "Cannot advance:\n{}",
             gate_failure(run, Gate::CiPassed, &reason)
         )
+    };
+    // A pull request on a host whose CI Jidoka cannot read, such as Forgejo (ADR-0055), skips the CI outcome
+    // by itself, recorded with that reason like `--skip-ci`.
+    let ci_check = match (ci_check, run.pr.as_deref().and_then(unsupported_ci)) {
+        (CiCheck::Live { host, .. }, Some(reason)) if has_ci_gate => CiCheck::Skip { host, reason },
+        (ci_check, _) => ci_check,
     };
     if let CiCheck::Skip { host, reason } = ci_check {
         if !has_ci_gate {

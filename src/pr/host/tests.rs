@@ -893,6 +893,14 @@ fn forgejo_reads_the_head_commit_from_the_servers_pull_request_reference() {
     };
     let problem = Hosts::new(&tools).head(case.url).unwrap_err();
     assert!(problem.0.contains("git credentials"), "{}", problem.0);
+    // A repository reached over ssh is told how to let git use ssh for the server.
+    assert!(
+        problem.0.contains(
+            "`git config --global url.git@codeberg.org:.insteadOf https://codeberg.org/`"
+        ),
+        "{}",
+        problem.0
+    );
 }
 
 #[test]
@@ -972,6 +980,15 @@ fn forgejo_refuses_what_its_basic_support_leaves_out() {
     let tools = Script::missing();
     let hosts = Hosts::new(&tools);
     let updated = hosts.update_body(&origin(&case), case.url, Path::new("body.md"));
+    let problem = updated.unwrap_err();
+    assert!(
+        problem
+            .0
+            .contains("not supported on Forgejo yet (ADR-0055)"),
+        "{}",
+        problem.0
+    );
+    // `jidoka pr wait` says there is no CI to wait for, and the CI gate skips it for that reason.
     let watched = hosts.watch(
         case.url,
         &Options::default(),
@@ -979,14 +996,20 @@ fn forgejo_refuses_what_its_basic_support_leaves_out() {
         &mut |_| {},
         &mut |_| {},
     );
-    for problem in [updated.unwrap_err(), watched.unwrap_err()] {
-        assert!(
-            problem
-                .0
-                .contains("not supported on Forgejo yet (ADR-0055)"),
-            "{}",
-            problem.0
-        );
+    let problem = watched.unwrap_err();
+    assert!(
+        problem
+            .0
+            .starts_with("CI is not supported on Forgejo (ADR-0055)"),
+        "{}",
+        problem.0
+    );
+    assert_eq!(
+        unsupported_ci(case.url),
+        Some("CI is not supported on Forgejo")
+    );
+    for url in [github().url, azure().url, "not a url"] {
+        assert_eq!(unsupported_ci(url), None, "{url}");
     }
     assert!(tools.calls.borrow().is_empty());
 }
@@ -1304,7 +1327,7 @@ fn snapshot(
 ) -> (watch::Snapshot, Vec<String>) {
     let print = case.watch;
     let tools = Script::printing_for(move |call| print(state, checks, conflicts, call));
-    let adapter = Hosts::<Script>::adapter(case.url).unwrap();
+    let adapter = url_adapter(case.url).unwrap();
     let snapshot = adapter.snapshot(&tools, case.url).unwrap();
     (snapshot, tools.calls.take())
 }
@@ -1397,7 +1420,7 @@ fn a_failure_reading_the_checks_of_a_merged_pull_request_still_gives_not_open() 
             (github().watch)(PrState::Merged, &[], false, call)
         }
     });
-    let snapshot = Hosts::<Script>::adapter(github().url)
+    let snapshot = url_adapter(github().url)
         .unwrap()
         .snapshot(&tools, github().url)
         .unwrap();

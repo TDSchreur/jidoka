@@ -318,6 +318,12 @@ trait Adapter {
         Ok(())
     }
 
+    /// Why Jidoka reads no CI on this host at all, which is then the reason a run leaves Finish without it.
+    /// By default CI is read.
+    fn unsupported_ci(&self) -> Option<&'static str> {
+        None
+    }
+
     /// One consistent look at the pull request for a watch of its checks.
     fn snapshot(&self, tools: &dyn Tools, url: &str) -> Result<watch::Snapshot, ToolProblem>;
 
@@ -418,6 +424,34 @@ fn excerpt(log: &str) -> Option<String> {
     Some(tail[start..].to_string())
 }
 
+/// The adapter of the host `url` belongs to: Azure Repos for an Azure DevOps Services URL, GitHub (or GitHub
+/// Enterprise) for a `/pull/<number>` URL, Forgejo for a `/pulls/<number>` URL.
+fn url_adapter(url: &str) -> Result<&'static dyn Adapter, ToolProblem> {
+    // Only an absolute http(s) URL is handed to a tool, so a stored value can never become an option.
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(ToolProblem(format!(
+            "The pull request is not an http(s) URL: {}",
+            shown(url)
+        )));
+    }
+    if is_azure_pr_url(url) {
+        return Ok(&azure::Azure);
+    }
+    if github::pull_request(url).is_some() {
+        return Ok(&github::GitHub);
+    }
+    if forgejo::PullRequest::parse(url).is_some() {
+        return Ok(&forgejo::Forgejo);
+    }
+    Err(unsupported())
+}
+
+/// Why Jidoka cannot read CI for the pull request at `url`, when its host is one without CI support: Forgejo
+/// (ADR-0055). `None` for a host whose CI is watched, and for an address no host reads, which the watch refuses.
+pub(crate) fn unsupported_ci(url: &str) -> Option<&'static str> {
+    url_adapter(url).ok()?.unsupported_ci()
+}
+
 /// The real pull request host: picks the GitHub, Azure Repos or Forgejo adapter from the pull request's URL,
 /// and starts their tools through `tools`.
 pub(crate) struct Hosts<T> {
@@ -427,28 +461,6 @@ pub(crate) struct Hosts<T> {
 impl<T: Tools> Hosts<T> {
     pub(crate) fn new(tools: T) -> Self {
         Self { tools }
-    }
-
-    /// The adapter of the host `url` belongs to: Azure Repos for an Azure DevOps Services URL, GitHub (or
-    /// GitHub Enterprise) for a `/pull/<number>` URL, Forgejo for a `/pulls/<number>` URL.
-    fn adapter(url: &str) -> Result<&'static dyn Adapter, ToolProblem> {
-        // Only an absolute http(s) URL is handed to a tool, so a stored value can never become an option.
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
-            return Err(ToolProblem(format!(
-                "The pull request is not an http(s) URL: {}",
-                shown(url)
-            )));
-        }
-        if is_azure_pr_url(url) {
-            return Ok(&azure::Azure);
-        }
-        if github::pull_request(url).is_some() {
-            return Ok(&github::GitHub);
-        }
-        if forgejo::PullRequest::parse(url).is_some() {
-            return Ok(&forgejo::Forgejo);
-        }
-        Err(unsupported())
     }
 
     /// The adapter of the host origin belongs to.
@@ -464,11 +476,11 @@ impl<T: Tools> Hosts<T> {
 
 impl<T: Tools> PrHost for Hosts<T> {
     fn state(&self, url: &str) -> Result<PrState, ToolProblem> {
-        Self::adapter(url)?.state(&self.tools, url)
+        url_adapter(url)?.state(&self.tools, url)
     }
 
     fn head(&self, url: &str) -> Result<Head, ToolProblem> {
-        let head = Self::adapter(url)?.head(&self.tools, url)?;
+        let head = url_adapter(url)?.head(&self.tools, url)?;
         if head.branch.is_empty() {
             return Err(ToolProblem(
                 "The host did not report the branch the pull request comes from.".into(),
@@ -487,7 +499,7 @@ impl<T: Tools> PrHost for Hosts<T> {
     }
 
     fn recorded(&self, origin: &Origin, url: &str) -> Result<RecordedPr, ToolProblem> {
-        let recorded = Self::adapter(url)?.recorded(&self.tools, origin, url)?;
+        let recorded = url_adapter(url)?.recorded(&self.tools, origin, url)?;
         if recorded.branch.is_empty() || recorded.base.is_empty() {
             return Err(ToolProblem(
                 "The host did not report the branches of the pull request.".into(),
@@ -524,13 +536,13 @@ impl<T: Tools> PrHost for Hosts<T> {
     fn reply_to_review_comment(&self, link: &str, reply: &str) -> Result<(), ToolProblem> {
         let link = CommentLink::parse(link).map_err(ToolProblem)?;
         let pull_request = canonical_pull_request(&link);
-        Self::adapter(&pull_request)?.reply(&self.tools, &pull_request, &link.comment, reply)
+        url_adapter(&pull_request)?.reply(&self.tools, &pull_request, &link.comment, reply)
     }
 
     fn resolve_review_comment(&self, link: &str) -> Result<(), ToolProblem> {
         let link = CommentLink::parse(link).map_err(ToolProblem)?;
         let pull_request = canonical_pull_request(&link);
-        Self::adapter(&pull_request)?.resolve(&self.tools, &pull_request, &link.comment)
+        url_adapter(&pull_request)?.resolve(&self.tools, &pull_request, &link.comment)
     }
 
     fn watch(
@@ -541,7 +553,7 @@ impl<T: Tools> PrHost for Hosts<T> {
         activity: &mut dyn FnMut(&str),
         progress: &mut dyn FnMut(&str),
     ) -> Result<Waited, ToolProblem> {
-        let adapter = Self::adapter(url)?;
+        let adapter = url_adapter(url)?;
         adapter.check_watch()?;
         let pr = watch::PullRequest {
             adapter,

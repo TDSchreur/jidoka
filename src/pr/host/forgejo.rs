@@ -129,11 +129,15 @@ impl Adapter for Forgejo {
     }
 
     fn check_watch(&self) -> Result<(), ToolProblem> {
-        Err(not_supported("Watching CI"))
+        Err(no_ci_to_watch())
     }
 
     fn snapshot(&self, _tools: &dyn Tools, _url: &str) -> Result<Snapshot, ToolProblem> {
-        Err(not_supported("Watching CI"))
+        Err(no_ci_to_watch())
+    }
+
+    fn unsupported_ci(&self) -> Option<&'static str> {
+        Some(NO_CI)
     }
 
     /// Finds nothing without asking: `fj` cannot list the pull requests of a branch, so a pull request opened by
@@ -237,6 +241,16 @@ impl Adapter for Forgejo {
     }
 }
 
+/// Why a run on Forgejo leaves Finish without CI: Jidoka reads no CI there (ADR-0055).
+const NO_CI: &str = "CI is not supported on Forgejo";
+
+/// The refusal of `jidoka pr wait` on a Forgejo pull request, which says what to do instead.
+fn no_ci_to_watch() -> ToolProblem {
+    ToolProblem(format!(
+        "{NO_CI} (ADR-0055), so there is no CI to wait for; leaving Finish skips the CI gate by itself."
+    ))
+}
+
 /// A refusal of something Forgejo's basic support leaves out.
 fn not_supported(what: &str) -> ToolProblem {
     ToolProblem(format!(
@@ -293,6 +307,13 @@ impl PullRequest {
 
     fn of(url: &str) -> Result<Self, ToolProblem> {
         Self::parse(url).ok_or_else(unsupported)
+    }
+
+    /// The host name of the server, without its port.
+    fn host(&self) -> &str {
+        let authority = self.web.split_once("://").map_or("", |(_, rest)| rest);
+        let authority = authority.split('/').next().unwrap_or_default();
+        authority.split(':').next().unwrap_or_default()
     }
 
     /// What `fj -H` takes: the host name for an `https://<host>` server, as `jidoka doctor` names it, otherwise the
@@ -398,8 +419,10 @@ fn head_commit(tools: &dyn Tools, pull_request: &PullRequest) -> Result<String, 
             ToolError::Other(text) => ToolProblem(format!("Could not run git: {text}")),
         })?;
     if output.code != Some(0) {
+        let host = pull_request.host();
         return Err(ToolProblem(format!(
-            "git could not read {reference} from {remote}; check that git can reach the repository over HTTPS (a private repository needs git credentials for it). ({})",
+            "git could not read {reference} from {remote}; check that git can reach the repository over HTTPS (a private repository needs git credentials for it). If you reach it over ssh, let git use ssh for this server, for example `git config --global url.git@{host}:.insteadOf {}/`. ({})",
+            pull_request.web,
             shown(last_line(&output.stderr))
         )));
     }
