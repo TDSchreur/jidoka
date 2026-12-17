@@ -56,7 +56,8 @@ pub(crate) trait Tools {
     fn fj(&self, dir: Option<&Path>, args: &[&str]) -> Result<ToolOutput, ToolError>;
 
     /// Runs git with `args` in the current directory, for what a host's own tool cannot read, such as a Forgejo
-    /// pull request's head commit. Git reaches remotes only over HTTP(S) and ssh, without following redirects.
+    /// pull request's head commit. Git reaches remotes only over HTTP(S) and ssh, and follows a redirect only on
+    /// the first request.
     fn git(&self, args: &[&str]) -> Result<ToolOutput, ToolError>;
 }
 
@@ -116,33 +117,40 @@ impl Tools for RealTools {
     }
 
     fn git(&self, args: &[&str]) -> Result<ToolOutput, ToolError> {
-        let mut command = Command::new("git");
-        // Never ask for credentials: standard input is closed, so a prompt could only hang or fail. A remote
-        // named by a pull request's address is reached only over HTTP(S), or ssh where the user's `insteadOf`
-        // sends it, never through another transport or a redirect; `GIT_ALLOW_PROTOCOL` overrides the settings.
-        command
-            .args([
-                "-c",
-                "credential.interactive=never",
-                "-c",
-                "protocol.allow=never",
-                "-c",
-                "protocol.https.allow=always",
-                "-c",
-                "protocol.http.allow=always",
-                "-c",
-                "protocol.ssh.allow=always",
-                "-c",
-                "http.followRedirects=false",
-            ])
-            .args(args)
-            .env("GIT_ALLOW_PROTOCOL", "http:https:ssh")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("LC_ALL", "C")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE");
-        output(&mut command)
+        output(&mut git_command(args))
     }
+}
+
+/// git with `args`, limited the way `RealTools::git` runs it.
+fn git_command(args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    // Never ask for credentials: standard input is closed, so a prompt could only hang or fail. A remote
+    // named by a pull request's address is reached only over HTTP(S), or ssh where the user's `insteadOf`
+    // sends it, never through another transport; `GIT_ALLOW_PROTOCOL` overrides the settings. Only the first
+    // request may be redirected (git's default, kept even when the user's config says `true`), so an
+    // http-to-https or renamed-repository redirect still works.
+    command
+        .args([
+            "-c",
+            "credential.interactive=never",
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            "protocol.https.allow=always",
+            "-c",
+            "protocol.http.allow=always",
+            "-c",
+            "protocol.ssh.allow=always",
+            "-c",
+            "http.followRedirects=initial",
+        ])
+        .args(args)
+        .env("GIT_ALLOW_PROTOCOL", "http:https:ssh")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE");
+    command
 }
 
 /// Runs the `fj` at `program` with `args`, in `dir` when given.

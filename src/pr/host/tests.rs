@@ -2720,23 +2720,31 @@ fn failed_azure_log_output(call: &str, args: &[&str]) -> ToolOutput {
 #[test]
 fn real_git_reaches_remotes_only_over_http_or_ssh() {
     let dir = tempfile::tempdir().unwrap();
+    // Keep the user's system and global git config out; the file named here never exists.
+    let isolated = |command: &mut Command| {
+        command
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", dir.path().join("no-such-gitconfig"));
+    };
     let bare = dir.path().join("bare.git");
-    let init = Command::new("git")
-        .args(["init", "--bare", "--quiet"])
-        .arg(&bare)
-        .status()
-        .unwrap();
-    assert!(init.success());
+    let mut init = Command::new("git");
+    init.args(["init", "--bare", "--quiet"]).arg(&bare);
+    isolated(&mut init);
+    assert!(init.status().unwrap().success());
     let remote = bare.display().to_string();
-    let output = RealTools
-        .git(&["ls-remote", "--", &remote, "refs/pull/7/head"])
-        .unwrap();
-    assert_ne!(output.code, Some(0), "{output:?}");
-    assert!(
-        output.stderr.contains("transport 'file' not allowed"),
-        "{}",
-        output.stderr
-    );
+    let args = ["ls-remote", "--", remote.as_str(), "refs/pull/7/head"];
+
+    // Without the limits the same read of the empty repository succeeds, so a failure below is the refusal.
+    let mut plain = Command::new("git");
+    plain.args(args);
+    isolated(&mut plain);
+    let plain = output(&mut plain).unwrap();
+    assert_eq!(plain.code, Some(0), "{plain:?}");
+
+    let mut limited = git_command(&args);
+    isolated(&mut limited);
+    let limited = output(&mut limited).unwrap();
+    assert_ne!(limited.code, Some(0), "{limited:?}");
 }
 
 /// Windows starts only `.exe` files for a bare name, so `fj` is started by the launcher found on `PATH`.
