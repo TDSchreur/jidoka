@@ -1210,6 +1210,8 @@ fn a_forgejo_origin_reports_whether_fj_is_signed_in_to_the_server() {
     assert_eq!(sign_in.status, Status::Warning);
     assert_eq!(
         sign_in.fix.as_deref(),
-        Some("Run `fj -H codeberg.org auth login`.")
+        Some(
+            "Run `fj -H codeberg.org auth login`; if fj does not support `login` for this server, create an access token under Settings → Applications on the server and run `fj -H codeberg.org auth add-key <username>`."
+        )
     );
 }

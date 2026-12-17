@@ -160,7 +160,9 @@ fn forgejo_checks(machine: &Machine, repo: &ForgejoRepo) -> Vec<Check> {
         Check::warning(
             "sign-in",
             format!("`fj {host} whoami` reports no signed-in account"),
-            format!("Run `fj -H {server} auth login`."),
+            format!(
+                "Run `fj -H {server} auth login`; if fj does not support `login` for this server, create an access token under Settings → Applications on the server and run `fj -H {server} auth add-key <username>`."
+            ),
         )
     };
     vec![
