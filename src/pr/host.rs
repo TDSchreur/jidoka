@@ -1,8 +1,9 @@
-//! Pull request host: reads, opens and watches pull requests on GitHub and Azure Repos.
+//! Pull request host: reads, opens and watches pull requests on GitHub and Azure Repos, and opens and reads them
+//! on Forgejo.
 //!
-//! GitHub is reached with `gh` and Azure Repos with `az`, behind one interface, so callers never ask which
-//! host a pull request lives on. It also works out which host a repository uses from its origin remote,
-//! including Forgejo, which `fj` reaches with basic support only (ADR-0055).
+//! GitHub is reached with `gh`, Azure Repos with `az` and Forgejo with `fj` (basic support only, ADR-0055),
+//! behind one interface, so callers never ask which host a pull request lives on. It also works out which host
+//! a repository uses from its origin remote.
 
 mod azure;
 mod forgejo;
@@ -52,11 +53,11 @@ pub(crate) trait Tools {
 
     /// Runs forgejo-cli (`fj`) with `args`, in `dir` when given, so that it finds the repository from the git
     /// remotes there.
-    #[expect(
-        dead_code,
-        reason = "the Forgejo adapter that opens and reads pull requests comes next (ADR-0055)"
-    )]
     fn fj(&self, dir: Option<&Path>, args: &[&str]) -> Result<ToolOutput, ToolError>;
+
+    /// Runs git with `args` on a remote named by its URL, not on a local repository, for what a host's own tool
+    /// cannot read, such as a Forgejo pull request's head commit.
+    fn git(&self, args: &[&str]) -> Result<ToolOutput, ToolError>;
 }
 
 impl<T: Tools + ?Sized> Tools for &T {
@@ -70,6 +71,10 @@ impl<T: Tools + ?Sized> Tools for &T {
 
     fn fj(&self, dir: Option<&Path>, args: &[&str]) -> Result<ToolOutput, ToolError> {
         (**self).fj(dir, args)
+    }
+
+    fn git(&self, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        (**self).git(args)
     }
 }
 
@@ -112,6 +117,19 @@ impl Tools for RealTools {
             command.current_dir(dir);
         }
         command.args(args).env("NO_COLOR", "1");
+        output(&mut command)
+    }
+
+    fn git(&self, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        let mut command = Command::new("git");
+        // Never ask for credentials: standard input is closed, so a prompt could only hang or fail.
+        command
+            .args(["-c", "credential.interactive=never"])
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("LC_ALL", "C")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE");
         output(&mut command)
     }
 }
@@ -294,6 +312,12 @@ trait Adapter {
         url: &str,
     ) -> Result<RecordedPr, ToolProblem>;
 
+    /// Checks that the host's checks can be watched at all, so a refusal is not asked again like a failed
+    /// look. By default they can.
+    fn check_watch(&self) -> Result<(), ToolProblem> {
+        Ok(())
+    }
+
     /// One consistent look at the pull request for a watch of its checks.
     fn snapshot(&self, tools: &dyn Tools, url: &str) -> Result<watch::Snapshot, ToolProblem>;
 
@@ -394,7 +418,7 @@ fn excerpt(log: &str) -> Option<String> {
     Some(tail[start..].to_string())
 }
 
-/// The real pull request host: picks the GitHub or the Azure Repos adapter from the pull request's URL,
+/// The real pull request host: picks the GitHub, Azure Repos or Forgejo adapter from the pull request's URL,
 /// and starts their tools through `tools`.
 pub(crate) struct Hosts<T> {
     tools: T,
@@ -406,7 +430,7 @@ impl<T: Tools> Hosts<T> {
     }
 
     /// The adapter of the host `url` belongs to: Azure Repos for an Azure DevOps Services URL, GitHub (or
-    /// GitHub Enterprise) for a `/pull/<number>` URL.
+    /// GitHub Enterprise) for a `/pull/<number>` URL, Forgejo for a `/pulls/<number>` URL.
     fn adapter(url: &str) -> Result<&'static dyn Adapter, ToolProblem> {
         // Only an absolute http(s) URL is handed to a tool, so a stored value can never become an option.
         if !(url.starts_with("https://") || url.starts_with("http://")) {
@@ -421,6 +445,9 @@ impl<T: Tools> Hosts<T> {
         if github::pull_request(url).is_some() {
             return Ok(&github::GitHub);
         }
+        if forgejo::PullRequest::parse(url).is_some() {
+            return Ok(&forgejo::Forgejo);
+        }
         Err(unsupported())
     }
 
@@ -429,10 +456,7 @@ impl<T: Tools> Hosts<T> {
         match origin.host {
             Host::GitHub => Ok(&github::GitHub),
             Host::Azure(_) => Ok(&azure::Azure),
-            Host::Forgejo(_) => Err(ToolProblem(
-                "Jidoka cannot open or find pull requests on Forgejo yet (ADR-0055); open the pull request on the server and record it with `jidoka run update <id> --pr <url>`."
-                    .into(),
-            )),
+            Host::Forgejo(_) => Ok(&forgejo::Forgejo),
             Host::Unknown => Err(unknown_origin()),
         }
     }
@@ -517,8 +541,10 @@ impl<T: Tools> PrHost for Hosts<T> {
         activity: &mut dyn FnMut(&str),
         progress: &mut dyn FnMut(&str),
     ) -> Result<Waited, ToolProblem> {
+        let adapter = Self::adapter(url)?;
+        adapter.check_watch()?;
         let pr = watch::PullRequest {
-            adapter: Self::adapter(url)?,
+            adapter,
             tools: &self.tools,
             url,
         };
@@ -538,7 +564,7 @@ fn canonical_pull_request(link: &CommentLink) -> String {
 }
 
 fn unsupported() -> ToolProblem {
-    ToolProblem("Only GitHub and Azure Repos pull requests can be read.".into())
+    ToolProblem("Only GitHub, Azure Repos and Forgejo pull requests can be read.".into())
 }
 
 /// Whether `url` is an Azure DevOps Services pull request URL, in its canonical or legacy form.

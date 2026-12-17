@@ -168,10 +168,9 @@ pub(crate) fn pull_request_key(url: &str) -> Vec<String> {
     key.extend(segments);
     let number =
         |segment: &String| !segment.is_empty() && segment.bytes().all(|b| b.is_ascii_digit());
-    if let Some(at) = (0..key.len().saturating_sub(1))
-        .rev()
-        .find(|&at| matches!(key[at].as_str(), "pull" | "pullrequest") && number(&key[at + 1]))
-    {
+    if let Some(at) = (0..key.len().saturating_sub(1)).rev().find(|&at| {
+        matches!(key[at].as_str(), "pull" | "pulls" | "pullrequest") && number(&key[at + 1])
+    }) {
         key.truncate(at + 2);
     }
     key

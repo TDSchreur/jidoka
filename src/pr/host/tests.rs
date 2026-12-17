@@ -1,5 +1,6 @@
-//! The shared adapter suite: the same cases run against the GitHub and the Azure Repos adapter, through
-//! `Hosts`, with a scripted `gh` and `az`. Only these tests script the hosts' tools.
+//! The shared adapter suite: the same cases run against the GitHub, Azure Repos and Forgejo adapters, through
+//! `Hosts`, with a scripted `gh`, `az`, `fj` and git. Only these tests script the hosts' tools. Forgejo has basic
+//! support only (ADR-0055), so the cases for listing, updating and watching leave it out.
 
 use super::*;
 use crate::pr::wait::{BaseResult, BaseState, Outcome};
@@ -9,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-/// Answers the calls from a script and records them, as `gh <args>`, `az <args>` or `fj <args>`. An error answer
+/// Answers the calls from a script and records them, as `gh <args>`, `az <args>`, `fj <args>` or `git <args>`. An error answer
 /// stands for a tool that is not installed.
 /// How a script answers a call; an error stands for a tool that is not installed.
 type Answer = Box<dyn Fn(&str, &[&str]) -> Result<ToolOutput, String>>;
@@ -85,6 +86,10 @@ impl Tools for Script {
             ),
             None => self.reply(format!("fj {}", args.join(" ")), args),
         }
+    }
+
+    fn git(&self, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        self.reply(format!("git {}", args.join(" ")), args)
     }
 }
 
@@ -262,6 +267,42 @@ fn azure() -> Case {
     }
 }
 
+/// `fj pr view` of pull request 7 in `state`, from `head` into `develop`, as `fj` 0.7 prints it to a pipe:
+/// English, without colours, with `-` as the dash. `PrState::Unknown` stands for a state Jidoka does not know.
+fn forgejo_view(state: PrState, head: &str) -> String {
+    let state = match state {
+        PrState::Open => "Open",
+        PrState::Draft => "Draft",
+        PrState::Merged => "Merged",
+        PrState::Closed => "Closed",
+        PrState::Unknown => "Weird",
+    };
+    format!(
+        "By the way, add the thing #7\nBy alice - {state} - +12 -3\nFrom `{head}` into `develop`\n\nThe body.\n\n0 comments\n"
+    )
+}
+
+fn forgejo() -> Case {
+    Case {
+        url: "https://codeberg.org/acme/platform/pulls/7",
+        state_call: "fj -H codeberg.org pr view acme/platform#7",
+        print: |state| forgejo_view(state, "feature/x"),
+        signed_out: (1, "Error: 401 Unauthorized: token is required"),
+        signed_out_message: "`fj` is not signed in to codeberg.org. Run `fj -H codeberg.org auth login` and try again.",
+        not_installed_message: "forgejo-cli (`fj`) is not installed or not on PATH. Install it (https://codeberg.org/forgejo-contrib/forgejo-cli#installation), run `fj -H codeberg.org auth login`, and try again.",
+        remote: "git@codeberg.org:acme/platform.git",
+        pr_url: "https://codeberg.org/acme/platform/pulls/",
+        list: |_| unreachable!("Forgejo lists no pull requests (ADR-0055)"),
+        find_call: "",
+        created: |number| format!("created pull request #{number}: Add the thing\n"),
+        create_call: "fj (in wt) -H codeberg.org pr create --repo acme/platform --base develop --head feature/x --body-file ",
+        update_call: "",
+        watch: |_, _, _, _| unreachable!("Forgejo is not watched (ADR-0055)"),
+        watch_view: "",
+        clean_base: BaseState::Unknown,
+    }
+}
+
 /// What `az` prints while the checks of Azure pull request 535 at `WATCH_HEAD` are watched.
 struct AzureWatch {
     status: (&'static str, bool),
@@ -365,8 +406,8 @@ const KNOWN: [PrState; 4] = [
 ];
 
 #[test]
-fn both_hosts_read_open_draft_merged_and_closed_in_one_call() {
-    for case in [github(), azure()] {
+fn every_host_reads_open_draft_merged_and_closed_in_one_call() {
+    for case in [github(), azure(), forgejo()] {
         for state in KNOWN {
             let tools = Script::printing((case.print)(state));
             assert_eq!(
@@ -399,7 +440,7 @@ fn both_hosts_read_the_head_with_its_state_in_one_call() {
 
 #[test]
 fn a_state_the_host_reports_but_jidoka_does_not_know_is_a_problem() {
-    for case in [github(), azure()] {
+    for case in [github(), azure(), forgejo()] {
         let tools = Script::printing((case.print)(PrState::Unknown));
         let ToolProblem(message) = Hosts::new(&tools).state(case.url).unwrap_err();
         assert!(message.contains("unknown pull request"), "{message}");
@@ -409,7 +450,7 @@ fn a_state_the_host_reports_but_jidoka_does_not_know_is_a_problem() {
 
 #[test]
 fn a_signed_out_tool_says_how_to_sign_in_without_echoing_its_output() {
-    for case in [github(), azure()] {
+    for case in [github(), azure(), forgejo()] {
         let (code, stderr) = case.signed_out;
         let tools = Script::answering(Ok(ToolOutput {
             code: Some(code),
@@ -423,7 +464,7 @@ fn a_signed_out_tool_says_how_to_sign_in_without_echoing_its_output() {
 
 #[test]
 fn a_missing_tool_says_how_to_install_it() {
-    for case in [github(), azure()] {
+    for case in [github(), azure(), forgejo()] {
         let tools = Script::missing();
         let problem = Hosts::new(&tools).head(case.url).unwrap_err();
         assert_eq!(problem.0, case.not_installed_message);
@@ -431,11 +472,14 @@ fn a_missing_tool_says_how_to_install_it() {
 }
 
 #[test]
-fn only_http_links_to_github_or_azure_pull_requests_reach_a_tool() {
+fn only_http_links_to_github_azure_or_forgejo_pull_requests_reach_a_tool() {
     for url in [
         "--repo=evil",
         "file:///tmp/pull/7",
         "https://example.com/o/r/issues/7",
+        "https://codeberg.org/--repo=x/platform/pulls/7",
+        "https://user@codeberg.org/acme/platform/pulls/7",
+        "https://codeberg.org/platform/pulls/7",
     ] {
         let tools = Script::missing();
         assert!(Hosts::new(&tools).state(url).is_err(), "{url}");
@@ -707,7 +751,7 @@ fn both_hosts_find_the_open_pull_request_of_a_branch_but_not_one_from_a_fork() {
 }
 
 #[test]
-fn both_hosts_read_a_recorded_pull_request_with_its_base_and_whether_it_comes_from_origin() {
+fn every_host_reads_a_recorded_pull_request_with_its_base_and_whether_it_comes_from_origin() {
     // An open pull request from `feature/x` into `develop`, in origin's repository or in a fork.
     let github_print: fn(bool) -> String = |fork| {
         let owner = if fork { "someone" } else { "O" };
@@ -741,7 +785,19 @@ fn both_hosts_read_a_recorded_pull_request_with_its_base_and_whether_it_comes_fr
         })
         .to_string()
     };
-    for (case, print) in [(github(), github_print), (azure(), azure_print)] {
+    let forgejo_print: fn(bool) -> String = |fork| {
+        let head = if fork {
+            "someone/platform:feature/x"
+        } else {
+            "feature/x"
+        };
+        forgejo_view(PrState::Open, head)
+    };
+    for (case, print) in [
+        (github(), github_print),
+        (azure(), azure_print),
+        (forgejo(), forgejo_print),
+    ] {
         for fork in [false, true] {
             let tools = Script::printing(print(fork));
             let recorded = Hosts::new(&tools).recorded(&origin(&case), case.url);
@@ -758,7 +814,7 @@ fn both_hosts_read_a_recorded_pull_request_with_its_base_and_whether_it_comes_fr
 }
 
 #[test]
-fn both_hosts_create_a_pull_request_and_return_its_url() {
+fn every_host_creates_a_pull_request_and_returns_its_url() {
     let dir = tempfile::tempdir().unwrap();
     let body = dir.path().join("body.md");
     std::fs::write(&body, "Body text").unwrap();
@@ -768,7 +824,7 @@ fn both_hosts_create_a_pull_request_and_return_its_url() {
         title: "Add the thing",
         body_file: &body,
     };
-    for case in [github(), azure()] {
+    for case in [github(), azure(), forgejo()] {
         let origin = origin(&case);
         let tools = Script::printing((case.created)(8));
         let hosts = Hosts::new(&tools);
@@ -779,6 +835,160 @@ fn both_hosts_create_a_pull_request_and_return_its_url() {
         assert_eq!(calls.len(), 1, "{}", case.remote);
         assert!(calls[0].starts_with(case.create_call), "{}", calls[0]);
     }
+}
+
+#[test]
+fn forgejo_reads_the_head_commit_from_the_servers_pull_request_reference() {
+    let case = forgejo();
+    for state in KNOWN {
+        let tools = Script::printing_for(move |call| {
+            if call.starts_with("git ") {
+                "ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234\trefs/pull/7/head\n".into()
+            } else {
+                forgejo_view(state, "feature/x")
+            }
+        });
+        let head = Hosts::new(&tools).head(case.url).unwrap();
+        let expected = Head {
+            state,
+            commit: "abcd1234abcd1234abcd1234abcd1234abcd1234".into(),
+            branch: "feature/x".into(),
+        };
+        assert_eq!(head, expected);
+        assert_eq!(
+            *tools.calls.borrow(),
+            [
+                case.state_call,
+                "git ls-remote -- https://codeberg.org/acme/platform.git refs/pull/7/head"
+            ]
+        );
+    }
+    // A server without the reference, or one git cannot reach, gives no head.
+    let tools = Script::printing_for(|call| {
+        if call.starts_with("git ") {
+            String::new()
+        } else {
+            forgejo_view(PrState::Open, "feature/x")
+        }
+    });
+    let problem = Hosts::new(&tools).head(case.url).unwrap_err();
+    assert!(problem.0.contains("refs/pull/7/head"), "{}", problem.0);
+    let tools = Script {
+        answer: Box::new(|call, _| {
+            Ok(if call.starts_with("git ") {
+                ToolOutput {
+                    code: Some(128),
+                    stdout: String::new(),
+                    stderr: "fatal: could not read Username for 'https://codeberg.org': terminal prompts disabled".into(),
+                }
+            } else {
+                ToolOutput {
+                    code: Some(0),
+                    stdout: forgejo_view(PrState::Open, "feature/x"),
+                    stderr: String::new(),
+                }
+            })
+        }),
+        calls: RefCell::new(Vec::new()),
+    };
+    let problem = Hosts::new(&tools).head(case.url).unwrap_err();
+    assert!(problem.0.contains("git credentials"), "{}", problem.0);
+}
+
+#[test]
+fn a_forgejo_pull_request_on_its_own_server_is_opened_and_read_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = dir.path().join("body.md");
+    std::fs::write(&body, "Body text").unwrap();
+    // A title that starts with a dash stays the title.
+    let pr = NewPr {
+        branch: "feature/x",
+        base: "develop",
+        title: "-v is the verbose flag",
+        body_file: &body,
+    };
+    let origin = detect_host(&|args| match args {
+        ["remote", "get-url", "origin"] => Some("forge:acme/platform.git".into()),
+        ["config", "--get", "jidoka.prProvider"] => Some("forgejo".into()),
+        ["config", "--get", "jidoka.forgejoUrl"] => Some("http://git.example.org/forgejo".into()),
+        _ => None,
+    })
+    .unwrap();
+    let tools = Script::printing("created pull request #12: -v is the verbose flag\n".into());
+    let url = Hosts::new(&tools)
+        .create(Path::new("wt"), &origin, &pr)
+        .unwrap();
+    assert_eq!(url, "http://git.example.org/forgejo/acme/platform/pulls/12");
+    let call = tools.calls.borrow()[0].clone();
+    assert!(
+        call.starts_with(
+            "fj (in wt) -H http://git.example.org/forgejo pr create --repo acme/platform "
+        ) && call.ends_with(" -- -v is the verbose flag"),
+        "{call}"
+    );
+
+    // Its address, also a link to one of its pages, leads back to the same server.
+    let tools = Script::printing(forgejo_view(PrState::Merged, "feature/x"));
+    let state = Hosts::new(&tools).state(&format!("{url}/files"));
+    assert_eq!(state, Ok(PrState::Merged));
+    assert_eq!(
+        *tools.calls.borrow(),
+        ["fj -H http://git.example.org/forgejo pr view acme/platform#12"]
+    );
+}
+
+#[test]
+fn forgejo_shows_why_it_did_not_open_a_pull_request_and_finds_none_by_hand() {
+    let origin = origin(&forgejo());
+    let pr = NewPr {
+        branch: "feature/x",
+        base: "develop",
+        title: "Add the thing",
+        body_file: Path::new("body.md"),
+    };
+    let tools = Script::answering(Ok(ToolOutput {
+        code: Some(1),
+        stdout: String::new(),
+        stderr: "Error: pull request already exists for these targets [id: 7, issue_id: 9, head_repo_id: 3, base_repo_id: 3, head_branch: feature/x, base_branch: develop]\n".into(),
+    }));
+    let hosts = Hosts::new(&tools);
+    let problem = hosts.create(Path::new("wt"), &origin, &pr).unwrap_err();
+    assert!(
+        problem
+            .0
+            .starts_with("`fj pr create` failed: Error: pull request already exists"),
+        "{}",
+        problem.0
+    );
+    // `fj` cannot list a branch's pull requests, so none is looked for (ADR-0055).
+    let found = hosts.find_open(Path::new("wt"), &origin, "feature/x");
+    assert_eq!(found, Ok(None));
+    assert_eq!(tools.calls.borrow().len(), 1);
+}
+
+#[test]
+fn forgejo_refuses_what_its_basic_support_leaves_out() {
+    let case = forgejo();
+    let tools = Script::missing();
+    let hosts = Hosts::new(&tools);
+    let updated = hosts.update_body(&origin(&case), case.url, Path::new("body.md"));
+    let watched = hosts.watch(
+        case.url,
+        &Options::default(),
+        &ImmediateClock,
+        &mut |_| {},
+        &mut |_| {},
+    );
+    for problem in [updated.unwrap_err(), watched.unwrap_err()] {
+        assert!(
+            problem
+                .0
+                .contains("not supported on Forgejo yet (ADR-0055)"),
+            "{}",
+            problem.0
+        );
+    }
+    assert!(tools.calls.borrow().is_empty());
 }
 
 #[test]
