@@ -149,15 +149,17 @@ fn forgejo_checks(machine: &Machine, repo: &ForgejoRepo) -> Vec<Check> {
         )];
     };
     let server = &repo.server;
-    let sign_in = if succeeds(&fj, &["-H", server, "whoami"]) {
+    // `--host=` keeps the server one value, never an option of its own.
+    let host = format!("--host={server}");
+    let sign_in = if succeeds(&fj, &[&host, "whoami"]) {
         Check::pass(
             "sign-in",
-            format!("`fj -H {server} whoami` reports a signed-in account"),
+            format!("`fj {host} whoami` reports a signed-in account"),
         )
     } else {
         Check::warning(
             "sign-in",
-            format!("`fj -H {server} whoami` reports no signed-in account"),
+            format!("`fj {host} whoami` reports no signed-in account"),
             format!("Run `fj -H {server} auth login`."),
         )
     };

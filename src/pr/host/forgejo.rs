@@ -3,7 +3,7 @@
 
 use super::{
     Adapter, Head, Host, NewPr, OpenPr, Origin, RecordedPr, ToolError, ToolOutput, ToolProblem,
-    Tools,
+    Tools, detect_host,
     github::{owner_repo, split_remote},
     unsupported,
     watch::Snapshot,
@@ -37,10 +37,14 @@ impl ForgejoRepo {
     ///
     /// # Errors
     ///
-    /// Returns a problem when `remote` does not name one repository, or `server` is not an http(s) address.
+    /// Returns a problem when `remote` does not name one repository, or `server` is not an http(s) address. A host,
+    /// owner or repository name that `fj` or git could misread, such as one that starts with `-`, is refused too.
     pub(crate) fn from_remote(remote: &str, server: Option<&str>) -> Result<Self, ToolProblem> {
         let (origin_host, path) = split_remote(remote).ok_or_else(unreadable)?;
         let (owner, repository) = owner_repo(path).ok_or_else(unreadable)?;
+        if !authority_ok(&origin_host) || !name_ok(owner) || !name_ok(repository) {
+            return Err(unreadable());
+        }
         let (host, server) = match server {
             Some(address) => {
                 let address = address.trim().trim_end_matches('/');
@@ -81,9 +85,10 @@ fn server_host(address: &str) -> Result<String, ToolProblem> {
         .strip_prefix("https://")
         .or_else(|| address.strip_prefix("http://"))
         .ok_or_else(invalid)?;
-    let authority = rest.split('/').next().unwrap_or_default();
-    // A user name, password, query or space does not belong in the address `fj` is given.
-    if address.contains(['?', '#', ' ']) || authority.contains('@') {
+    let mut parts = rest.split('/');
+    let authority = parts.next().unwrap_or_default();
+    // A user name, password, query, escape or space does not belong in the address `fj` is given.
+    if !authority_ok(authority) || !parts.all(name_ok) {
         return Err(invalid());
     }
     let host = authority.split(':').next().unwrap_or_default();
@@ -93,13 +98,23 @@ fn server_host(address: &str) -> Result<String, ToolProblem> {
     Ok(host.to_ascii_lowercase())
 }
 
+/// Whether `authority`, a server's host name with an optional port, is one `fj` and git cannot misread: letters,
+/// digits, `.`, `-`, `:` and the brackets of an IPv6 address, not starting with `-`.
+fn authority_ok(authority: &str) -> bool {
+    !authority.is_empty()
+        && !authority.starts_with('-')
+        && authority
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))
+}
+
 /// The Forgejo adapter: opens a pull request with `fj` and reads its state with `fj pr view` and its head commit
 /// with `git ls-remote`. Everything else is refused, naming ADR-0055.
 pub(super) struct Forgejo;
 
 impl Adapter for Forgejo {
     fn state(&self, tools: &dyn Tools, url: &str) -> Result<PrState, ToolProblem> {
-        view(tools, &PullRequest::of(url)?).map(|view| view.state)
+        state(&view(tools, &PullRequest::of(url)?)?)
     }
 
     /// The state and branch from `fj pr view`, and the commit from the server's `refs/pull/<n>/head`.
@@ -107,9 +122,9 @@ impl Adapter for Forgejo {
         let pull_request = PullRequest::of(url)?;
         let view = view(tools, &pull_request)?;
         Ok(Head {
-            state: view.state,
+            state: state(&view)?,
+            branch: branches(&view)?.branch,
             commit: head_commit(tools, &pull_request)?,
-            branch: view.branch,
         })
     }
 
@@ -120,11 +135,12 @@ impl Adapter for Forgejo {
         url: &str,
     ) -> Result<RecordedPr, ToolProblem> {
         let view = view(tools, &PullRequest::of(url)?)?;
+        let branches = branches(&view)?;
         Ok(RecordedPr {
-            state: view.state,
-            branch: view.branch,
-            base: view.base,
-            from_origin: view.from_origin,
+            state: state(&view)?,
+            branch: branches.branch,
+            base: branches.base,
+            from_origin: branches.from_origin,
         })
     }
 
@@ -166,9 +182,10 @@ impl Adapter for Forgejo {
         };
         let repository = format!("{}/{}", repo.owner, repo.repository);
         let body = pr.body_file.display().to_string();
+        // `--host=` keeps the server one value, never an option of its own.
+        let host = format!("--host={}", repo.server);
         let args = [
-            "-H",
-            repo.server.as_str(),
+            host.as_str(),
             "pr",
             "create",
             "--repo",
@@ -272,7 +289,8 @@ impl PullRequest {
     ///
     /// Every `/pulls/<number>` address is taken as Forgejo's: GitHub writes `/pull/<number>` and Azure Repos
     /// `/pullrequest/<number>`, so the address alone tells the host, also on a self-hosted server. `None` for an
-    /// address that is not http(s), names no owner and repository, or has a name `fj` could read as an option.
+    /// address that is not http(s) or names no owner and repository, and for a host, path, owner or repository
+    /// with anything but letters, digits and `.`, `-`, `_` (`:` and `[]` in the host), or that starts with `-`.
     pub(super) fn parse(url: &str) -> Option<Self> {
         let page = url.split(['?', '#']).next().unwrap_or(url);
         let (scheme, rest) = page.split_once("://")?;
@@ -289,9 +307,9 @@ impl PullRequest {
         let [server @ .., owner, repository] = &parts[..at] else {
             return None;
         };
-        let authority = server.first()?;
-        if server.iter().any(|part| part.is_empty())
-            || authority.contains('@')
+        let (authority, path) = server.split_first()?;
+        if !authority_ok(authority)
+            || !path.iter().all(|part| name_ok(part))
             || !name_ok(owner)
             || !name_ok(repository)
         {
@@ -335,9 +353,8 @@ fn name_ok(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
-/// What `fj pr view` says about a pull request.
-struct View {
-    state: PrState,
+/// The branches of a pull request, as `fj pr view` names them.
+struct Branches {
     /// The branch it comes from, without the repository of a fork.
     branch: String,
     base: String,
@@ -345,50 +362,58 @@ struct View {
     from_origin: bool,
 }
 
-/// Reads the pull request with `fj pr view`.
+/// What `fj pr view` prints about the pull request.
 ///
 /// Its output starts with the title line, then `By <user> - <State> - +<added> -<removed>` and
 /// ``From `<branch>` into `<base>` ``, where a fork's branch reads `<owner>/<repository>:<branch>`. When the output
 /// goes to a pipe it is English, without colours, and the dash is `-`; the fancy `—` is read too.
-fn view(tools: &dyn Tools, pull_request: &PullRequest) -> Result<View, ToolProblem> {
+fn view(tools: &dyn Tools, pull_request: &PullRequest) -> Result<String, ToolProblem> {
     let id = format!(
         "{}/{}#{}",
         pull_request.owner, pull_request.repository, pull_request.number
     );
     let server = pull_request.server();
-    let output = run_fj(tools, None, server, &["-H", server, "pr", "view", &id])?;
+    let host = format!("--host={server}");
+    let output = run_fj(tools, None, server, &[&host, "pr", "view", &id])?;
     if output.code != Some(0) {
         return Err(problem("pr view", server, &output));
     }
-    // The title is the first line and can say anything, so the lines after it are read by position.
-    let mut lines = output.stdout.lines().skip(1);
-    let by = lines.next().unwrap_or_default();
+    Ok(output.stdout)
+}
+
+/// The state in the `By` line of `fj pr view`'s output `view`. The title is the first line and can say anything,
+/// so the lines after it are read by position.
+fn state(view: &str) -> Result<PrState, ToolProblem> {
+    let by = view.lines().nth(1).unwrap_or_default();
     let words: Vec<&str> = by.split_whitespace().collect();
     let state = match words[..] {
         ["By", _, _, state, ..] => state,
         _ => "none",
     };
-    let state = match state {
-        "Open" => PrState::Open,
-        "Draft" => PrState::Draft,
-        "Merged" => PrState::Merged,
-        "Closed" => PrState::Closed,
-        other => {
-            return Err(ToolProblem(format!(
-                "Forgejo reported an unknown pull request state: {}",
-                shown(other)
-            )));
-        }
-    };
-    let branches = lines.next().unwrap_or_default().trim();
-    let (head, base) = branches
+    match state {
+        "Open" => Ok(PrState::Open),
+        "Draft" => Ok(PrState::Draft),
+        "Merged" => Ok(PrState::Merged),
+        "Closed" => Ok(PrState::Closed),
+        other => Err(ToolProblem(format!(
+            "Forgejo reported an unknown pull request state: {}",
+            shown(other)
+        ))),
+    }
+}
+
+/// The branches in the `From` line of `fj pr view`'s output `view`, the line after the state. Only the head and
+/// a recorded pull request need them, so reading the state never depends on this line.
+fn branches(view: &str) -> Result<Branches, ToolProblem> {
+    let line = view.lines().nth(2).unwrap_or_default().trim();
+    let (head, base) = line
         .strip_prefix("From `")
         .and_then(|rest| rest.strip_suffix('`'))
         .and_then(|rest| rest.split_once("` into `"))
         .ok_or_else(|| {
             ToolProblem(format!(
-                "`fj pr view` did not print the branches of the pull request: {}",
-                shown(branches)
+                "`fj pr view` did not print the branches of the pull request (``From `<branch>` into `<base>` ``): {}",
+                shown(line)
             ))
         })?;
     // A git branch name cannot hold a colon, so one marks a fork's `<owner>/<repository>:<branch>`.
@@ -396,36 +421,45 @@ fn view(tools: &dyn Tools, pull_request: &PullRequest) -> Result<View, ToolProbl
         Some((_, branch)) => (false, branch),
         None => (true, head),
     };
-    Ok(View {
-        state,
+    Ok(Branches {
         branch: branch.to_string(),
         base: base.to_string(),
         from_origin,
     })
 }
 
-/// The commit of the pull request's `refs/pull/<number>/head` on the server, read with `git ls-remote` over HTTPS
-/// (HTTP for an `http://` server) with git's own credentials, since a pull request address names no other remote.
+/// The commit of the pull request's `refs/pull/<number>/head`, read with `git ls-remote`.
+///
+/// When the current directory's origin is the pull request's repository, git asks origin, the way it already
+/// reaches it, so a repository reached only over ssh works too. Otherwise git asks the server over HTTPS (HTTP for
+/// an `http://` server) with git's own credentials, since a pull request address names no other remote.
 fn head_commit(tools: &dyn Tools, pull_request: &PullRequest) -> Result<String, ToolProblem> {
-    let remote = format!(
-        "{}/{}/{}.git",
-        pull_request.web, pull_request.owner, pull_request.repository
-    );
     let reference = format!("refs/pull/{}/head", pull_request.number);
-    let output = tools
-        .git(&["ls-remote", "--", &remote, &reference])
-        .map_err(|error| match error {
-            ToolError::NotInstalled => ToolProblem("git is not installed or not on PATH.".into()),
-            ToolError::Other(text) => ToolProblem(format!("Could not run git: {text}")),
-        })?;
-    if output.code != Some(0) {
-        let host = pull_request.host();
-        return Err(ToolProblem(format!(
-            "git could not read {reference} from {remote}; check that git can reach the repository over HTTPS (a private repository needs git credentials for it). If you reach it over ssh, let git use ssh for this server, for example `git config --global url.git@{host}:.insteadOf {}/`. ({})",
-            pull_request.web,
-            shown(last_line(&output.stderr))
-        )));
-    }
+    let output = if origin_is(tools, pull_request) {
+        let output = run_git(tools, &["ls-remote", "origin", &reference])?;
+        if output.code != Some(0) {
+            return Err(ToolProblem(format!(
+                "git could not read {reference} from origin. ({})",
+                shown(last_line(&output.stderr))
+            )));
+        }
+        output
+    } else {
+        let remote = format!(
+            "{}/{}/{}.git",
+            pull_request.web, pull_request.owner, pull_request.repository
+        );
+        let output = run_git(tools, &["ls-remote", "--", &remote, &reference])?;
+        if output.code != Some(0) {
+            let host = pull_request.host();
+            return Err(ToolProblem(format!(
+                "git could not read {reference} from {remote}; check that git can reach the repository over HTTPS (a private repository needs git credentials for it). If you reach it over ssh, let git use ssh for this server, for example `git config --global url.git@{host}:.insteadOf {}/`, or run the command in a clone whose origin is this repository. ({})",
+                pull_request.web,
+                shown(last_line(&output.stderr))
+            )));
+        }
+        output
+    };
     output
         .stdout
         .lines()
@@ -440,7 +474,36 @@ fn head_commit(tools: &dyn Tools, pull_request: &PullRequest) -> Result<String, 
         })
 }
 
-/// Runs `fj` with `args`, in `dir` when given; `server` is the one `-H` names, for the message when `fj` is missing.
+/// Whether the current directory's origin is the repository of `pull_request`: a Forgejo origin, as
+/// `jidoka pr open` sees it, on the same server with the same owner and repository.
+fn origin_is(tools: &dyn Tools, pull_request: &PullRequest) -> bool {
+    let git = |args: &[&str]| {
+        let output = tools
+            .git(args)
+            .ok()
+            .filter(|output| output.code == Some(0))?;
+        let text = output.stdout.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    };
+    matches!(
+        detect_host(&git),
+        Ok(Origin { host: Host::Forgejo(repo), .. })
+            if repo.host.eq_ignore_ascii_case(pull_request.host())
+                && repo.owner.eq_ignore_ascii_case(&pull_request.owner)
+                && repo.repository.eq_ignore_ascii_case(&pull_request.repository)
+    )
+}
+
+/// Runs git with `args` in the current directory.
+fn run_git(tools: &dyn Tools, args: &[&str]) -> Result<ToolOutput, ToolProblem> {
+    tools.git(args).map_err(|error| match error {
+        ToolError::NotInstalled => ToolProblem("git is not installed or not on PATH.".into()),
+        ToolError::Other(text) => ToolProblem(format!("Could not run git: {text}")),
+    })
+}
+
+/// Runs `fj` with `args`, in `dir` when given; `server` is the one `--host` names, for the message when `fj` is
+/// missing.
 fn run_fj(
     tools: &dyn Tools,
     dir: Option<&Path>,

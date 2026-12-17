@@ -1194,7 +1194,7 @@ fn a_forgejo_origin_without_fj_links_the_install_guide() {
 #[test]
 fn a_forgejo_origin_reports_whether_fj_is_signed_in_to_the_server() {
     let signed_in = with_origin(World::ready(), FORGEJO_ORIGIN);
-    fake_tool(signed_in.bin.path(), "fj", &["-H codeberg.org whoami"]);
+    fake_tool(signed_in.bin.path(), "fj", &["--host=codeberg.org whoami"]);
     let report = signed_in.report(None);
     assert_eq!(provider_check(&report, "fj").unwrap().status, Status::Pass);
     assert_eq!(

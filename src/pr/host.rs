@@ -55,8 +55,8 @@ pub(crate) trait Tools {
     /// remotes there.
     fn fj(&self, dir: Option<&Path>, args: &[&str]) -> Result<ToolOutput, ToolError>;
 
-    /// Runs git with `args` on a remote named by its URL, not on a local repository, for what a host's own tool
-    /// cannot read, such as a Forgejo pull request's head commit.
+    /// Runs git with `args` in the current directory, for what a host's own tool cannot read, such as a Forgejo
+    /// pull request's head commit. Git reaches remotes only over HTTP(S) and ssh, without following redirects.
     fn git(&self, args: &[&str]) -> Result<ToolOutput, ToolError>;
 }
 
@@ -112,26 +112,47 @@ impl Tools for RealTools {
 
     fn fj(&self, dir: Option<&Path>, args: &[&str]) -> Result<ToolOutput, ToolError> {
         // `fj` is usually `fj.exe`; starting it by the path found on `PATH` also starts a Windows `.cmd` launcher.
-        let mut command = Command::new(crate::program::program_on_path("fj"));
-        if let Some(dir) = dir {
-            command.current_dir(dir);
-        }
-        command.args(args).env("NO_COLOR", "1");
-        output(&mut command)
+        run_fj(&crate::program::program_on_path("fj"), dir, args)
     }
 
     fn git(&self, args: &[&str]) -> Result<ToolOutput, ToolError> {
         let mut command = Command::new("git");
-        // Never ask for credentials: standard input is closed, so a prompt could only hang or fail.
+        // Never ask for credentials: standard input is closed, so a prompt could only hang or fail. A remote
+        // named by a pull request's address is reached only over HTTP(S), or ssh where the user's `insteadOf`
+        // sends it, never through another transport or a redirect; `GIT_ALLOW_PROTOCOL` overrides the settings.
         command
-            .args(["-c", "credential.interactive=never"])
+            .args([
+                "-c",
+                "credential.interactive=never",
+                "-c",
+                "protocol.allow=never",
+                "-c",
+                "protocol.https.allow=always",
+                "-c",
+                "protocol.http.allow=always",
+                "-c",
+                "protocol.ssh.allow=always",
+                "-c",
+                "http.followRedirects=false",
+            ])
             .args(args)
+            .env("GIT_ALLOW_PROTOCOL", "http:https:ssh")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("LC_ALL", "C")
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE");
         output(&mut command)
     }
+}
+
+/// Runs the `fj` at `program` with `args`, in `dir` when given.
+fn run_fj(program: &Path, dir: Option<&Path>, args: &[&str]) -> Result<ToolOutput, ToolError> {
+    let mut command = Command::new(program);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    command.args(args).env("NO_COLOR", "1");
+    output(&mut command)
 }
 
 fn output(command: &mut Command) -> Result<ToolOutput, ToolError> {

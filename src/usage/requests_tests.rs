@@ -219,6 +219,10 @@ fn each_command_lands_in_the_category_the_rules_give_it() {
             Category::ReadingEditingAnalysis,
         ),
         (
+            "fj --host=codeberg.org pr create --base develop --head x --body-file b.md t",
+            Category::PrCreationAndPush,
+        ),
+        (
             "az devops invoke --resource pullRequests --query Statuses",
             Category::ReadingEditingAnalysis,
         ),

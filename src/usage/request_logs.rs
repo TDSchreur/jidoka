@@ -124,13 +124,20 @@ fn is_read_only_helper(segment: &str) -> bool {
         )
 }
 
-/// Removes the options that come before the subcommand of an `fj` command: `fj -H <host> pr create`.
+/// Removes the options that come before the subcommand of an `fj` command: `fj -H <host> pr create`, also
+/// spelled `fj --host=<host> pr create`.
 fn skip_fj_options(words: &mut Vec<&str>) {
-    let skipped = words[1..]
-        .chunks(2)
-        .take_while(|pair| matches!(pair[0], "-H" | "--host" | "--style"))
-        .count();
-    words.drain(1..(1 + 2 * skipped).min(words.len()));
+    let mut at = 1;
+    while let Some(word) = words.get(at) {
+        if matches!(*word, "-H" | "--host" | "--style") {
+            at += 2;
+        } else if word.starts_with("--host=") || word.starts_with("--style=") {
+            at += 1;
+        } else {
+            break;
+        }
+    }
+    words.drain(1..at.min(words.len()));
 }
 
 /// What one command of a shell line stands for.
