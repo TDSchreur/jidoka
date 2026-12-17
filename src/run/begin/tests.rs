@@ -106,8 +106,8 @@ struct FakeApi {
     existing: RefCell<Option<RunSummary>>,
     /// Every update fails, as when the server cannot be reached.
     fail_updates: std::cell::Cell<bool>,
-    /// Runs that record the session: id and title.
-    session_runs: RefCell<Vec<(String, String)>>,
+    /// Runs that record the session.
+    session_runs: RefCell<Vec<SessionRun>>,
     /// Listing runs fails.
     fail_listing: std::cell::Cell<bool>,
 }
@@ -135,7 +135,7 @@ impl RunApi for FakeApi {
             .ok_or_else(|| format!("Run {id} was not found"))
     }
 
-    fn runs_with_session(&self, _session: &str) -> Result<Vec<(String, String)>, String> {
+    fn runs_with_session(&self, _session: &str) -> Result<Vec<SessionRun>, String> {
         if self.fail_listing.get() {
             return Err("the server is not reachable".into());
         }
@@ -671,10 +671,18 @@ fn the_retry_after_a_taken_name_never_takes_over_the_workspace_that_holds_it() {
 // --- rework 3 ---------------------------------------------------------------------------------------
 
 fn api_with_session_run(id: &str, title: &str) -> FakeApi {
+    api_with_run_on_session(id, title, false)
+}
+
+fn api_with_run_on_session(id: &str, title: &str, finished: bool) -> FakeApi {
     let api = FakeApi::default();
-    api.session_runs
-        .borrow_mut()
-        .push((id.into(), title.into()));
+    api.session_runs.borrow_mut().push(SessionRun {
+        id: id.into(),
+        title: title.into(),
+        stage: "build".into(),
+        status: "running".into(),
+        finished,
+    });
     api
 }
 
@@ -709,6 +717,52 @@ fn a_session_already_on_another_run_gives_a_warning_naming_the_agents_command() 
         let json = serde_json::to_value(&begun).unwrap();
         assert_eq!(json["session_warning"], warning);
     }
+}
+
+#[test]
+fn an_unfinished_other_run_says_usage_goes_untracked_and_is_listed() {
+    let project = Project::new();
+    let api = api_with_run_on_session("7", "Earlier work", false);
+    let begun = begin(
+        &project.repo,
+        &options("New"),
+        &api,
+        Some(session("s", None)),
+        None,
+    )
+    .unwrap();
+    let warning = begun.session_warning.unwrap();
+    assert!(
+        warning.contains("Run 7 is still at build (running)"),
+        "{warning}"
+    );
+    assert!(warning.contains("tokens will not be tracked"), "{warning}");
+    assert!(
+        warning.contains("Finish or clean up run 7 first"),
+        "{warning}"
+    );
+    let json = serde_json::to_value(&begun.session_runs).unwrap();
+    assert_eq!(json[0]["id"], "7");
+    assert_eq!(json[0]["stage"], "build");
+    assert_eq!(json[0]["status"], "running");
+    assert_eq!(json[0]["finished"], false);
+}
+
+#[test]
+fn a_finished_other_run_gives_no_untracked_usage_sentence() {
+    let project = Project::new();
+    let api = api_with_run_on_session("7", "Earlier work", true);
+    let begun = begin(
+        &project.repo,
+        &options("New"),
+        &api,
+        Some(session("s", None)),
+        None,
+    )
+    .unwrap();
+    let warning = begun.session_warning.unwrap();
+    assert!(!warning.contains("tokens"), "{warning}");
+    assert!(begun.session_runs[0].finished);
 }
 
 #[test]

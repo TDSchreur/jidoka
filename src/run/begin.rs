@@ -25,8 +25,18 @@ pub(crate) trait RunApi {
     fn get(&self, id: &str) -> Result<RunSummary, String>;
     fn workspace_ready(&self, id: &str, options: &[&str]) -> Result<(), String>;
     fn workspace_blocked(&self, id: &str, reason: &str) -> Result<(), String>;
-    /// The id and title of every run, whatever its status, that records this agent session.
-    fn runs_with_session(&self, session: &str) -> Result<Vec<(String, String)>, String>;
+    /// Every run, whatever its status, that records this agent session.
+    fn runs_with_session(&self, session: &str) -> Result<Vec<SessionRun>, String>;
+}
+
+/// Another run that records the current agent session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SessionRun {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) stage: String,
+    pub(crate) status: String,
+    pub(crate) finished: bool,
 }
 
 /// What `begin --run` needs to know about a run.
@@ -136,6 +146,8 @@ pub(crate) struct Begun {
     pub(crate) exclude_warning: Option<String>,
     /// Set when this agent session is already recorded on another run; the run itself is fine.
     pub(crate) session_warning: Option<String>,
+    /// The other runs that record this agent session; empty without a session warning.
+    pub(crate) session_runs: Vec<SessionRun>,
 }
 
 /// What `begin --json` prints: the workspace and the path the run's plan is saved at.
@@ -276,29 +288,68 @@ fn fresh_session_advice(agent: Option<Agent>) -> &'static str {
     }
 }
 
-/// A warning when `session` is already recorded on a run other than `resumed`. Any failure to list runs
-/// gives no warning.
+/// The other runs that record `session`, apart from `resumed`, and a warning about them. Any failure to
+/// list runs gives no warning.
 fn session_warning(
     api: &dyn RunApi,
     session: Option<&AgentSession>,
     resumed: Option<&str>,
-) -> Option<String> {
-    let session = session?;
-    let others: Vec<String> = api
-        .runs_with_session(&session.id)
-        .ok()?
+) -> (Option<String>, Vec<SessionRun>) {
+    let Some(session) = session else {
+        return (None, Vec::new());
+    };
+    let Ok(runs) = api.runs_with_session(&session.id) else {
+        return (None, Vec::new());
+    };
+    let others: Vec<SessionRun> = runs
         .into_iter()
-        .filter(|(id, _)| Some(id.as_str()) != resumed)
-        .map(|(id, title)| format!("{id} ({title})"))
+        .filter(|run| Some(run.id.as_str()) != resumed)
         .collect();
     if others.is_empty() {
-        return None;
+        return (None, others);
     }
-    Some(format!(
+    let names: Vec<String> = others
+        .iter()
+        .map(|run| format!("{} ({})", run.id, run.title))
+        .collect();
+    let mut warning = format!(
         "This agent session is already recorded on run {}. {}",
-        others.join(", "),
+        names.join(", "),
         fresh_session_advice(session.agent)
-    ))
+    );
+    for run in others.iter().filter(|run| !run.finished) {
+        warning.push_str(&format!(
+            " Run {id} is still at {stage} ({status}); while it is unfinished, usage in this session cannot be split between runs, so this run's tokens will not be tracked. Finish or clean up run {id} first, or start a fresh session.",
+            id = run.id,
+            stage = run.stage,
+            status = run.status,
+        ));
+    }
+    (Some(warning), others)
+}
+
+/// The `run update` options that record a ready workspace.
+fn ready_args<'a>(
+    options: &'a Options,
+    workspace: &'a Workspace,
+    session_options: &'a [String],
+) -> Vec<&'a str> {
+    let mut args: Vec<&str> = Vec::new();
+    if let Some(mode) = &options.mode {
+        args.extend(["--mode", mode]);
+    }
+    args.extend([
+        "--worktree",
+        &workspace.worktree,
+        "--branch",
+        &workspace.branch,
+        "--base-commit",
+        &workspace.base_commit,
+        "--activity",
+        "Workspace ready",
+    ]);
+    args.extend(session_options.iter().map(String::as_str));
+    args
 }
 
 /// Creates the run and its workspace. Never deletes, resets, checks out over or cleans anything.
@@ -324,7 +375,8 @@ pub(crate) fn begin(
                 .into(),
         ));
     }
-    let session_warning = session_warning(api, session.as_ref(), options.run.as_deref());
+    let (session_warning, session_runs) =
+        session_warning(api, session.as_ref(), options.run.as_deref());
     // A warned session is told to stop, so the run must not claim its usage; the fresh session records itself.
     let session = session.filter(|_| session_warning.is_none());
     let (run, title) = match &options.run {
@@ -361,25 +413,11 @@ pub(crate) fn begin(
         options.run.is_some(),
     ) {
         Ok(workspace) => {
-            let mut args: Vec<&str> = Vec::new();
-            if let Some(mode) = &options.mode {
-                args.extend(["--mode", mode]);
-            }
-            args.extend([
-                "--worktree",
-                &workspace.worktree,
-                "--branch",
-                &workspace.branch,
-                "--base-commit",
-                &workspace.base_commit,
-                "--activity",
-                "Workspace ready",
-            ]);
             let session_options = session
                 .as_ref()
                 .map(AgentSession::update_options)
                 .unwrap_or_default();
-            args.extend(session_options.iter().map(String::as_str));
+            let args = ready_args(options, &workspace, &session_options);
             match api.workspace_ready(&run, &args) {
                 Ok(()) => {
                     let (exclude_added, exclude_warning) =
@@ -393,6 +431,7 @@ pub(crate) fn begin(
                         exclude_added,
                         exclude_warning,
                         session_warning,
+                        session_runs,
                     })
                 }
                 Err(error) => Err(blocked(
