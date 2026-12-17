@@ -1,0 +1,25 @@
+---
+status: accepted
+---
+
+# Dependabot updates are grouped and auto-merged, except Cargo majors
+
+Dependabot ([`.github/dependabot.yml`](../../.github/dependabot.yml)) opened one pull request per dependency, and every one needed a manual merge. We decided to group and to auto-merge. Each weekly run opens at most one pull request per ecosystem (a `cargo` group and a `github-actions` group), and the [`Dependabot auto-merge`](../../.github/workflows/dependabot-auto-merge.yml) workflow enables squash auto-merge on a Dependabot pull request to `develop` when the ecosystem is `github_actions`, or `cargo` and the highest update type in the group is not `version-update:semver-major`. A group that holds any Cargo major stays for a human. Auto-merge still waits for the required `ci-ok` check, so a failing update is never merged.
+
+Both ecosystems use a `cooldown` of `default-days: 5`. A release is skipped until it is five days old, long enough for most yanked or hijacked releases to be found and pulled, and short enough that updates are not stale. GitHub's built-in default is three days; five covers a weekend plus a working day. Security updates are not delayed by cooldown.
+
+The workflow runs on `pull_request`, not `pull_request_target`, only for `dependabot[bot]`, with no permissions at the top and `contents: write` and `pull-requests: write` on the one job. Its actions are pinned to commit SHAs.
+
+## Considered Options
+
+- **Keep merging by hand.** Rejected: the updates are routine and the review adds little over `ci-ok`.
+- **Auto-merge everything, majors too.** Rejected: majors change APIs and behavior, and a human should read them.
+- **Auto-merge Actions only.** Rejected: leaves the larger share of the updates manual.
+- **No cooldown.** Rejected: a malicious release would be merged within hours.
+
+## Consequences
+
+- The accepted risk is supply chain. A Cargo update runs crate build scripts and proc macros without review, on CI and on developer machines when `scripts/update-local.sh` rebuilds `develop`. Mitigations: the five-day cooldown, Cargo majors stay manual, `ci-ok` is required, and the `develop` to `master` release pull request is a later human checkpoint before a release is published.
+- A GitHub Actions update is merged with the same trust, though a pinned SHA only changes through a pull request that CI has run.
+- Auto-merge needs "Allow auto-merge" enabled in the repository settings and `ci-ok` required by the ruleset. Without them the command fails and the pull request stays manual.
+- A group that holds a Cargo major blocks its minor and patch updates until a human merges it.
