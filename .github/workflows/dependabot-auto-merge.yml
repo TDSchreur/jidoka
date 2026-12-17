@@ -6,6 +6,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   auto-merge:
     name: Enable auto-merge for safe Dependabot updates
@@ -22,11 +26,13 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Enable squash auto-merge
-        # GitHub Actions updates, and Cargo updates whose highest change in the group is not a major.
+        # Allow-list: GitHub Actions updates, and Cargo updates whose highest change in the group is
+        # a minor or patch. An unclassified (empty) update type is never merged.
         if: >-
           steps.metadata.outputs.package-ecosystem == 'github_actions' ||
           (steps.metadata.outputs.package-ecosystem == 'cargo' &&
-            steps.metadata.outputs.update-type != 'version-update:semver-major')
+            (steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
+              steps.metadata.outputs.update-type == 'version-update:semver-patch'))
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
