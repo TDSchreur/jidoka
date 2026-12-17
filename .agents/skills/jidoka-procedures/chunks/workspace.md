@@ -43,7 +43,7 @@ If it ends with a blocked run and a retry command, fix what the reason says (or 
 `begin` also adds missing `.jidoka/` and `.scratch/` entries to the clone's `.git/info/exclude` and reports them (`exclude_added` in `--json`) or a warning; nothing to commit, as `.gitignore` is left alone.
 If the worktree cannot be created, mark the run blocked with the reason and stop.
 
-If `begin` prints a session warning (`session_warning` in `--json`: this agent session is already recorded on another run), stop before doing any run work. Tell the user, name the fresh-session command from the warning, and ask whether to continue the new run in a fresh session (they start one and give you the run ID, which the continuation procedure picks up) or here anyway. Do not carry on until they answer. Never clear or compact the session yourself.
+If `begin` prints a session warning (`session_warning` in `--json`: this agent session is already recorded on another run), stop before doing any run work. Tell the user, name the fresh-session command from the warning, and ask whether to continue the new run in a fresh session (they start one and give you the run ID, which the continuation procedure picks up) or here anyway. When the warning says the other run is unfinished, say in the question that continuing here leaves the new run's token usage untracked unless that run is finished or cleaned up first. Do not carry on until they answer. Never clear or compact the session yourself.
 
 Run every later stage from the run's worktree: Define files, Build, checks, `jidoka run update` commands, commit, push and the pull request. A writable worktree does not necessarily grant write access to shared Git metadata or the network: report any permission you need rather than assuming it.
 
