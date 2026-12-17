@@ -116,8 +116,6 @@ pub(crate) fn named_runs(
     found
 }
 
-/// Whether the options of a `run update` parse and only record `review` Findings. Options that do not parse
-/// are not review-only, so such an update still claims.
 /// The words without shell redirects (`2>&1`, `>/dev/null`, `&>file`, or a bare `>` and its target word),
 /// which the shell consumes and `jidoka run update` never sees (#796).
 fn without_redirects<'a>(words: &[&'a str]) -> Vec<&'a str> {
@@ -137,6 +135,8 @@ fn without_redirects<'a>(words: &[&'a str]) -> Vec<&'a str> {
     kept
 }
 
+/// Whether the options of a `run update` parse and only record `review` Findings. Options that do not parse
+/// are not review-only, so such an update still claims.
 fn is_review_only_update(options: &[&str]) -> bool {
     crate::run::parse_update(options).is_ok_and(|update| update.only_review_findings())
 }
