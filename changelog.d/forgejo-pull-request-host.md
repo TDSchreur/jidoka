@@ -1,0 +1,3 @@
+## Added
+
+- Forgejo is recognised as a pull request host, with basic support through forgejo-cli (`fj`) (ADR-0055). An origin on codeberg.org needs no setting; for another Forgejo server set `git config jidoka.prProvider forgejo`, and `git config jidoka.forgejoUrl <address>` when its web address differs from origin's host. `jidoka pr host [--json]` prints provider `forgejo` with `host`, `owner`, `repository` and `origin`, and `jidoka doctor` checks that `fj` is installed and signed in to the server. The unknown-origin message now names the Forgejo setting, and `jidoka run requests` counts `fj pr create` as opening a pull request.

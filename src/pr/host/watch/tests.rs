@@ -102,6 +102,10 @@ impl Tools for NoTools {
     fn az(&self, _: &[&str]) -> Result<ToolOutput, ToolError> {
         panic!("the watch starts no tool itself")
     }
+
+    fn fj(&self, _: Option<&std::path::Path>, _: &[&str]) -> Result<ToolOutput, ToolError> {
+        panic!("the watch starts no tool itself")
+    }
 }
 
 #[derive(Default)]

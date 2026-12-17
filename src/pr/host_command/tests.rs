@@ -68,9 +68,52 @@ fn azure_names_organization_project_and_repository() {
 }
 
 #[test]
+fn codeberg_and_a_chosen_forgejo_server_name_their_host_owner_and_repository() {
+    for (remote, host, provider, shown) in [
+        (
+            "git@codeberg.org:acme/app.git",
+            "codeberg.org",
+            None,
+            "git@codeberg.org:acme/app.git",
+        ),
+        (
+            "https://me:token@git.example.org:3000/acme/app",
+            "git.example.org",
+            Some("forgejo"),
+            "https://git.example.org:3000/acme/app",
+        ),
+    ] {
+        let found = described(remote, provider).unwrap();
+        assert_eq!(
+            found,
+            Described::Forgejo {
+                host: host.into(),
+                owner: "acme".into(),
+                repository: "app".into(),
+                origin: shown.into(),
+            },
+            "{remote}"
+        );
+        assert_eq!(
+            render(&found),
+            format!(
+                "provider: forgejo\nhost: {host}\nowner: acme\nrepository: app\norigin: {shown}\n"
+            )
+        );
+    }
+    let json =
+        serde_json::to_value(described("https://codeberg.org/acme/app", None).unwrap()).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({"provider":"forgejo","host":"codeberg.org","owner":"acme","repository":"app","origin":"https://codeberg.org/acme/app"})
+    );
+}
+
+#[test]
 fn an_unknown_host_or_missing_origin_says_what_to_fix() {
     let unknown = described("https://git.example.org/acme/app", None).unwrap_err();
     assert!(unknown.contains("jidoka.prProvider github"), "{unknown}");
+    assert!(unknown.contains("jidoka.prProvider forgejo"), "{unknown}");
     let none = describe(&|_| None).unwrap_err();
     assert!(none.contains("origin is not configured"), "{none}");
     let path = described("/srv/git/app.git", Some("github")).unwrap_err();

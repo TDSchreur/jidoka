@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-/// Answers the calls from a script and records them, as `gh <args>` or `az <args>`. An error answer
+/// Answers the calls from a script and records them, as `gh <args>`, `az <args>` or `fj <args>`. An error answer
 /// stands for a tool that is not installed.
 /// How a script answers a call; an error stands for a tool that is not installed.
 type Answer = Box<dyn Fn(&str, &[&str]) -> Result<ToolOutput, String>>;
@@ -75,6 +75,16 @@ impl Tools for Script {
 
     fn az(&self, args: &[&str]) -> Result<ToolOutput, ToolError> {
         self.reply(format!("az {}", args.join(" ")), args)
+    }
+
+    fn fj(&self, dir: Option<&Path>, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        match dir {
+            Some(dir) => self.reply(
+                format!("fj (in {}) {}", dir.display(), args.join(" ")),
+                args,
+            ),
+            None => self.reply(format!("fj {}", args.join(" ")), args),
+        }
     }
 }
 
@@ -433,7 +443,8 @@ fn only_http_links_to_github_or_azure_pull_requests_reach_a_tool() {
     }
 }
 
-/// The host a remote belongs to, as `detect_host` reads it, and the repository its host's parser finds.
+/// The host a remote belongs to, as `detect_host` reads it, and the repository its host's parser finds: owner
+/// or organization, then project (a Forgejo repository's server), then repository.
 fn remote_of(remote: &str) -> (&'static str, Option<(String, String, String)>) {
     let origin =
         detect_host(&|args| (args == ["remote", "get-url", "origin"]).then(|| remote.to_string()))
@@ -448,8 +459,137 @@ fn remote_of(remote: &str) -> (&'static str, Option<(String, String, String)>) {
             "azure",
             Some((repo.organization, repo.project, repo.repository)),
         ),
+        Host::Forgejo(repo) => ("forgejo", Some((repo.owner, repo.server, repo.repository))),
         Host::Unknown => ("unknown", None),
     }
+}
+
+/// The Forgejo repository `remote` names with `jidoka.prProvider` and `jidoka.forgejoUrl` set as given; `None`
+/// when it is another host.
+fn configured(
+    remote: &str,
+    provider: &str,
+    server: Option<&str>,
+) -> Result<Option<ForgejoRepo>, ToolProblem> {
+    detect_host(&|args| match args {
+        ["remote", "get-url", "origin"] => Some(remote.to_string()),
+        ["config", "--get", "jidoka.prProvider"] => Some(provider.to_string()),
+        ["config", "--get", "jidoka.forgejoUrl"] => server.map(str::to_string),
+        _ => None,
+    })
+    .map(|origin| match origin.host {
+        Host::Forgejo(repo) => Some(repo),
+        _ => None,
+    })
+}
+
+#[test]
+fn codeberg_is_forgejo_in_every_remote_spelling_without_a_setting() {
+    let codeberg = Some(("acme".into(), "codeberg.org".into(), "platform".into()));
+    for remote in [
+        "https://codeberg.org/acme/platform",
+        "http://codeberg.org/acme/platform.git",
+        "https://user:pw@Codeberg.org/acme/platform.git/",
+        "git@codeberg.org:acme/platform.git",
+        "ssh://git@codeberg.org/acme/platform.git",
+        "ssh://git@codeberg.org:2222/acme/platform",
+        "https://codeberg.org:443/acme/platform",
+    ] {
+        assert_eq!(remote_of(remote), ("forgejo", codeberg.clone()), "{remote}");
+    }
+}
+
+#[test]
+fn the_forgejo_provider_setting_makes_any_server_forgejo() {
+    let repo = |host: &str, server: &str| ForgejoRepo {
+        host: host.into(),
+        server: server.into(),
+        owner: "acme".into(),
+        repository: "platform".into(),
+    };
+    for remote in [
+        "https://git.example.org/acme/platform.git",
+        "http://git.example.org:3000/acme/platform",
+        "git@git.example.org:acme/platform.git",
+        "ssh://git@git.example.org:2222/acme/platform.git",
+    ] {
+        assert_eq!(
+            configured(remote, "forgejo", None),
+            Ok(Some(repo("git.example.org", "git.example.org"))),
+            "{remote}"
+        );
+    }
+    // The web address differs from origin's host, for example behind an SSH alias.
+    let host = configured(
+        "forge:acme/platform.git",
+        "forgejo",
+        Some("https://Git.Example.org/forgejo/"),
+    );
+    assert_eq!(
+        host,
+        Ok(Some(repo(
+            "git.example.org",
+            "https://Git.Example.org/forgejo"
+        )))
+    );
+}
+
+#[test]
+fn a_forgejo_origin_without_one_repository_or_a_bad_address_says_what_to_fix() {
+    let problem = configured("https://git.example.org/acme", "forgejo", None).unwrap_err();
+    assert!(problem.0.contains("owner and repository"), "{}", problem.0);
+    for server in [
+        "git.example.org",
+        "https://user:pw@git.example.org",
+        "https://",
+    ] {
+        let problem = configured(
+            "https://git.example.org/acme/platform",
+            "forgejo",
+            Some(server),
+        )
+        .unwrap_err();
+        assert!(
+            problem.0.contains("jidoka.forgejoUrl"),
+            "{server}: {}",
+            problem.0
+        );
+    }
+    let problem = configured("https://git.example.org/acme/platform", "gitea", None).unwrap_err();
+    assert_eq!(
+        problem.0,
+        "Unknown jidoka.prProvider; choose github, azure or forgejo."
+    );
+}
+
+#[test]
+fn an_unknown_origin_names_the_settings_for_github_enterprise_and_forgejo() {
+    let origin = detect_host(&|args| {
+        (args == ["remote", "get-url", "origin"]).then(|| "https://git.example.org/acme/app".into())
+    })
+    .unwrap();
+    assert!(matches!(origin.host, Host::Unknown));
+    let problem = Hosts::new(Script::missing())
+        .check_new(
+            &origin,
+            &NewPr {
+                branch: "feature/x",
+                base: "develop",
+                title: "t",
+                body_file: Path::new("body.md"),
+            },
+        )
+        .unwrap_err();
+    assert!(
+        problem.0.contains("jidoka.prProvider github"),
+        "{}",
+        problem.0
+    );
+    assert!(
+        problem.0.contains("jidoka.prProvider forgejo"),
+        "{}",
+        problem.0
+    );
 }
 
 #[test]

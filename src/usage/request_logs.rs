@@ -102,8 +102,10 @@ fn is_read_only_helper(segment: &str) -> bool {
     let program = words
         .first()
         .map(|word| word.rsplit('/').next().unwrap_or(word));
-    if program == Some("git") {
-        skip_git_options(&mut words);
+    match program {
+        Some("git") => skip_git_options(&mut words),
+        Some("fj") => skip_fj_options(&mut words),
+        _ => {}
     }
     let word = |index: usize| words.get(index).copied().unwrap_or("");
     // `git diff --output=<file>` writes a file.
@@ -118,8 +120,17 @@ fn is_read_only_helper(segment: &str) -> bool {
                 "rev-parse" | "log" | "status" | "diff" | "show",
                 _
             ) | (Some("git"), "branch", "--show-current")
-                | (Some("gh"), "pr" | "issue" | "repo", "view")
+                | (Some("gh" | "fj"), "pr" | "issue" | "repo", "view")
         )
+}
+
+/// Removes the options that come before the subcommand of an `fj` command: `fj -H <host> pr create`.
+fn skip_fj_options(words: &mut Vec<&str>) {
+    let skipped = words[1..]
+        .chunks(2)
+        .take_while(|pair| matches!(pair[0], "-H" | "--host" | "--style"))
+        .count();
+    words.drain(1..(1 + 2 * skipped).min(words.len()));
 }
 
 /// What one command of a shell line stands for.
@@ -184,8 +195,10 @@ fn hit(segment: &str) -> Hit {
     let Some(program) = words.first().map(|word| program_name(word)) else {
         return Hit::Neutral;
     };
-    if program == "git" {
-        skip_git_options(&mut words);
+    match program {
+        "git" => skip_git_options(&mut words),
+        "fj" => skip_fj_options(&mut words),
+        _ => {}
     }
     let word = |index: usize| words.get(index).copied().unwrap_or("");
     let has = |text: &str| words.iter().any(|w| w.contains(text));
@@ -199,7 +212,7 @@ fn hit(segment: &str) -> Hit {
         ("git", "push", _) => Category::PrCreationAndPush,
         ("git", "fetch" | "merge" | "merge-base" | "pull", _) => Category::PrSynchronization,
         ("git", "rev-parse", _) if has("--git-common-dir") => Category::ContinuationCheck,
-        ("gh", "pr", "create" | "edit") => Category::PrCreationAndPush,
+        ("gh" | "fj", "pr", "create" | "edit") => Category::PrCreationAndPush,
         ("gh", "pr", "checks") | ("gh", "run", "watch" | "view" | "list") => Category::CiWatch,
         ("gh", "pr", "view") if has("mergeStateStatus") => Category::PrSynchronization,
         ("gh", "api", _) if has("actions/runs") || has("check-runs") => Category::CiWatch,

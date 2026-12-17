@@ -80,7 +80,7 @@ Each request has one category, the first match in this order (commands are read 
 | --- | --- |
 | Workspace | `git worktree` (not `list`), `git clone`, `git symbolic-ref`, `jidoka run start` |
 | Commit | `git commit`, `git add` |
-| PR creation and push | `git push`, `gh pr create`, `gh pr edit`, `az repos pr create`, `az repos pr update` |
+| PR creation and push | `git push`, `gh pr create`, `gh pr edit`, `az repos pr create`, `az repos pr update`, `fj pr create`, `fj pr edit` |
 | PR synchronization | `git fetch`, `merge`, `merge-base`, `pull`; `gh pr view` asking for `mergeStateStatus` |
 | CI watch | `gh pr checks`, `gh run watch\|view\|list`, `gh api` on `actions/runs` or `check-runs`, `az pipelines runs`, `az repos pr policy list`, `az devops invoke` on pull request statuses |
 | Verification | `cargo` (`test`, `fmt`, `clippy`, `build`, `check`, `nextest`), `rustfmt`, `pytest`, `npm`/`pnpm`/`yarn`/`bun` (`test`, `lint`, `build`, `run <those or check>`), `go` (`test`, `vet`, `build`), `dotnet` (`test`, `build`), `make` (`test`, `check`, `lint`), `verify.sh` |
