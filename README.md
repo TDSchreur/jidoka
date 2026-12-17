@@ -20,7 +20,7 @@ That is the idea behind this project:
 
 ## Install
 
-You need Linux x86-64 or Windows x86-64, `git`, and at least one supported coding agent. Opening pull requests also needs the GitHub CLI (`gh`), or the Azure CLI (`az`) with the `azure-devops` extension for Azure Repos.
+You need Linux x86-64 or Windows x86-64, `git`, and at least one supported coding agent. Opening pull requests also needs the GitHub CLI (`gh`), the Azure CLI (`az`) with the `azure-devops` extension for Azure Repos, or forgejo-cli (`fj`) for Forgejo. Forgejo support is basic: Jidoka opens the pull request and follows its state, but there is no CI watch, description refresh or review comment handling ([Pull requests and CI](docs/pull-requests.md)).
 
 **Linux**
 
@@ -91,8 +91,8 @@ Run `jidoka --help` for every command.
 | [`/jidoka-setup-knowledge-repo`](skills/jidoka-setup-knowledge-repo/SKILL.md) | Creates or fills a knowledge repo: your repositories, hosts, checkouts and shared platform notes. |
 | [`/jidoka-cross-repo-change`](skills/jidoka-cross-repo-change/SKILL.md) | Guides one change across several repositories: shared spec, one run per repository, a change group. |
 | [`/jidoka-work-through-plan <plan-file>`](skills/jidoka-work-through-plan/SKILL.md) | Works through a multi-step plan file unattended: a fresh agent per step, each taken to a merged pull request, with the plan file updated after every step. |
-| [`/jidoka-pr-watch`](skills/jidoka-pr-watch/SKILL.md) | Watches your own open pull requests on an interval: rebases away merge conflicts, fixes review comments that make sense, asks the reviewers to look again and replies to the rest. By default it also updates behind branches and continues stopped runs (a fresh agent works off their review Findings); you can turn either off. On request it squash-merges green pull requests and fixes failing CI the pull request caused. A pull request an unfinished run owns is left to that run, except that in Finish comments that need a code change become `review` Findings on it. Once the run is done, the chores go on, but such comments go to the run as Findings, or are reported as needing a new run when it has no mode, and it does not merge while one is waiting. GitHub and Azure DevOps. |
-| [`/jidoka-pr-review`](skills/jidoka-pr-review/SKILL.md) | Reviews a colleague's pull request: finds the open ones (those waiting on you first), analyzes the change against the code around it and drafts review comments labelled Must fix, Should fix or Nit, in plain English with a little dry sarcasm (or none, if you ask). On a pull request you reviewed before, it reviews only the new commits and checks whether your earlier comments were addressed. Shows the draft first and posts only after you say so, never approving or merging. GitHub and Azure DevOps. |
+| [`/jidoka-pr-watch`](skills/jidoka-pr-watch/SKILL.md) | Watches your own open pull requests on an interval: rebases away merge conflicts, fixes review comments that make sense, asks the reviewers to look again and replies to the rest. By default it also updates behind branches and continues stopped runs (a fresh agent works off their review Findings); you can turn either off. On request it squash-merges green pull requests and fixes failing CI the pull request caused. A pull request an unfinished run owns is left to that run, except that in Finish comments that need a code change become `review` Findings on it. Once the run is done, the chores go on, but such comments go to the run as Findings, or are reported as needing a new run when it has no mode, and it does not merge while one is waiting. GitHub and Azure DevOps; not Forgejo yet. |
+| [`/jidoka-pr-review`](skills/jidoka-pr-review/SKILL.md) | Reviews a colleague's pull request: finds the open ones (those waiting on you first), analyzes the change against the code around it and drafts review comments labelled Must fix, Should fix or Nit, in plain English with a little dry sarcasm (or none, if you ask). On a pull request you reviewed before, it reviews only the new commits and checks whether your earlier comments were addressed. Shows the draft first and posts only after you say so, never approving or merging. GitHub and Azure DevOps; not Forgejo yet. |
 | [`/jidoka-awesome-copilot`](skills/jidoka-awesome-copilot/SKILL.md) | Adds skills and instructions from [github/awesome-copilot](https://github.com/github/awesome-copilot) to a project, adapted to its layout, for Codex, Claude and Copilot. Also updates or removes them. |
 | [`/jidoka-run-report <run-id>`](skills/jidoka-run-report/SKILL.md) | Checks a run for Jidoka bugs and token waste and files an issue in the Jidoka repository after you approve it. |
 | [`/jidoka-code-review <ref>`](skills/jidoka-code-review/SKILL.md) | Reviews changes since a commit or branch against the project's standards and the originating spec. |
@@ -134,7 +134,7 @@ There is one data folder and one dashboard per user. The dashboard owns `runs.js
 | [Runs and the dashboard](docs/runs.md) | The dashboard, `jidoka run` commands, run context, continuing a run |
 | [Changes across repositories](docs/multi-repo.md) | Change groups: one spec, several runs and pull requests, prerequisites and milestones |
 | [Getting started with several repositories](docs/multi-repo-getting-started.md) | The knowledge repo and the two skills that guide a first cross-repo change |
-| [Pull requests and CI](docs/pull-requests.md) | `jidoka pr open`, `sync`, `wait` and `host` on GitHub (including GitHub Enterprise) and Azure Repos |
+| [Pull requests and CI](docs/pull-requests.md) | `jidoka pr open`, `sync`, `wait` and `host` on GitHub (including GitHub Enterprise) and Azure Repos, and basic Forgejo support |
 | [Token usage](docs/usage-tracking.md) | Token counts, estimated cost, pauses, request analysis |
 | [Model routing](docs/model-routing.md) | Choosing the model and effort per Stage |
 | [Checking readiness](docs/doctor.md) | What `jidoka doctor` checks |
@@ -147,9 +147,9 @@ This program will not transfer any information to other networked systems unless
 
 - The release installers download from GitHub Releases too.
 - `jidoka run begin` fetches the chosen base from the repository's configured Git remote. `jidoka pr open` and `jidoka pr sync` fetch or push to that remote as needed.
-- `jidoka pr open`, `jidoka pr sync`, `jidoka pr wait`, `jidoka run sync`, `jidoka run cleanup`, and the dashboard use `gh` or `az` to access the user's pull requests and CI on GitHub or Azure DevOps. The dashboard may refresh recorded pull request status while running. `jidoka doctor` checks the selected provider's CLI and authentication status.
+- `jidoka pr open`, `jidoka pr sync`, `jidoka pr wait`, `jidoka run sync`, `jidoka run cleanup`, and the dashboard use `gh`, `az` or `fj` to access the user's pull requests and CI on GitHub or Azure DevOps, and pull requests on Forgejo. The dashboard may refresh recorded pull request status while running. `jidoka doctor` checks the selected provider's CLI and authentication status.
 
-These services have their own privacy policies: [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) and [Microsoft (Azure DevOps)](https://privacy.microsoft.com/en-us/privacystatement). A configured Git remote may use another host with its own policy. Coding agents and tools invoked by them operate separately under their own policies and user configuration.
+These services have their own privacy policies: [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) and [Microsoft (Azure DevOps)](https://privacy.microsoft.com/en-us/privacystatement); a Forgejo server has the policy of whoever runs it. A configured Git remote may use another host with its own policy. Coding agents and tools invoked by them operate separately under their own policies and user configuration.
 
 ## Contributing
 

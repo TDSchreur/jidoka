@@ -81,7 +81,7 @@ Group inspection and Finish only read what the dashboard server stored; they nev
 - **In the background.** While the dashboard runs, it reads each run's pull request state about once a minute until the pull request is merged. Keep `jidoka dashboard` running to see states change.
 - **On demand.** `jidoka run sync <run-id>` (and `jidoka pr wait` when a pull request is no longer open) reads the host now, and the dashboard's Check PR button does the same. Use it right after you merge, when a dependency still reads `open`.
 
-Without the host's tool signed in (`gh`, or `az` with its `azure-devops` extension) the state stays `unknown`. See [Pull requests and CI](pull-requests.md).
+Without the host's tool signed in (`gh`, `az` with its `azure-devops` extension, or `fj` on Forgejo) the state stays `unknown`. See [Pull requests and CI](pull-requests.md).
 
 ## Cleanup and detached members
 
