@@ -212,6 +212,26 @@ fn an_unpushed_spec_is_refused() {
 }
 
 #[test]
+fn a_forgejo_origin_has_no_link_yet() {
+    for (remote, provider) in [
+        ("git@codeberg.org:acme/platform.git", None),
+        ("https://git.example.com/acme/platform.git", Some("forgejo")),
+    ] {
+        let base = tempfile::tempdir().unwrap();
+        let (checkout, knowledge) = knowledge_repo(base.path(), remote);
+        if let Some(provider) = provider {
+            git(&checkout, &["config", "jidoka.prProvider", provider]);
+        }
+        fs::write(checkout.join("changes").join("x.md"), "spec").unwrap();
+        let error = spec_link("changes/x.md", &knowledge, &TestGit::default()).unwrap_err();
+        assert!(
+            error.contains("not supported on Forgejo yet (ADR-0055)"),
+            "{remote}: {error}"
+        );
+    }
+}
+
+#[test]
 fn without_a_knowledge_repo_or_for_other_files_nothing_changes() {
     let base = tempfile::tempdir().unwrap();
     let other = base.path().join("spec.md");
@@ -248,6 +268,7 @@ impl Git for TrunkGit {
             ["symbolic-ref", ..] => {
                 Err("fatal: ref refs/remotes/origin/HEAD is not a symbolic ref".into())
             }
+            ["config", "--get", _] => Err("no such setting".into()),
             ["rev-parse", "--abbrev-ref", "HEAD"] => Ok("trunk".into()),
             ["log", ..] => Ok("abc".into()),
             ["ls-files" | "status" | "rev-parse" | "merge-base", ..] => Ok(String::new()),

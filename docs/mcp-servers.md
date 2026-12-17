@@ -1,6 +1,6 @@
 # MCP servers for GitHub and Azure DevOps
 
-An MCP server lets your coding agent read and change things on your Git host, such as pull requests, work items and builds. Jidoka does not need one: `jidoka pr open`, `sync` and `wait` use the `gh` and `az` commands. Add one only when you want the agent to look things up itself while it works.
+An MCP server lets your coding agent read and change things on your Git host, such as pull requests, work items and builds. Jidoka does not need one: `jidoka pr open`, `sync` and `wait` use the `gh`, `az` and `fj` commands. Add one only when you want the agent to look things up itself while it works.
 
 The repository's `.mcp.json` lists project-wide servers and has no credentials, so keep it that way. Add the servers below for yourself instead, in your user settings, so no token or organization name reaches a commit. Do the same for IDE servers such as RustRover or Rider: their port changes with every IDE session, so a committed entry fails with `ECONNREFUSED` whenever the IDE is closed.
 

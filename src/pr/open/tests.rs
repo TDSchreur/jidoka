@@ -301,6 +301,40 @@ fn a_run_that_records_its_pull_request_updates_only_that_one() {
 }
 
 #[test]
+fn a_recorded_forgejo_pull_request_gets_the_push_and_keeps_its_description() {
+    let project = Project::new();
+    let url = "https://codeberg.org/acme/platform/pulls/7";
+    let mut run = run_of(&project);
+    run.pr = Some(url.into());
+    let host = FakeHost::states(&[PrState::Open]).recording("develop", true);
+    let git = FakeGit {
+        remote_url: Some("https://codeberg.org/acme/platform.git".into()),
+    };
+    let opened = open(&run, &options(&project), &host, &git, &FakeApi::default()).unwrap();
+    assert_eq!((opened.pull_request.as_str(), opened.created), (url, false));
+    assert!(opened.description_kept);
+    assert_eq!(
+        project.remote_branch("feature"),
+        Some(opened.commit.clone())
+    );
+    assert_eq!(
+        host.calls(),
+        [
+            "find_open feature",
+            &format!("recorded {url}"),
+            "check_body"
+        ],
+        "the description is not replaced"
+    );
+    assert!(render(&opened, &run).starts_with("Pull request already open, branch pushed"));
+    let note = warnings(&opened);
+    assert!(
+        note.starts_with("Note: Forgejo pull request descriptions are not refreshed"),
+        "{note}"
+    );
+}
+
+#[test]
 fn a_recorded_pull_request_that_is_no_longer_open_stops_before_the_push() {
     for (state, listed) in [
         (PrState::Closed, None),

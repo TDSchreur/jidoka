@@ -685,7 +685,7 @@ pub(crate) fn remote_owner_repo(remote: &str) -> Option<(&str, &str)> {
 ///
 /// `None` for a remote that names no host, such as a local path. Every reader of a remote goes through here,
 /// so they all agree on what a remote looks like.
-fn split_remote(remote: &str) -> Option<(String, &str)> {
+pub(super) fn split_remote(remote: &str) -> Option<(String, &str)> {
     let (authority, path) = match remote
         .strip_prefix("https://")
         .or_else(|| remote.strip_prefix("http://"))
@@ -708,7 +708,7 @@ fn split_remote(remote: &str) -> Option<(String, &str)> {
 }
 
 /// The owner and repository of a remote's `owner/repo` path, with or without `.git` or a trailing slash.
-fn owner_repo(path: &str) -> Option<(&str, &str)> {
+pub(super) fn owner_repo(path: &str) -> Option<(&str, &str)> {
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     match path.split('/').collect::<Vec<_>>()[..] {

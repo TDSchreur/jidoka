@@ -19,7 +19,7 @@ This session watches the pull requests the user opened in the current repository
 
 ## Setup
 
-1. **Detect the host** with `jidoka pr host --json`: `provider` `github` means GitHub (including GitHub Enterprise); `azure` means Azure DevOps. Read the matching reference for the exact commands: [references/github.md](references/github.md) or [references/azure-devops.md](references/azure-devops.md). When the command fails, tell the user its message and stop.
+1. **Detect the host** with `jidoka pr host --json`: `provider` `github` means GitHub (including GitHub Enterprise); `azure` means Azure DevOps. Read the matching reference for the exact commands: [references/github.md](references/github.md) or [references/azure-devops.md](references/azure-devops.md). When the command fails, tell the user its message and stop. When `provider` is `forgejo`, tell the user in one line that this skill does not support Forgejo yet, and stop without scheduling anything.
 2. **Find the project's verification**: the build, lint and test commands its agent instructions (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`) or contributing guide name. If none are documented, use the obvious build and test commands for the stack and say in the report that they were inferred.
 3. **Pick the interval**: the one the user gave, otherwise 10 minutes.
 4. **Read the chores** (see "Chores that can be switched"). Update branches and continue stopped runs are on unless the user turned them off; merge and fix CI are off unless the user asked for them.

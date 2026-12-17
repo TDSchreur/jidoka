@@ -1,13 +1,17 @@
-//! Pull request host: reads, opens and watches pull requests on GitHub and Azure Repos.
+//! Pull request host: reads, opens and watches pull requests on GitHub and Azure Repos, and opens and reads them
+//! on Forgejo.
 //!
-//! GitHub is reached with `gh` and Azure Repos with `az`, behind one interface, so callers never ask which
-//! host a pull request lives on. It also works out which host a repository uses from its origin remote.
+//! GitHub is reached with `gh`, Azure Repos with `az` and Forgejo with `fj` (basic support only, ADR-0055),
+//! behind one interface, so callers never ask which host a pull request lives on. It also works out which host
+//! a repository uses from its origin remote.
 
 mod azure;
+mod forgejo;
 mod github;
 mod watch;
 
 pub(crate) use azure::AzureRepo;
+pub(crate) use forgejo::ForgejoRepo;
 pub(crate) use github::{GitHubRepo, remote_host, remote_owner_repo};
 
 use crate::{
@@ -46,6 +50,15 @@ pub(crate) trait Tools {
 
     /// Runs the Azure CLI with `args`.
     fn az(&self, args: &[&str]) -> Result<ToolOutput, ToolError>;
+
+    /// Runs forgejo-cli (`fj`) with `args`, in `dir` when given, so that it finds the repository from the git
+    /// remotes there.
+    fn fj(&self, dir: Option<&Path>, args: &[&str]) -> Result<ToolOutput, ToolError>;
+
+    /// Runs git with `args` in the current directory, for what a host's own tool cannot read, such as a Forgejo
+    /// pull request's head commit. Git reaches remotes only over HTTP(S) and ssh, and follows a redirect only on
+    /// the first request.
+    fn git(&self, args: &[&str]) -> Result<ToolOutput, ToolError>;
 }
 
 impl<T: Tools + ?Sized> Tools for &T {
@@ -56,12 +69,21 @@ impl<T: Tools + ?Sized> Tools for &T {
     fn az(&self, args: &[&str]) -> Result<ToolOutput, ToolError> {
         (**self).az(args)
     }
+
+    fn fj(&self, dir: Option<&Path>, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        (**self).fj(dir, args)
+    }
+
+    fn git(&self, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        (**self).git(args)
+    }
 }
 
-/// The real `gh` and `az`.
+/// The real `gh`, `az` and `fj`.
 pub(crate) struct RealTools;
 
-/// The hosts as the CLI and the dashboard reach them: through the real `gh` and `az`. The one place they are built.
+/// The hosts as the CLI and the dashboard reach them: through the real `gh`, `az` and `fj`. The one place they
+/// are built.
 pub(crate) fn real_hosts() -> Hosts<RealTools> {
     Hosts::new(RealTools)
 }
@@ -88,6 +110,57 @@ impl Tools for RealTools {
             .env("AZURE_EXTENSION_USE_DYNAMIC_INSTALL", "no");
         output(&mut command)
     }
+
+    fn fj(&self, dir: Option<&Path>, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        // `fj` is usually `fj.exe`; starting it by the path found on `PATH` also starts a Windows `.cmd` launcher.
+        run_fj(&crate::program::program_on_path("fj"), dir, args)
+    }
+
+    fn git(&self, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        output(&mut git_command(args))
+    }
+}
+
+/// git with `args`, limited the way `RealTools::git` runs it.
+fn git_command(args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    // Never ask for credentials: standard input is closed, so a prompt could only hang or fail. A remote
+    // named by a pull request's address is reached only over HTTP(S), or ssh where the user's `insteadOf`
+    // sends it, never through another transport; `GIT_ALLOW_PROTOCOL` overrides the settings. Only the first
+    // request may be redirected (git's default, kept even when the user's config says `true`), so an
+    // http-to-https or renamed-repository redirect still works.
+    command
+        .args([
+            "-c",
+            "credential.interactive=never",
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            "protocol.https.allow=always",
+            "-c",
+            "protocol.http.allow=always",
+            "-c",
+            "protocol.ssh.allow=always",
+            "-c",
+            "http.followRedirects=initial",
+        ])
+        .args(args)
+        .env("GIT_ALLOW_PROTOCOL", "http:https:ssh")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE");
+    command
+}
+
+/// Runs the `fj` at `program` with `args`, in `dir` when given.
+fn run_fj(program: &Path, dir: Option<&Path>, args: &[&str]) -> Result<ToolOutput, ToolError> {
+    let mut command = Command::new(program);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    command.args(args).env("NO_COLOR", "1");
+    output(&mut command)
 }
 
 fn output(command: &mut Command) -> Result<ToolOutput, ToolError> {
@@ -268,6 +341,18 @@ trait Adapter {
         url: &str,
     ) -> Result<RecordedPr, ToolProblem>;
 
+    /// Checks that the host's checks can be watched at all, so a refusal is not asked again like a failed
+    /// look. By default they can.
+    fn check_watch(&self) -> Result<(), ToolProblem> {
+        Ok(())
+    }
+
+    /// Why Jidoka reads no CI on this host at all, which is then the reason a run leaves Finish without it.
+    /// By default CI is read.
+    fn unsupported_ci(&self) -> Option<&'static str> {
+        None
+    }
+
     /// One consistent look at the pull request for a watch of its checks.
     fn snapshot(&self, tools: &dyn Tools, url: &str) -> Result<watch::Snapshot, ToolProblem>;
 
@@ -368,7 +453,35 @@ fn excerpt(log: &str) -> Option<String> {
     Some(tail[start..].to_string())
 }
 
-/// The real pull request host: picks the GitHub or the Azure Repos adapter from the pull request's URL,
+/// The adapter of the host `url` belongs to: Azure Repos for an Azure DevOps Services URL, GitHub (or GitHub
+/// Enterprise) for a `/pull/<number>` URL, Forgejo for a `/pulls/<number>` URL.
+fn url_adapter(url: &str) -> Result<&'static dyn Adapter, ToolProblem> {
+    // Only an absolute http(s) URL is handed to a tool, so a stored value can never become an option.
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(ToolProblem(format!(
+            "The pull request is not an http(s) URL: {}",
+            shown(url)
+        )));
+    }
+    if is_azure_pr_url(url) {
+        return Ok(&azure::Azure);
+    }
+    if github::pull_request(url).is_some() {
+        return Ok(&github::GitHub);
+    }
+    if forgejo::PullRequest::parse(url).is_some() {
+        return Ok(&forgejo::Forgejo);
+    }
+    Err(unsupported())
+}
+
+/// Why Jidoka cannot read CI for the pull request at `url`, when its host is one without CI support: Forgejo
+/// (ADR-0055). `None` for a host whose CI is watched, and for an address no host reads, which the watch refuses.
+pub(crate) fn unsupported_ci(url: &str) -> Option<&'static str> {
+    url_adapter(url).ok()?.unsupported_ci()
+}
+
+/// The real pull request host: picks the GitHub, Azure Repos or Forgejo adapter from the pull request's URL,
 /// and starts their tools through `tools`.
 pub(crate) struct Hosts<T> {
     tools: T,
@@ -379,30 +492,12 @@ impl<T: Tools> Hosts<T> {
         Self { tools }
     }
 
-    /// The adapter of the host `url` belongs to: Azure Repos for an Azure DevOps Services URL, GitHub (or
-    /// GitHub Enterprise) for a `/pull/<number>` URL.
-    fn adapter(url: &str) -> Result<&'static dyn Adapter, ToolProblem> {
-        // Only an absolute http(s) URL is handed to a tool, so a stored value can never become an option.
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
-            return Err(ToolProblem(format!(
-                "The pull request is not an http(s) URL: {}",
-                shown(url)
-            )));
-        }
-        if is_azure_pr_url(url) {
-            return Ok(&azure::Azure);
-        }
-        if github::pull_request(url).is_some() {
-            return Ok(&github::GitHub);
-        }
-        Err(unsupported())
-    }
-
     /// The adapter of the host origin belongs to.
     fn origin_adapter(origin: &Origin) -> Result<&'static dyn Adapter, ToolProblem> {
         match origin.host {
             Host::GitHub => Ok(&github::GitHub),
             Host::Azure(_) => Ok(&azure::Azure),
+            Host::Forgejo(_) => Ok(&forgejo::Forgejo),
             Host::Unknown => Err(unknown_origin()),
         }
     }
@@ -410,11 +505,11 @@ impl<T: Tools> Hosts<T> {
 
 impl<T: Tools> PrHost for Hosts<T> {
     fn state(&self, url: &str) -> Result<PrState, ToolProblem> {
-        Self::adapter(url)?.state(&self.tools, url)
+        url_adapter(url)?.state(&self.tools, url)
     }
 
     fn head(&self, url: &str) -> Result<Head, ToolProblem> {
-        let head = Self::adapter(url)?.head(&self.tools, url)?;
+        let head = url_adapter(url)?.head(&self.tools, url)?;
         if head.branch.is_empty() {
             return Err(ToolProblem(
                 "The host did not report the branch the pull request comes from.".into(),
@@ -433,7 +528,7 @@ impl<T: Tools> PrHost for Hosts<T> {
     }
 
     fn recorded(&self, origin: &Origin, url: &str) -> Result<RecordedPr, ToolProblem> {
-        let recorded = Self::adapter(url)?.recorded(&self.tools, origin, url)?;
+        let recorded = url_adapter(url)?.recorded(&self.tools, origin, url)?;
         if recorded.branch.is_empty() || recorded.base.is_empty() {
             return Err(ToolProblem(
                 "The host did not report the branches of the pull request.".into(),
@@ -470,13 +565,13 @@ impl<T: Tools> PrHost for Hosts<T> {
     fn reply_to_review_comment(&self, link: &str, reply: &str) -> Result<(), ToolProblem> {
         let link = CommentLink::parse(link).map_err(ToolProblem)?;
         let pull_request = canonical_pull_request(&link);
-        Self::adapter(&pull_request)?.reply(&self.tools, &pull_request, &link.comment, reply)
+        url_adapter(&pull_request)?.reply(&self.tools, &pull_request, &link.comment, reply)
     }
 
     fn resolve_review_comment(&self, link: &str) -> Result<(), ToolProblem> {
         let link = CommentLink::parse(link).map_err(ToolProblem)?;
         let pull_request = canonical_pull_request(&link);
-        Self::adapter(&pull_request)?.resolve(&self.tools, &pull_request, &link.comment)
+        url_adapter(&pull_request)?.resolve(&self.tools, &pull_request, &link.comment)
     }
 
     fn watch(
@@ -487,8 +582,10 @@ impl<T: Tools> PrHost for Hosts<T> {
         activity: &mut dyn FnMut(&str),
         progress: &mut dyn FnMut(&str),
     ) -> Result<Waited, ToolProblem> {
+        let adapter = url_adapter(url)?;
+        adapter.check_watch()?;
         let pr = watch::PullRequest {
-            adapter: Self::adapter(url)?,
+            adapter,
             tools: &self.tools,
             url,
         };
@@ -508,7 +605,7 @@ fn canonical_pull_request(link: &CommentLink) -> String {
 }
 
 fn unsupported() -> ToolProblem {
-    ToolProblem("Only GitHub and Azure Repos pull requests can be read.".into())
+    ToolProblem("Only GitHub, Azure Repos and Forgejo pull requests can be read.".into())
 }
 
 /// Whether `url` is an Azure DevOps Services pull request URL, in its canonical or legacy form.
@@ -524,6 +621,8 @@ fn is_azure_pr_url(url: &str) -> bool {
 pub(crate) enum Host {
     GitHub,
     Azure(AzureRepo),
+    /// codeberg.org, or a server chosen with `jidoka.prProvider forgejo` (ADR-0055).
+    Forgejo(ForgejoRepo),
     /// Neither the origin URL nor `jidoka.prProvider` names a supported host.
     Unknown,
 }
@@ -536,69 +635,82 @@ pub(crate) struct Origin {
 
 /// Works out the pull request host from origin and the `jidoka.prProvider` override.
 ///
-/// `git` answers a read-only git question in the repository, or `None` when git fails.
+/// `git` answers a read-only git question in the repository, or `None` when git fails. A codeberg.org origin
+/// is Forgejo without the override; `jidoka.forgejoUrl` gives a Forgejo server's web address when it differs
+/// from origin's host.
 ///
 /// # Errors
 ///
 /// Returns a problem that says what to fix when origin is missing, the override is unknown, an Azure
-/// override lacks its settings or does not match origin, or origin is not a valid Azure URL.
+/// override lacks its settings or does not match origin, origin is not a valid Azure URL, or a Forgejo origin
+/// names no repository or has an invalid `jidoka.forgejoUrl`.
 pub(crate) fn detect_host(git: &dyn Fn(&[&str]) -> Option<String>) -> Result<Origin, ToolProblem> {
     let remote = git(&["remote", "get-url", "origin"]).ok_or_else(|| {
         ToolProblem("Cannot identify the repository provider: origin is not configured.".into())
     })?;
-    let provider = git(&["config", "--get", "jidoka.prProvider"]);
-    let azure = match provider.as_deref() {
-        None => AzureRepo::from_remote(&remote)?,
-        Some("github") => None,
-        Some("azure") => {
-            let get = |key: &str| {
-                git(&["config", "--get", key]).ok_or_else(|| {
-                    ToolProblem(format!(
-                        "Set git config {key} for the Azure provider override."
-                    ))
-                })
-            };
-            let org = get("jidoka.azureOrganization")?;
-            let project = get("jidoka.azureProject")?;
-            let repo = get("jidoka.azureRepository")?;
-            let url = format!(
-                "https://dev.azure.com/{}/{}/_git/{}",
-                encode_segment(&org),
-                encode_segment(&project),
-                encode_segment(&repo)
-            );
-            let selected = AzureRepo::from_remote(&url)?;
-            match AzureRepo::from_remote(&remote)? {
-                Some(actual) if Some(&actual) != selected.as_ref() => {
-                    return Err(ToolProblem(
-                        "Azure provider configuration does not match origin.".into(),
-                    ));
-                }
-                None if get("jidoka.azureOrigin")? != remote => {
-                    return Err(ToolProblem(
-                        "Azure provider configuration does not match origin.".into(),
-                    ));
-                }
-                _ => {}
-            }
-            selected
-        }
+    let forgejo = || {
+        let server = git(&["config", "--get", "jidoka.forgejoUrl"]);
+        ForgejoRepo::from_remote(&remote, server.as_deref()).map(Host::Forgejo)
+    };
+    let host = match git(&["config", "--get", "jidoka.prProvider"]).as_deref() {
+        None => match AzureRepo::from_remote(&remote)? {
+            Some(repo) => Host::Azure(repo),
+            None if github::is_remote(&remote) => Host::GitHub,
+            None if forgejo::is_codeberg(&remote) => forgejo()?,
+            None => Host::Unknown,
+        },
+        Some("github") => Host::GitHub,
+        Some("azure") => azure_override(git, &remote)?.map_or(Host::Unknown, Host::Azure),
+        Some("forgejo") => forgejo()?,
         Some(_) => {
             return Err(ToolProblem(
-                "Unknown jidoka.prProvider; choose github or azure.".into(),
+                "Unknown jidoka.prProvider; choose github, azure or forgejo.".into(),
             ));
         }
-    };
-    let host = match azure {
-        Some(repo) => Host::Azure(repo),
-        None if provider.as_deref() == Some("github") || github::is_remote(&remote) => Host::GitHub,
-        None => Host::Unknown,
     };
     Ok(Origin { url: remote, host })
 }
 
+/// The Azure repository the `jidoka.azure*` settings name, checked against origin's `remote`.
+fn azure_override(
+    git: &dyn Fn(&[&str]) -> Option<String>,
+    remote: &str,
+) -> Result<Option<AzureRepo>, ToolProblem> {
+    let get = |key: &str| {
+        git(&["config", "--get", key]).ok_or_else(|| {
+            ToolProblem(format!(
+                "Set git config {key} for the Azure provider override."
+            ))
+        })
+    };
+    let org = get("jidoka.azureOrganization")?;
+    let project = get("jidoka.azureProject")?;
+    let repo = get("jidoka.azureRepository")?;
+    let url = format!(
+        "https://dev.azure.com/{}/{}/_git/{}",
+        encode_segment(&org),
+        encode_segment(&project),
+        encode_segment(&repo)
+    );
+    let selected = AzureRepo::from_remote(&url)?;
+    match AzureRepo::from_remote(remote)? {
+        Some(actual) if Some(&actual) != selected.as_ref() => {
+            return Err(ToolProblem(
+                "Azure provider configuration does not match origin.".into(),
+            ));
+        }
+        None if get("jidoka.azureOrigin")? != remote => {
+            return Err(ToolProblem(
+                "Azure provider configuration does not match origin.".into(),
+            ));
+        }
+        _ => {}
+    }
+    Ok(selected)
+}
+
 pub(crate) fn unknown_origin() -> ToolProblem {
-    ToolProblem("Cannot identify the repository provider from origin; set git config jidoka.prProvider github for a GitHub Enterprise repository.".into())
+    ToolProblem("Cannot identify the repository provider from origin; set git config jidoka.prProvider github for a GitHub Enterprise repository, or jidoka.prProvider forgejo for a Forgejo server.".into())
 }
 
 /// Checks, before anything is pushed, that pull requests can be opened from `origin`.
@@ -614,7 +726,7 @@ pub(crate) fn check_origin(
     git: &dyn Fn(&[&str]) -> Option<String>,
 ) -> Result<(), ToolProblem> {
     let selected = match &origin.host {
-        Host::GitHub => return Ok(()),
+        Host::GitHub | Host::Forgejo(_) => return Ok(()),
         Host::Unknown => return Err(unknown_origin()),
         Host::Azure(repo) => repo,
     };

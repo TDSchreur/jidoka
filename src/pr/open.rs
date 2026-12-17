@@ -4,7 +4,7 @@
 use crate::{
     git::{Git, first_line, is_ancestor, valid_branch_name},
     pr::host::{
-        NewPr, OpenPr, Origin, PrHost, ToolProblem, check_origin, detect_host, push_problem,
+        Host, NewPr, OpenPr, Origin, PrHost, ToolProblem, check_origin, detect_host, push_problem,
     },
     pr::state::PrState,
     pr::workspace::{PrReport, PrRun, RunReporter, UnansweredComment, Workspace, push_branch},
@@ -88,6 +88,8 @@ pub(crate) struct Opened {
     pub(crate) pull_request: String,
     /// Whether this call opened it; `false` when it was open already and its description was replaced.
     pub(crate) created: bool,
+    /// Whether the open pull request kept its description, as on Forgejo, where it is not refreshed (ADR-0055).
+    pub(crate) description_kept: bool,
     pub(crate) branch: String,
     pub(crate) base: String,
     /// The commit that was pushed.
@@ -195,7 +197,9 @@ pub(crate) fn open(
             },
         },
     };
-    if !created {
+    // Forgejo leaves the description of an open pull request as it is (ADR-0055); the note says so.
+    let description_kept = !created && matches!(origin.host, Host::Forgejo(_));
+    if !created && !description_kept {
         // An open pull request gets this description, so a pass after a Rework updates the one reviewers know.
         host.update_body(&origin, &found.url, &options.body_file)
             .map_err(|problem| {
@@ -214,6 +218,7 @@ pub(crate) fn open(
         Opened {
             pull_request: found.url,
             created,
+            description_kept,
             branch,
             base: found.base.unwrap_or(base),
             commit,
@@ -418,6 +423,8 @@ pub(crate) fn render(opened: &Opened, run: &PrRun) -> String {
         "{}: {}\n  Branch: {}\n  Base: {}\n  Pushed commit: {}\n",
         if opened.created {
             "Pull request opened"
+        } else if opened.description_kept {
+            "Pull request already open, branch pushed"
         } else {
             "Pull request already open, description updated"
         },
@@ -444,21 +451,22 @@ pub(crate) fn render(opened: &Opened, run: &PrRun) -> String {
     text
 }
 
-/// One warning line for each review comment that could not be answered, and one for those left for later.
+/// One warning line for each review comment that could not be answered, and one for those left for later, after
+/// a note when the description of an open pull request was kept.
 fn warnings(opened: &Opened) -> String {
-    let mut text: String = opened
-        .review_replies
-        .iter()
-        .filter_map(|reply| {
-            let error = reply.error.as_deref()?;
-            Some(format!(
-                "Warning: the review comment of {} ({}) was not answered: {} Run `jidoka pr open` again to retry.\n",
-                shown(&reply.finding),
-                shown(&reply.review_comment),
-                shown(error)
-            ))
-        })
-        .collect();
+    let mut text = String::new();
+    if opened.description_kept {
+        text.push_str("Note: Forgejo pull request descriptions are not refreshed (ADR-0055); the pull request keeps its description. Edit it on the server if it should change.\n");
+    }
+    text.extend(opened.review_replies.iter().filter_map(|reply| {
+        let error = reply.error.as_deref()?;
+        Some(format!(
+            "Warning: the review comment of {} ({}) was not answered: {} Run `jidoka pr open` again to retry.\n",
+            shown(&reply.finding),
+            shown(&reply.review_comment),
+            shown(error)
+        ))
+    }));
     if opened.review_replies_waiting > 0 {
         text.push_str(&format!(
             "Warning: {} more fixed review comments were not answered, since one `jidoka pr open` answers at most {MAX_ANSWERS_PER_UPDATE}. Run `jidoka pr open` again to answer them.\n",

@@ -81,6 +81,12 @@ impl CommentLink {
         if id(number).is_none() {
             return Err(unknown());
         }
+        // `/pulls/<number>` is a Forgejo pull request, whose comments Jidoka cannot answer.
+        if kind == "pulls" {
+            return Err(format!(
+                "Review comment {url:?} is on a Forgejo pull request; replying to and resolving review comments is not supported on Forgejo yet (ADR-0055), so record the Finding without --review-comment"
+            ));
+        }
         let comment = match (kind.as_str(), query, fragment) {
             ("pull", None, Some(fragment)) => github_comment(fragment),
             ("pullrequest", Some(query), None) => azure_comment(query),
@@ -198,5 +204,15 @@ mod tests {
         }
         let error = CommentLink::parse(PR).unwrap_err();
         assert!(error.contains("#pullrequestreview-<id>"), "{error}");
+    }
+
+    #[test]
+    fn refuses_a_forgejo_comment_as_not_supported() {
+        let error =
+            CommentLink::parse("https://codeberg.org/o/r/pulls/7#issuecomment-12").unwrap_err();
+        assert!(
+            error.contains("not supported on Forgejo yet (ADR-0055)"),
+            "{error}"
+        );
     }
 }

@@ -6,7 +6,7 @@ See [Network and privacy](../README.md#network-and-privacy).
 
 ## Requirements
 
-You need Linux x86-64 or Windows x86-64, `git`, and a supported coding agent (Codex, Claude Code, or GitHub Copilot). To open pull requests and watch CI, the workflows need the `gh` CLI on GitHub, or the Azure CLI (`az`) with its `azure-devops` extension on Azure Repos. Building from source also needs a Rust toolchain with Cargo.
+You need Linux x86-64 or Windows x86-64, `git`, and a supported coding agent (Codex, Claude Code, or GitHub Copilot). To open pull requests and watch CI, the workflows need the `gh` CLI on GitHub, or the Azure CLI (`az`) with its `azure-devops` extension on Azure Repos. On Forgejo they need [forgejo-cli](https://codeberg.org/forgejo-contrib/forgejo-cli#installation) (`fj`), signed in with `fj -H <host> auth login`; Forgejo has no CI watch ([Pull requests and CI](pull-requests.md)). Building from source also needs a Rust toolchain with Cargo.
 
 ## Install a release
 
