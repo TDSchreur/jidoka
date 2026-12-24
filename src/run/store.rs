@@ -746,7 +746,11 @@ impl RunStore {
     pub(crate) fn set_usage(&self, id: &str, usage: Usage) -> io::Result<()> {
         self.collect(id, |run| {
             if let Some(routing) = &run.model_routing {
-                for row in &usage.rows {
+                for row in usage
+                    .rows
+                    .iter()
+                    .filter(|row| routing.counts_model_usage(&row.model))
+                {
                     let completed = run.status == RunStatus::Done
                         || run.timeline.windows(2).any(|marks| {
                             marks[0].stage == row.stage && marks[1].stage != row.stage

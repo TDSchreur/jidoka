@@ -82,7 +82,16 @@ fn check_text(name: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The model id Codex logs for automatic approval reviews.
+const CODEX_GUARDIAN_MODEL: &str = "codex-auto-review";
+
 impl ModelRouting {
+    /// Whether usage of this model can appear in the model routing comparison.
+    pub(crate) fn counts_model_usage(&self, model: &str) -> bool {
+        // Guardian reviews are automatic even when logged inside a subagent session.
+        self.agent != Agent::Codex || !model.eq_ignore_ascii_case(CODEX_GUARDIAN_MODEL)
+    }
+
     /// The model for `stage`: this run's override if it has one, otherwise the policy's choice.
     pub(crate) fn choice_for(&self, stage: Stage) -> Option<&ModelChoice> {
         self.overrides

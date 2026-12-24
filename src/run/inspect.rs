@@ -240,7 +240,11 @@ fn observed_text(
     }
     // Models in the order they first appear.
     let mut seen: Vec<Seen> = Vec::new();
-    for row in usage.rows.iter().filter(|row| row.stage == stage) {
+    for row in usage
+        .rows
+        .iter()
+        .filter(|row| row.stage == stage && routing.counts_model_usage(&row.model))
+    {
         let subagents = !row.subagents.is_empty();
         let efforts = row.efforts.iter().map(String::as_str);
         match seen.iter_mut().find(|s| s.model == row.model) {
@@ -1031,6 +1035,222 @@ mod tests {
             .find(|row| row.stage == stage && row.model == model)
             .unwrap();
         row.efforts = efforts.iter().map(ToString::to_string).collect();
+    }
+
+    fn inspect_json(run: Run) -> serde_json::Value {
+        use crate::cli::Command;
+        let options = (run.id.clone(), true);
+        let output = InspectCommand::render(
+            &options,
+            Inspected {
+                run,
+                agent: AgentLiveness::Unknown,
+                plan: String::new(),
+                group: None,
+            },
+        )
+        .unwrap();
+        serde_json::from_str(&output.stdout).unwrap()
+    }
+
+    fn write_codex_guardian_rollout(rollouts: &std::path::Path, start: u64) {
+        use serde_json::json;
+        use std::fs;
+
+        fs::create_dir_all(rollouts).unwrap();
+        let session = json!({"type": "session_meta", "timestamp": timestamps::iso(start),
+            "payload": {"id": "sub-a", "session_id": "cdx1", "thread_source": "subagent",
+                "source": {"subagent": {"thread_spawn": {"parent_thread_id": "cdx1"}}}}});
+        let mut lines = vec![session.to_string()];
+        for (offset, model, input) in [
+            (10, "gpt-6.2-sol", 10),
+            (20, "codex-auto-review", 25),
+            (30, "gpt-6.2-sol", 10),
+            (40, "codex-auto-review", 25),
+            (50, "gpt-6.2-astra", 10),
+        ] {
+            let at = timestamps::iso(start + offset * 1000);
+            let id = offset.to_string();
+            lines.push(
+                json!({"type": "turn_context", "timestamp": at, "payload":
+                {"turn_id": id, "model": model, "effort": "medium"}})
+                .to_string(),
+            );
+            if model == "codex-auto-review" {
+                lines.push(
+                    json!({"type": "event_msg", "timestamp": at, "payload":
+                    {"type": "raw_response_completed", "response_id": id, "guardian":
+                        {"model": model, "usage": {"input_tokens": input, "output_tokens": 5}}}})
+                    .to_string(),
+                );
+            }
+            lines.push(json!({"type": "token_usage_record", "timestamp": at, "payload":
+                {"turn_id": id, "response_id": id, "usage": {"input_tokens": input, "output_tokens": 5}}}).to_string());
+        }
+        fs::write(
+            rollouts.join("rollout-2026-11-05T10-00-00-sub-a.jsonl"),
+            lines.join("\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn codex_guardian_usage_stays_in_stats_without_creating_routing_warnings() {
+        use crate::run::RunStore;
+        use crate::usage::{agent_logs::Roots, collection::collect, stats::render_run};
+        use serde_json::json;
+        use std::{
+            fs,
+            time::{Duration, Instant},
+        };
+
+        // 2026-11-05T10:00:00Z, also the run's creation time.
+        const START: u64 = 1_793_872_800_000;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("runs.json");
+        let rollouts = dir.path().join("codex/sessions/2026/11/05");
+        write_codex_guardian_rollout(&rollouts, START);
+        let run: Run = serde_json::from_value(json!({
+            "id": "1793872800000000001", "title": "Guardian fixture", "gates": [],
+            "project": "/p", "stage": "build", "status": "done", "rework": 1,
+            "sessions": ["cdx1"], "finished_at": START + 60_000,
+            "timeline": [{"at": START, "stage": "define"}, {"at": START + 25_000, "stage": "build"}],
+            "model_routing": {"agent": "codex", "stages": {
+                "define": {"model": "gpt-6.2-sol", "effort": "medium"},
+                "build": {"model": "gpt-6.2-sol", "effort": "high"}
+            }}
+        })).unwrap();
+        fs::write(&data, serde_json::to_string(&[&run]).unwrap()).unwrap();
+
+        let roots = Roots::from_homes(|agent| dir.path().join(agent.name()));
+        let usage = collect(
+            &run,
+            std::slice::from_ref(&run),
+            &roots,
+            START + 60_000,
+            Instant::now() + Duration::from_secs(30),
+        );
+        assert_eq!(usage.status, UsageStatus::Tracked, "{usage:?}");
+        assert_eq!(usage.fresh(), Some(105), "three workers and two reviews");
+        let store = RunStore::open(&data).unwrap();
+        store.set_usage(&run.id, usage).unwrap();
+        let reloaded = RunStore::open(&data)
+            .unwrap()
+            .get(&run.id)
+            .unwrap()
+            .unwrap();
+        let stats = render_run(&reloaded);
+        assert!(stats.contains("codex-auto-review"), "{stats}");
+        assert!(stats.contains("Total fresh tokens: 105"), "{stats}");
+
+        let json = inspect_json(reloaded);
+        let define = &json["routing_verdicts"][0];
+        let build = &json["routing_verdicts"][1];
+        assert_eq!(define["mismatch"], false);
+        assert!(
+            define["observed"]
+                .as_str()
+                .unwrap()
+                .ends_with("matches the request"),
+            "{define}"
+        );
+        assert_eq!(build["mismatch"], true);
+        assert!(
+            build["observed"]
+                .as_str()
+                .unwrap()
+                .ends_with("MISMATCH: unrelated subagent model gpt-6.2-astra observed"),
+            "{build}"
+        );
+        assert!(
+            !json["routing_verdicts"]
+                .to_string()
+                .contains("codex-auto-review")
+        );
+        let reports = json["run_reports"].as_array().unwrap();
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert_eq!(reports[0]["kind"], "activity");
+        assert_eq!(
+            reports[0]["text"],
+            "Model routing warning: build subagent usage recorded model gpt-6.2-astra while gpt-6.2-sol was assigned"
+        );
+    }
+
+    #[test]
+    fn stored_codex_guardian_usage_is_not_evidence_for_model_or_effort() {
+        let cases = [
+            (
+                "codex",
+                "tracked",
+                "gpt-6.2-sol",
+                false,
+                false,
+                "matches the request (kept on the coordinator)",
+            ),
+            (
+                "codex",
+                "tracked",
+                "gpt-6.2-sol",
+                true,
+                true,
+                "MISMATCH: unrelated subagent model gpt-6.2-astra observed",
+            ),
+            (
+                "codex",
+                "tracked",
+                "codex",
+                true,
+                false,
+                "MISMATCH: effort high was requested, observed low",
+            ),
+            (
+                "codex",
+                "partial",
+                "codex",
+                true,
+                false,
+                "effort high not observed, only low (usage is partial, so it may be missing)",
+            ),
+            (
+                "copilot",
+                "tracked",
+                "gpt-6.2-sol",
+                true,
+                false,
+                "MISMATCH: unrelated subagent model codex-auto-review observed",
+            ),
+        ];
+        for (agent, status, requested, delegated, add_unrelated, expected) in cases {
+            let mut rows = vec![
+                ("build", "gpt-6.2-sol-codex", delegated),
+                ("build", "codex-auto-review", true),
+            ];
+            if add_unrelated {
+                rows.push(("build", "gpt-6.2-astra", true));
+            }
+            let mut run = with_usage(status, &rows);
+            run.model_routing = serde_json::from_value(serde_json::json!({
+                "agent": agent, "stages": {"build": {"model": requested, "effort": "high"}}
+            }))
+            .unwrap();
+            let worker_effort = if requested == "codex" { "low" } else { "high" };
+            set_efforts(
+                &mut run,
+                Stage::Build,
+                "gpt-6.2-sol-codex",
+                &[worker_effort],
+            );
+            set_efforts(&mut run, Stage::Build, "codex-auto-review", &["high"]);
+            let json = inspect_json(run);
+            let entry = &json["routing_verdicts"][0];
+            assert_eq!(entry["mismatch"], expected.starts_with("MISMATCH:"));
+            let observed = entry["observed"].as_str().unwrap();
+            assert!(observed.ends_with(expected), "{observed}");
+            if agent == "codex" {
+                assert!(!observed.contains("codex-auto-review"), "{observed}");
+            }
+            assert_eq!(json["usage"]["rows"][1]["model"], "codex-auto-review");
+        }
     }
 
     #[test]
