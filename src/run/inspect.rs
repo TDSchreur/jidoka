@@ -1165,7 +1165,9 @@ mod tests {
         assert!(
             !json["routing_verdicts"]
                 .to_string()
-                .contains("codex-auto-review")
+                .contains("codex-auto-review"),
+            "routing verdicts included the guardian model: {}",
+            json["routing_verdicts"]
         );
         let reports = json["run_reports"].as_array().unwrap();
         assert_eq!(reports.len(), 1, "{reports:?}");
