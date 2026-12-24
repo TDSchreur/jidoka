@@ -88,6 +88,8 @@ Copilot CLI is routed through the `task` tool's `model` and `reasoning_effort` o
 
 After a routed Stage finishes, usage collection records a non-blocking activity report for each observed model whose subagent usage differs from its assigned model. Coordinator-only usage never warns, because the coordinating session keeps its own model. `jidoka run inspect` shows these warnings and `--json` includes them in `run_reports`. Missing or disabled usage produces no warning.
 
+Codex automatic approval reviews (`codex-auto-review`) count toward token usage and remain visible in `jidoka run stats` and the usage rows. The model routing comparison excludes these reviews for both new and stored usage. Activity reports already saved to a run can still contain the earlier warnings.
+
 ## Complex work and CI repairs
 
 An agent entry may contain an optional `complex` map with `define` and/or `build` model choices in the same format as `stages`. `run next` displays the applicable option; choose it with the existing `--model-routing` override and record the reason in `--activity` and the stage summary. Overrides replace the complete set, so repeat all overrides to retain them. Normal policy defaults remain unchanged.
