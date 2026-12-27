@@ -56,10 +56,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
-        with:
-          toolchain: stable
-          components: rustfmt, clippy
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Report Rust version
+        run: rustc --version
       # Restores the compiled dependencies. The key covers the OS, the Rust version and the Cargo manifests
       # including Cargo.lock, so a changed dependency or compiler starts a fresh cache, and the checks below
       # still run in full. Only runs on develop save a cache; pull requests read it but never write one.

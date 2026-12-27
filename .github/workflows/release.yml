@@ -29,9 +29,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
-        with:
-          toolchain: stable
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Report Rust version
+        run: rustc --version
       - run: cargo test --locked
       - name: Build Linux release
         if: runner.os != 'Windows'
@@ -79,6 +80,10 @@ jobs:
           pattern: jidoka-*
           merge-multiple: true
           path: dist
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Report Rust version
+        run: rustc --version
       - name: Read release version
         id: version
         run: echo "tag=v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "jidoka") | .version')" >> "$GITHUB_OUTPUT"
