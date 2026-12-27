@@ -359,10 +359,10 @@ fn windows_lint_check(root: &Path, machine: &Machine) -> Option<Check> {
     if cfg!(windows) || !root.join("Cargo.toml").is_file() {
         return None;
     }
-    let Some(targets) = (machine.rustup_targets)(&machine.path, &machine.home) else {
+    let Some(targets) = (machine.rustup_targets)(&machine.path, root) else {
         return Some(Check::skipped(
             "windows-lint",
-            "rustup is not available, so Windows targets were not checked",
+            "rustup is not available or the project's toolchain is not installed, so Windows targets were not checked",
         ));
     };
     Some(if targets.lines().any(|t| t.contains("-pc-windows-")) {
@@ -371,7 +371,7 @@ fn windows_lint_check(root: &Path, machine: &Machine) -> Option<Check> {
         Check::warning(
             "windows-lint",
             "no Windows target is installed, so Windows-only code is not linted locally",
-            "Run `rustup target add x86_64-pc-windows-gnu` so the project's verification can lint Windows-only code.",
+            "Run `rustup target add x86_64-pc-windows-gnu` in the project folder so the project's verification can lint Windows-only code.",
         )
     })
 }
@@ -629,15 +629,15 @@ fn agent_version(program: &Path) -> Option<String> {
 }
 
 /// Asks rustup which targets are installed, looking for it on `path`. Read-only.
-/// It runs outside the project, in `home`, with auto-install off, so a `rust-toolchain.toml` cannot make it download.
-fn rustup_targets(path: &OsString, home: &Path) -> Option<String> {
+/// It runs in the project, so a `rust-toolchain.toml` picks the toolchain; auto-install is off, so it cannot make rustup download.
+fn rustup_targets(path: &OsString, project: &Path) -> Option<String> {
     let program = find_program("rustup", path)?;
     if !program.is_absolute() {
         return None;
     }
     let output = Command::new(program)
         .args(["target", "list", "--installed"])
-        .current_dir(home)
+        .current_dir(project)
         .env("RUSTUP_AUTO_INSTALL", "0")
         .output()
         .ok()?;

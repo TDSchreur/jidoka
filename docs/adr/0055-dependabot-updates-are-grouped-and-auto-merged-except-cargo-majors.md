@@ -6,7 +6,9 @@ status: accepted
 
 Dependabot ([`.github/dependabot.yml`](../../.github/dependabot.yml)) opened one pull request per dependency, and every one needed a manual merge. We decided to group and to auto-merge. Each weekly run opens one pull request for all GitHub Actions updates and one for all Cargo minor and patch updates; each Cargo major arrives as its own pull request, and the [`Dependabot auto-merge`](../../.github/workflows/dependabot-auto-merge.yml) workflow enables squash auto-merge on a Dependabot pull request to `develop` when the ecosystem is `github_actions`, or `cargo` and the highest update type in the group is `version-update:semver-minor` or `version-update:semver-patch`. The gate is an allow-list, so an update that Dependabot cannot classify is not merged. Cargo majors stay for a human. Auto-merge still waits for the required `ci-ok` check, so a failing update is never merged.
 
-Both ecosystems use a `cooldown` of `default-days: 5`. A release is skipped until it is five days old, long enough for most yanked or hijacked releases to be found and pulled, and short enough that updates are not stale. Five days covers a weekend plus a working day. Security updates are not delayed by cooldown.
+Updates to the toolchain pinned in [`rust-toolchain.toml`](../../rust-toolchain.toml) (ecosystem `rust-toolchain`) arrive the same way, but are never auto-merged: the allow-list does not include them. A new compiler can bring new Clippy errors, and it is the compiler that builds the releases, so a human decides when to move to it.
+
+All three ecosystems use a `cooldown` of `default-days: 5`. A release is skipped until it is five days old, long enough for most yanked or hijacked releases to be found and pulled, and short enough that updates are not stale. Five days covers a weekend plus a working day. Security updates are not delayed by cooldown.
 
 The workflow runs on `pull_request`, not `pull_request_target`, only for `dependabot[bot]`, with no permissions at the top and `contents: write` and `pull-requests: write` on the one job. Its actions are pinned to commit SHAs.
 

@@ -21,3 +21,10 @@ updates:
       cargo:
         patterns: ["*"]
         update-types: [minor, patch]
+  - package-ecosystem: rust-toolchain
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 5

@@ -452,6 +452,32 @@ fn the_text_report_shows_status_and_fix_per_line() {
     assert!(text.contains("Ready"));
 }
 
+// The check does not run on Windows.
+#[cfg(not(windows))]
+#[test]
+fn windows_lint_asks_rustup_about_the_project_root() {
+    let world = World::ready();
+    let root = world.project.path();
+    fs::write(root.join("Cargo.toml"), "").unwrap();
+    let subfolder = root.join("src");
+    fs::create_dir(&subfolder).unwrap();
+    let asked = std::cell::RefCell::new(None);
+    let machine = Machine {
+        home: world.home.path().into(),
+        path: world.bin.path().into(),
+        var: &|_| None,
+        version: &|_| None,
+        rustup_targets: &|_, folder| {
+            asked.replace(Some(folder.to_path_buf()));
+            None
+        },
+        git: &TestGit::default(),
+    };
+    diagnose(&subfolder, None, &machine);
+    let asked = asked.into_inner().expect("rustup was not asked");
+    assert_eq!(asked.canonicalize().unwrap(), root.canonicalize().unwrap());
+}
+
 #[test]
 fn creating_the_policy_covers_every_agent_unless_one_is_named() {
     let error = |args: &[&str]| parse_args(args).unwrap_err();

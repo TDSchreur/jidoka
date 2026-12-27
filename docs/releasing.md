@@ -12,7 +12,7 @@ An explicit `patch`, `minor` or exact version request holds through resyncs and 
 
 Do not publish manually or push tags as a substitute for the release workflow. The installers need all release assets. A public one-line installer also requires the repository and release to be accessible to its users.
 
-The release workflow uses the Rust version pinned in [rust-toolchain.toml](../rust-toolchain.toml), shared with local verification and CI.
+The release workflow uses the Rust version pinned in [rust-toolchain.toml](../rust-toolchain.toml), shared with local verification and CI. Dependabot proposes updates to it, which are merged by hand ([ADR-0055](adr/0055-dependabot-updates-are-grouped-and-auto-merged-except-cargo-majors.md)).
 
 ## Branch protection
 
