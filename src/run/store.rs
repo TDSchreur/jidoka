@@ -898,6 +898,13 @@ impl RunStore {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PrResult {
+    Accepted { changed: bool },
+    Discarded,
+    Missing,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1225,11 +1232,4 @@ mod tests {
         );
         assert!(run.sessions.contains(&"agent-session-1".to_string()));
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PrResult {
-    Accepted { changed: bool },
-    Discarded,
-    Missing,
 }
