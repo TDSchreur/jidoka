@@ -1915,6 +1915,10 @@ fn only_subagent_usage_on_another_model_warns_when_a_routed_stage_is_done() {
     };
     store.set_usage(&id, usage(false)).unwrap();
     assert!(store.get(&id).unwrap().unwrap().run_reports.is_empty());
+    let mut carried = usage(true);
+    carried.rows[0].carried_over = carried.rows[0].subagents;
+    store.set_usage(&id, carried).unwrap();
+    assert!(store.get(&id).unwrap().unwrap().run_reports.is_empty());
     store.set_usage(&id, usage(true)).unwrap();
     let reports = store.get(&id).unwrap().unwrap().run_reports;
     assert_eq!(reports.len(), 1);

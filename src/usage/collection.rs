@@ -103,6 +103,7 @@ fn token_rows(target: &Run, attribution: &Attribution) -> (Vec<UsageRow>, Tokens
                 rework,
                 tokens: Tokens::default(),
                 subagents: Tokens::default(),
+                carried_over: Tokens::default(),
                 long_context: Tokens::default(),
                 efforts: BTreeSet::new(),
             });
@@ -114,6 +115,9 @@ fn token_rows(target: &Run, attribution: &Attribution) -> (Vec<UsageRow>, Tokens
         row.tokens.add(&entry.tokens);
         if entry.subagent {
             row.subagents.add(&entry.tokens);
+            if mark_at(target, entry.work_start).is_some_and(|start| start.stage != mark.stage) {
+                row.carried_over.add(&entry.tokens);
+            }
         }
         let request_input = [
             entry.tokens.input,
