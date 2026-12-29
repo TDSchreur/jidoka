@@ -564,15 +564,14 @@ fn response_item(
 }
 
 /// The pause markers and the moments of activity in a coordinator rollout; only timestamps are kept. A
-/// compaction is a `compacted` line or the legacy `context_compacted` event. A usage limit is inferred: the
-/// limit error is not persisted, so a `token_count` event whose `rate_limits` show the primary or secondary
-/// window at 100% or more counts as one. User and assistant `response_item` messages and the `user_message` and
-/// `agent_message` events are activity.
+/// compaction is a `compacted` line or the legacy `context_compacted` event. A usage limit is a
+/// `task_complete` event with the error `usage_limit_exceeded`. User and assistant `response_item` messages and
+/// the `user_message` and `agent_message` events are activity.
 fn codex_pauses(text: &str, parsed: &mut Markers) {
     for line in text.lines().filter(|line| {
         line.contains("\"compacted\"")
             || line.contains("\"context_compacted\"")
-            || line.contains("\"token_count\"")
+            || line.contains("\"usage_limit_exceeded\"")
             || line.contains("\"message\"")
             || line.contains("\"user_message\"")
             || line.contains("\"agent_message\"")
@@ -588,15 +587,8 @@ fn codex_pauses(text: &str, parsed: &mut Markers) {
             (Some("compacted"), _) | (Some("event_msg"), Some("context_compacted")) => {
                 parsed.pauses.push((PauseKind::Compaction, ts));
             }
-            (Some("event_msg"), Some("token_count")) => {
-                let full = ["primary", "secondary"].iter().any(|window| {
-                    payload["rate_limits"][window]["used_percent"]
-                        .as_f64()
-                        .is_some_and(|used| used >= 100.0)
-                });
-                if full {
-                    parsed.pauses.push((PauseKind::UsageLimit, ts));
-                }
+            (Some("event_msg"), Some("task_complete")) if codex_hit_usage_limit(payload) => {
+                parsed.pauses.push((PauseKind::UsageLimit, ts));
             }
             (Some("response_item"), Some("message"))
                 if matches!(payload["role"].as_str(), Some("user" | "assistant")) =>
