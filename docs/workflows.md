@@ -117,7 +117,7 @@ Jidoka installs the same skills for Claude Code, Codex and GitHub Copilot, but t
 | Unavailable model | Not applicable | Not checked | Silently runs on the session's model |
 | `jidoka doctor` model checks | Version and routed models and efforts | Skipped | Policy checks only; account access not checked |
 | Usage logs | Read | Read | Read (`events.jsonl`) |
-| Pause detection (usage limit, compaction) | Yes | No | No |
+| Pause detection (usage limit, compaction) | Yes | Yes | Yes |
 | Installed stage agents and read-only reviewers | No | No | No |
 
 The last row is a difference from the [old project](https://github.com/TDSchreur/tds-factory), which installed them for every agent. See the [functionality comparison](reports/old-project-functionality-comparison.md).

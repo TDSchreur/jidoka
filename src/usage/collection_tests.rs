@@ -915,6 +915,13 @@ fn codex_limit_line(ts: &str, error: &str) -> String {
     .to_string()
 }
 
+/// A Copilot `session.error` of the given type.
+fn copilot_error_line(ts: &str, error_type: &str) -> String {
+    json!({"type":"session.error", "timestamp":ts,
+        "data":{"errorType":error_type, "errorCode":"SECRET", "message":"SECRET", "statusCode":402}})
+    .to_string()
+}
+
 /// A run from second 0 whose Claude session `S1` names it, with the given extra log lines.
 fn pause_world(lines: Vec<String>) -> (World, Run) {
     let world = World::new();
@@ -1058,6 +1065,45 @@ fn copilot_compaction_is_a_pause_that_ends_at_the_next_message_of_the_session() 
     world.write("copilot/session-state/c1/events.jsonl", &lines);
     let usage = world.collect(&target, std::slice::from_ref(&target));
     assert_eq!(usage.pauses[0].resumed_at, Some(at(20)));
+}
+
+#[test]
+fn copilot_quota_and_rate_limit_errors_are_usage_limit_pauses() {
+    let world = World::new();
+    let target = run(RUN_A, &[(0, "build", None, None)], None, &["c1"]);
+    let message = |seconds: u64| {
+        json!({"type":"user.message", "timestamp":iso(seconds), "data":{"content":"Continue"}})
+            .to_string()
+    };
+    let mut subagent: serde_json::Value =
+        serde_json::from_str(&copilot_error_line(&iso(6), "quota")).unwrap();
+    subagent["agentId"] = json!("sub");
+    let mut lines = vec![
+        copilot_error_line(&iso(5), "authentication"),
+        subagent.to_string(),
+        copilot_error_line(&iso(10), "quota"),
+        message(15),
+        copilot_error_line(&iso(20), "rate_limit"),
+    ];
+    let pauses = |lines: &[String]| {
+        world.write("copilot/session-state/c1/events.jsonl", lines);
+        world
+            .collect(&target, std::slice::from_ref(&target))
+            .pauses
+            .iter()
+            .map(|p| (p.kind, p.at, p.resumed_at))
+            .collect::<Vec<_>>()
+    };
+    let first = (PauseKind::UsageLimit, at(10), Some(at(15)));
+    assert_eq!(
+        pauses(&lines),
+        [first, (PauseKind::UsageLimit, at(20), None)]
+    );
+    lines.push(message(50));
+    assert_eq!(
+        pauses(&lines),
+        [first, (PauseKind::UsageLimit, at(20), Some(at(50)))]
+    );
 }
 
 #[test]
@@ -1547,6 +1593,53 @@ mod auto_block {
         assert_eq!(
             resumed.usage.unwrap().pauses[0].resumed_at,
             Some(f.began + 3_600_000)
+        );
+    }
+
+    #[test]
+    fn a_copilot_usage_limit_replaces_the_stopped_reason_until_the_next_message() {
+        let f = Fixture::new();
+        let ts = |ms: u64| timestamps::iso(f.began + ms);
+        let claim = json!({"type":"assistant.message", "timestamp":ts(0), "data":{"apiCallId":"m",
+            "content":"", "toolRequests":[{"toolCallId":"t", "name":"bash",
+            "arguments":{"command": format!("jidoka run update {}", f.id)}}]}})
+        .to_string();
+        let mut lines = vec![claim];
+        let mut collect = |new: &[String]| {
+            lines.extend_from_slice(new);
+            f.world
+                .write("copilot/session-state/c1/events.jsonl", &lines);
+            collect_and_store(&f.store, &f.id, &f.settings).unwrap();
+            f.run()
+        };
+        let answer = |ms: u64| {
+            json!({"type":"assistant.message", "timestamp":ts(ms),
+                "data":{"content":"Partial answer", "toolRequests":[]}})
+            .to_string()
+        };
+        let turn_end = |ms: u64| {
+            json!({"type":"assistant.turn_end", "timestamp":ts(ms), "data":{}}).to_string()
+        };
+
+        let limited = collect(&[
+            answer(1_000),
+            turn_end(2_000),
+            copilot_error_line(&ts(3_000), "quota"),
+        ]);
+        assert_eq!(limited.status, RunStatus::Blocked);
+        assert_eq!(
+            limited.blocking_reason.as_deref(),
+            Some("Usage limit reached")
+        );
+
+        let message =
+            json!({"type":"user.message", "timestamp":ts(4_000), "data":{"content":"Continue"}})
+                .to_string();
+        let resumed = collect(&[message]);
+        assert_eq!(resumed.status, RunStatus::Running);
+        assert_eq!(
+            resumed.usage.unwrap().pauses[0].resumed_at,
+            Some(f.began + 4_000)
         );
     }
 
