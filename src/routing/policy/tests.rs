@@ -148,7 +148,7 @@ fn a_disabled_entry_routes_nothing_and_is_not_checked() {
 
 const COPILOT: &str = r#"{"agents":{"copilot":{"stages":{
     "check":{"model":"claude-opus-4.8","effort":"xhigh"},
-    "finish":{"model":"claude-haiku-4.5"}}}}}"#;
+    "finish":{"model":"claude-haiku-5.5"}}}}}"#;
 
 #[test]
 fn a_copilot_run_records_the_copilot_entry_and_not_another_agents() {

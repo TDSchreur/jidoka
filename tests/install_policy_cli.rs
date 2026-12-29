@@ -52,7 +52,7 @@ fn install_replaces_the_policy_with_defaults_for_all_agents() {
             &[
                 ("define", "claude-sonnet-5.5", "medium"),
                 ("build", "claude-sonnet-5.5", "medium"),
-                ("finish", "claude-haiku-4.5", "low"),
+                ("finish", "claude-haiku-5.5", "low"),
             ],
         ),
     ];
