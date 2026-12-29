@@ -1998,14 +1998,16 @@ fn a_later_collection_withdraws_only_the_warnings_its_usage_no_longer_supports()
     let corrected = [first[0].clone(), first[2].clone()];
     assert_eq!(reports(&store), corrected);
 
-    // A changed override neither rewrites the warning nor adds a second one.
+    // A changed override neither rewrites, repeats nor withdraws the warning, even one allowing the model.
     let mut overridden = store.list().unwrap().remove(0);
-    overridden.model_routing.as_mut().unwrap().overrides =
-        serde_json::from_value(serde_json::json!({"build": {"model": "haiku"}})).unwrap();
-    let store = reopen(&overridden);
-    store.set_usage(&id, usage(3, false)).unwrap();
-    store.set_usage(&id, usage(4, false)).unwrap();
-    assert_eq!(reports(&store), corrected);
+    for model in ["haiku", "claude-opus-5-5"] {
+        overridden.model_routing.as_mut().unwrap().overrides =
+            serde_json::from_value(serde_json::json!({"build": {"model": model}})).unwrap();
+        let store = reopen(&overridden);
+        store.set_usage(&id, usage(3, false)).unwrap();
+        store.set_usage(&id, usage(4, false)).unwrap();
+        assert_eq!(reports(&store), corrected, "{model}");
+    }
 }
 
 fn event_store() -> (TestDir, RunStore, String) {

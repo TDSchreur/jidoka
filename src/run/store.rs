@@ -1,5 +1,7 @@
 //! The run records and the one way to change them safely.
 
+use std::collections::HashSet;
+
 use super::*;
 
 /// The run records, shared by clones: usage is collected in the background on a clone.
@@ -753,10 +755,7 @@ impl RunStore {
     /// Replaces the usage of a run. A failed save leaves the stored usage as it was.
     pub(crate) fn set_usage(&self, id: &str, usage: Usage) -> io::Result<()> {
         self.collect(id, |run| {
-            if let Some(routing) = &run.model_routing {
-                let warnings = routing_warnings(run, routing, &usage);
-                reconcile_routing_warnings(&mut run.run_reports, warnings, usage.collected_at);
-            }
+            reconcile_routing_warnings(run, &usage);
             run.usage = Some(usage);
             Ok(Edit::Save)
         })
@@ -859,88 +858,93 @@ impl RunStore {
     }
 }
 
-/// A model routing warning that a run's usage supports for one finished Stage.
-struct RoutingWarning {
+/// Subagent usage that is judged against the model routing.
+struct JudgedUsage<'a> {
     stage: Stage,
-    /// The text up to the assigned models, which identifies the warning when an override changes them.
+    model: &'a str,
+    /// A warning's text up to the assigned models, which an override may change.
     subject: String,
-    assigned: String,
 }
 
-/// The warnings `usage` supports for the finished Stages of `run`, one per Stage and model.
-fn routing_warnings(run: &Run, routing: &ModelRouting, usage: &Usage) -> Vec<RoutingWarning> {
-    let mut warnings: Vec<RoutingWarning> = Vec::new();
-    for row in usage
+/// Withdraws the stored model routing warnings `usage` no longer shows and adds the new ones.
+fn reconcile_routing_warnings(run: &mut Run, usage: &Usage) {
+    let Some(routing) = &run.model_routing else {
+        return;
+    };
+    let judged: Vec<JudgedUsage> = usage
         .rows
         .iter()
-        .filter(|row| routing.counts_model_usage(&row.model))
-    {
-        let completed = run.status == RunStatus::Done
-            || run
-                .timeline
-                .windows(2)
-                .any(|marks| marks[0].stage == row.stage && marks[1].stage != row.stage);
-        // The coordinator keeps its own model; only subagent usage is judged against the routing.
-        // Without a current route, coordinator and subagent work may both be legitimate.
-        if let Some(choice) = routing.choice_for(row.stage).or_else(|| {
-            (row.stage == Stage::Finish)
-                .then(|| routing.choice_for(Stage::Build))
-                .flatten()
-        }) && completed
-            && crate::usage::token_usage::has_judged_subagents(&row.subagents, &row.carried_over)
-            && !routing.allows_model(row.stage, &row.model)
-        {
+        .filter(|row| {
+            routing.counts_model_usage(&row.model)
+                // The coordinator keeps its own model; only subagent usage is judged against the routing.
+                && crate::usage::token_usage::has_judged_subagents(
+                    &row.subagents,
+                    &row.carried_over,
+                )
+        })
+        .map(|row| {
             // Log model names are untrusted and can exceed a run report's size limit.
             let model: String = row.model.chars().take(50).collect();
-            let subject = format!(
-                "{}{} subagent usage recorded model {} while ",
-                crate::routing::WARNING_PREFIX,
-                row.stage.name(),
-                crate::run::inspect::shown(&model)
-            );
-            // Rows are also split by ticket and rework, so a Stage and model can appear more than once.
-            if !warnings.iter().any(|warning| warning.subject == subject) {
-                let assigned = choice
-                    .entries()
-                    .map(|entry| entry.model.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" or ");
-                warnings.push(RoutingWarning {
-                    stage: row.stage,
-                    subject,
-                    assigned,
-                });
+            JudgedUsage {
+                stage: row.stage,
+                model: &row.model,
+                subject: format!(
+                    "{}{} subagent usage recorded model {} while ",
+                    crate::routing::WARNING_PREFIX,
+                    row.stage.name(),
+                    crate::run::inspect::shown(&model)
+                ),
             }
-        }
-    }
-    warnings
-}
+        })
+        .collect();
 
-/// Keeps the stored warnings that are still supported, drops the others and appends the new ones.
-fn reconcile_routing_warnings(
-    reports: &mut Vec<RunReport>,
-    mut warnings: Vec<RoutingWarning>,
-    at: u64,
-) {
-    reports.retain(|report| {
+    // A stored warning is judged by the usage alone: a later routing change does not make it false.
+    // Rows are also split by ticket and rework, so only one warning is kept or added per subject.
+    let mut warned = HashSet::new();
+    run.run_reports.retain(|report| {
         if !matches!(report.kind, ReportKind::Activity)
             || !report.text.starts_with(crate::routing::WARNING_PREFIX)
         {
             return true;
         }
-        // A kept warning is taken off the list, so a stored duplicate of it finds none and is dropped.
-        let supported = warnings.iter().position(|warning| {
-            warning.stage == report.stage && report.text.starts_with(&warning.subject)
-        });
-        supported.map(|index| warnings.remove(index)).is_some()
+        judged
+            .iter()
+            .find(|row| row.stage == report.stage && report.text.starts_with(&row.subject))
+            .is_some_and(|row| warned.insert(row.subject.as_str()))
     });
-    let room = MAX_REPORTS_PER_RUN.saturating_sub(reports.len());
-    reports.extend(warnings.into_iter().take(room).map(|warning| RunReport {
-        kind: ReportKind::Activity,
-        text: format!("{}{} was assigned", warning.subject, warning.assigned),
-        stage: warning.stage,
-        at,
-    }));
+
+    for row in &judged {
+        let completed = run.status == RunStatus::Done
+            || run
+                .timeline
+                .windows(2)
+                .any(|marks| marks[0].stage == row.stage && marks[1].stage != row.stage);
+        // Without a current route, coordinator and subagent work may both be legitimate.
+        let Some(choice) = routing.choice_for(row.stage).or_else(|| {
+            (row.stage == Stage::Finish)
+                .then(|| routing.choice_for(Stage::Build))
+                .flatten()
+        }) else {
+            continue;
+        };
+        if completed
+            && !routing.allows_model(row.stage, row.model)
+            && run.run_reports.len() < MAX_REPORTS_PER_RUN
+            && warned.insert(row.subject.as_str())
+        {
+            let assigned = choice
+                .entries()
+                .map(|entry| entry.model.as_str())
+                .collect::<Vec<_>>()
+                .join(" or ");
+            run.run_reports.push(RunReport {
+                kind: ReportKind::Activity,
+                text: format!("{}{assigned} was assigned", row.subject),
+                stage: row.stage,
+                at: usage.collected_at,
+            });
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
