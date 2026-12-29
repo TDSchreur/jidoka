@@ -671,3 +671,133 @@ fn powershell_calls_claim_and_attribute_like_bash_calls() {
         claimed
     );
 }
+
+// Rollout lines for the shell tests.
+
+fn codex_world(environments: serde_json::Value) -> String {
+    json!({"type": "world_state", "payload": {"state": {"environments": {"environments": environments}}}})
+        .to_string()
+}
+
+fn codex_session(shell: &str) -> String {
+    codex_world(json!({"local": {"shell": shell}}))
+}
+
+fn codex_message(role: &str, text: &str) -> String {
+    json!({"type": "response_item", "payload": {"type": "message", "role": role,
+        "content": [{"type": "input_text", "text": text}]}})
+    .to_string()
+}
+
+fn codex_environment(shell: &str) -> String {
+    let text = format!("<environment_context>\n  <shell>{shell}</shell>\n</environment_context>");
+    codex_message("user", &text)
+}
+
+fn codex_snippet(input: String) -> String {
+    json!({"type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec",
+        "call_id": "c1", "input": input}})
+    .to_string()
+}
+
+fn codex_call(arguments: serde_json::Value) -> String {
+    json!({"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+        "call_id": "c1", "arguments": arguments.to_string()}})
+    .to_string()
+}
+
+fn codex_execution(program: &str, script: &str) -> String {
+    json!({"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "CommandExecution",
+        "command": [program, "-NoProfile", "-Command", script]}}})
+    .to_string()
+}
+
+#[test]
+fn codex_commands_claim_when_read_with_the_shell_the_log_names() {
+    // PowerShell only: a Bash reading claims nothing with either form.
+    let variable = format!("$id = '{RUN}'; jidoka run update $id");
+    let quoted = format!("& 'C:\\Program Files\\jidoka\\jidoka.exe' run update {RUN}");
+    let prefixed = format!(
+        "try {{ [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 }} catch {{}}\n{variable}"
+    );
+    let literal = |text: &str| serde_json::to_string(text).unwrap();
+    let call = || {
+        codex_snippet(format!(
+            "tools.exec_command({{cmd: {}}})",
+            literal(&variable)
+        ))
+    };
+    let shell_first = |shell: &str| {
+        codex_snippet(format!(
+            "tools.exec_command({{shell: {}, cmd: {}}})",
+            literal(shell),
+            literal(&variable)
+        ))
+    };
+    let shell_last = |shell: &str| {
+        codex_snippet(format!(
+            "tools.exec_command({{cmd: {}, shell: {}}})",
+            literal(&variable),
+            literal(shell)
+        ))
+    };
+    let pwsh = r"C:\Program Files\PowerShell\7\pwsh.exe";
+    let windows = r"C:\Windows\System32\WindowsPowerShell\v1.0\PowerShell.EXE";
+
+    let claiming = [
+        vec![codex_session("powershell"), call()],
+        vec![
+            codex_environment("powershell"),
+            codex_snippet(format!("tools.exec_command({{cmd: {}}})", literal(&quoted))),
+        ],
+        vec![
+            codex_session("powershell"),
+            codex_call(json!({"cmd": quoted})),
+        ],
+        vec![codex_execution(pwsh, &prefixed)],
+        vec![codex_execution(windows, &prefixed)],
+        vec![codex_call(json!({"command": [pwsh, "-Command", variable]}))],
+        vec![codex_session("bash"), shell_first("pwsh")],
+        vec![codex_session("bash"), shell_last(windows)],
+        vec![codex_call(json!({"cmd": variable, "shell": "pwsh"}))],
+        vec![
+            codex_session("powershell"),
+            codex_world(json!({"local": {"cwd": "/p"}})),
+            json!({"type": "world_state", "payload": {"state": {}}}).to_string(),
+            call(),
+        ],
+    ];
+    let not_claiming = [
+        vec![call()],
+        vec![codex_session("bash"), call()],
+        vec![codex_environment("cmd"), call()],
+        vec![codex_session("powershell"), codex_session("bash"), call()],
+        vec![
+            codex_world(json!({"a": {"shell": "powershell"}, "b": {"shell": "bash"}})),
+            call(),
+        ],
+        vec![codex_session("powershell"), shell_first("/bin/bash")],
+        vec![codex_session("powershell"), shell_last("bash")],
+        vec![
+            codex_session("powershell"),
+            codex_call(json!({"cmd": variable, "shell": "bash"})),
+        ],
+        vec![codex_session("powershell"), codex_execution("/bin/bash", &variable)],
+        vec![
+            codex_message("user", "what is <shell>powershell</shell>?"),
+            json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c0",
+                "output": "<environment_context><shell>powershell</shell></environment_context>"}})
+            .to_string(),
+            call(),
+        ],
+    ];
+    let ids = HashSet::from([RUN]);
+    for (lines, claims) in claiming
+        .iter()
+        .map(|lines| (lines, true))
+        .chain(not_claiming.iter().map(|lines| (lines, false)))
+    {
+        let log = lines.join("\n");
+        assert_eq!(!codex::codex_claims(&log, &ids).is_empty(), claims, "{log}");
+    }
+}
