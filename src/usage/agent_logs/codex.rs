@@ -4,6 +4,9 @@
 //!
 //! Codex runs commands through a small JavaScript snippet (`tools.exec_command({cmd: "..."})`). The snippet is
 //! scanned for string literals and never run. The command text is handed on only to be classified.
+//!
+//! A command is read with the shell its call names, or else with the session's shell, which the rollout
+//! states in `world_state` lines and environment context messages.
 
 use super::*;
 
@@ -39,7 +42,7 @@ const MAX_SNIPPET_CHARS: usize = 256 * 1024;
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Snippet {
     /// The `cmd` of each `tools.exec_command` call that is a plain string literal.
-    commands: Vec<String>,
+    commands: Vec<ShellCommand>,
     /// A call that is not a readable command: another tool, a `cmd` that is not a plain literal, or a
     /// snippet that runs no tool at all.
     other_tool: bool,
@@ -51,7 +54,8 @@ fn is_identifier_char(c: char) -> bool {
 
 /// Scans a snippet for `tools.<name>(` calls outside strings and comments. `tools.exec_command` calls whose
 /// `cmd` is a plain string literal give a command; every other call is a tool call that is not a command.
-fn read_snippet(input: &str) -> Snippet {
+/// A command is in the shell of the call's literal `shell`, else in the `session` shell.
+fn read_snippet(input: &str, session: Shell) -> Snippet {
     let chars: Vec<char> = input.chars().take(MAX_SNIPPET_CHARS).collect();
     let mut snippet = Snippet::default();
     let mut i = 0;
@@ -88,8 +92,13 @@ fn read_snippet(input: &str) -> Snippet {
                     // The arguments are read within the call, and scanning goes on after it, so that
                     // every character is looked at a bounded number of times, however broken the call is.
                     let end = call_end(&chars, k + 1);
-                    match exec_command_literal(&chars[..end], k + 1) {
-                        Some(command) => snippet.commands.push(command),
+                    let call = &chars[..end];
+                    match literal_property(call, k + 1, "cmd") {
+                        Some(command) => {
+                            let shell = literal_property(call, k + 1, "shell")
+                                .map_or(session, |program| Shell::of_program(&program));
+                            snippet.commands.push(ShellCommand::new(shell, &command));
+                        }
                         None => snippet.other_tool = true,
                     }
                     i = end;
@@ -183,9 +192,10 @@ fn skip_whitespace(chars: &[char], mut i: usize) -> usize {
     }
 }
 
-/// The `cmd` of a `tools.exec_command({...})` call whose argument list starts at `chars[start]`, when it is
-/// a single plain string literal; `None` for anything else, such as a variable or a concatenation.
-fn exec_command_literal(chars: &[char], start: usize) -> Option<String> {
+/// The property `name` of a `tools.exec_command({...})` call, when it is a plain string literal.
+///
+/// The argument list starts at `chars[start]`. `None` for anything else, such as a variable or a concatenation.
+fn literal_property(chars: &[char], start: usize, name: &str) -> Option<String> {
     let mut i = skip_whitespace(chars, start);
     if chars.get(i) != Some(&'{') {
         return None;
@@ -214,7 +224,7 @@ fn exec_command_literal(chars: &[char], start: usize) -> Option<String> {
         match chars.get(i)? {
             // `{cmd}` or `{cmd, ...}`: the value is a variable.
             ',' | '}' => {
-                if key == "cmd" || chars[i] == '}' {
+                if key == name || chars[i] == '}' {
                     return None;
                 }
                 i += 1;
@@ -224,14 +234,14 @@ fn exec_command_literal(chars: &[char], start: usize) -> Option<String> {
             _ => return None,
         }
         i = skip_whitespace(chars, i);
-        if key == "cmd" {
+        if key == name {
             if !matches!(chars.get(i)?, '"' | '\'' | '`') {
                 return None;
             }
-            let (command, next) = decode_string(chars, i)?;
+            let (value, next) = decode_string(chars, i)?;
             let next = skip_whitespace(chars, next);
             // Only a literal on its own: `"a" + b` is not one.
-            return matches!(chars.get(next)?, ',' | '}').then_some(command);
+            return matches!(chars.get(next)?, ',' | '}').then_some(value);
         }
         i = skip_value(chars, i)?;
         match chars.get(i)? {
@@ -336,15 +346,54 @@ fn decode_string(chars: &[char], start: usize) -> Option<(String, usize)> {
 /// The tool calls of the response being read, until its `token_usage_record` closes it.
 #[derive(Default)]
 struct Open {
-    commands: Vec<String>,
+    commands: Vec<ShellCommand>,
     other_tool: bool,
     any_tool: bool,
     tool_output_bytes: u64,
 }
 
+/// PowerShell when every one of these shell names is, else POSIX; `None` without a name.
+fn shell_of_all<'a>(programs: impl Iterator<Item = &'a str>) -> Option<Shell> {
+    programs
+        .map(Shell::of_program)
+        .reduce(|all, next| if all == next { all } else { Shell::Posix })
+}
+
+/// The session shell a rollout line states; `None` when it states none.
+///
+/// `world_state` lines (merge patches) and environment context messages state it; a prompt or tool output
+/// that only mentions `<shell>` does not.
+fn session_shell(data: &Value) -> Option<Shell> {
+    let payload = &data["payload"];
+    match (data["type"].as_str(), payload["type"].as_str()) {
+        (Some("world_state"), _) => {
+            let environments = payload["state"]["environments"]["environments"].as_object()?;
+            shell_of_all(
+                environments
+                    .values()
+                    .filter_map(|environment| environment["shell"].as_str()),
+            )
+        }
+        (Some("response_item"), Some("message")) if payload["role"] == "user" => {
+            let contexts = payload["content"]
+                .as_array()?
+                .iter()
+                .filter_map(|item| item["text"].as_str())
+                .filter(|text| text.starts_with("<environment_context>"));
+            shell_of_all(contexts.flat_map(|text| {
+                text.split("<shell>")
+                    .skip(1)
+                    .filter_map(|rest| Some(rest.split_once("</shell>")?.0))
+            }))
+        }
+        _ => None,
+    }
+}
+
 /// The commands the agent ran, in order: `exec` snippets, `CommandExecution` items, and the older
 /// `function_call` and `local_shell_call` shapes. Tool output, messages and file contents are not commands.
-fn commands_of(data: &Value) -> Vec<String> {
+/// An argument list names its own shell; other calls without one run in the `session` shell.
+fn commands_of(data: &Value, session: Shell) -> Vec<ShellCommand> {
     let payload = &data["payload"];
     let words = |value: &Value| match value {
         Value::Array(parts) => parts
@@ -363,15 +412,18 @@ fn commands_of(data: &Value) -> Vec<String> {
             .to_string(),
         other => words(other),
     };
+    // The first element of an argument list is the program that reads the command.
+    let program_shell = |argv: &Value| Shell::of_program(argv[0].as_str().unwrap_or_default());
+    // The last element of an argument list is the script; the others are the shell and its flags.
+    let script = |argv: &Value| ShellCommand::new(program_shell(argv), &last_word(argv));
     match (data["type"].as_str(), payload["type"].as_str()) {
         (Some("event_msg"), Some("item_started" | "item_completed"))
             if payload["item"]["type"] == "CommandExecution" =>
         {
-            // The last element of the command array is the script; the others are the shell and its flags.
-            vec![last_word(&payload["item"]["command"])]
+            vec![script(&payload["item"]["command"])]
         }
         (Some("response_item"), Some("custom_tool_call")) if payload["name"] == "exec" => {
-            read_snippet(payload["input"].as_str().unwrap_or("")).commands
+            read_snippet(payload["input"].as_str().unwrap_or(""), session).commands
         }
         (Some("response_item"), Some("function_call")) => {
             let arguments: Value =
@@ -382,10 +434,20 @@ fn commands_of(data: &Value) -> Vec<String> {
             } else {
                 &arguments["cmd"]
             };
-            vec![words(command)]
+            let command = if !command.is_array() {
+                let shell = arguments["shell"]
+                    .as_str()
+                    .map_or(session, Shell::of_program);
+                ShellCommand::new(shell, &words(command))
+            } else if program_shell(command) == Shell::PowerShell {
+                script(command)
+            } else {
+                ShellCommand::new(Shell::Posix, &words(command))
+            };
+            vec![command]
         }
         (Some("response_item"), Some("local_shell_call")) => {
-            vec![last_word(&payload["action"]["command"])]
+            vec![script(&payload["action"]["command"])]
         }
         _ => Vec::new(),
     }
@@ -394,14 +456,17 @@ fn commands_of(data: &Value) -> Vec<String> {
 /// The run ids in `ids` that the commands of a Codex rollout name, with shell variables carried across the
 /// commands in order. Both Codex readers decide from this which runs a session belongs to.
 pub(crate) fn codex_claims(text: &str, ids: &HashSet<&str>) -> HashSet<String> {
-    const MARKERS: [&str; 4] = [
+    const MARKERS: [&str; 6] = [
         "CommandExecution",
         "custom_tool_call",
         "function_call",
         "local_shell_call",
+        "world_state",
+        "<environment_context>",
     ];
     let mut claims = HashSet::new();
     let mut variables = Variables::new();
+    let mut shell = Shell::Posix;
     for line in text
         .lines()
         .filter(|line| MARKERS.iter().any(|marker| line.contains(marker)))
@@ -409,8 +474,8 @@ pub(crate) fn codex_claims(text: &str, ids: &HashSet<&str>) -> HashSet<String> {
         let Ok(data) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        for command in commands_of(&data) {
-            let command = ShellCommand::new(Shell::Posix, &command);
+        shell = session_shell(&data).unwrap_or(shell);
+        for command in commands_of(&data, shell) {
             claims.extend(run_claims(&command, ids, &mut variables));
         }
     }
@@ -518,6 +583,7 @@ struct CodexLog {
 /// Adds one `response_item` to the open response: a call, or the result of an earlier call.
 fn response_item(
     payload: &Value,
+    shell: Shell,
     open: &mut Open,
     open_calls: &mut HashSet<String>,
     owners: &mut HashMap<String, usize>,
@@ -530,7 +596,7 @@ fn response_item(
                 open_calls.insert(call.to_string());
             }
             if payload["name"] == "exec" {
-                let snippet = read_snippet(payload["input"].as_str().unwrap_or(""));
+                let snippet = read_snippet(payload["input"].as_str().unwrap_or(""), shell);
                 open.commands.extend(snippet.commands);
                 open.other_tool |= snippet.other_tool;
             } else {
@@ -642,17 +708,19 @@ fn work_start(
 /// to it by `call_id`. Its model and effort come from the `turn_context` of its turn. Reasoning tokens are
 /// part of output; see `codex_tokens` for how the counts are split.
 fn parse_codex(text: &str, session: &str, subagent: bool, ids: &HashSet<&str>) -> CodexLog {
-    const MARKERS: [&str; 4] = [
+    const MARKERS: [&str; 5] = [
         "\"response_item\"",
         "\"token_usage_record\"",
         "\"task_started\"",
         "\"turn_context\"",
+        "\"world_state\"",
     ];
     let mut log = CodexLog::default();
     if !subagent {
         log.claims = codex_claims(text, ids);
     }
     let mut open = Open::default();
+    let mut shell = Shell::Posix;
     // The calls of the open response, and the index in `responses` of a closed response that made a call.
     let mut open_calls: HashSet<String> = HashSet::new();
     let mut owners: HashMap<String, usize> = HashMap::new();
@@ -670,6 +738,7 @@ fn parse_codex(text: &str, session: &str, subagent: bool, ids: &HashSet<&str>) -
             continue;
         };
         let payload = &data["payload"];
+        shell = session_shell(&data).unwrap_or(shell);
         match data["type"].as_str() {
             Some("turn_context") => note_turn_settings(payload, &mut by_turn, &mut last),
             // A turn starts. Calls still open belong to no response: a subagent rollout opens with a copy
@@ -678,9 +747,14 @@ fn parse_codex(text: &str, session: &str, subagent: bool, ids: &HashSet<&str>) -
                 open = Open::default();
                 open_calls.clear();
             }
-            Some("response_item") => {
-                response_item(payload, &mut open, &mut open_calls, &mut owners, &mut log)
-            }
+            Some("response_item") => response_item(
+                payload,
+                shell,
+                &mut open,
+                &mut open_calls,
+                &mut owners,
+                &mut log,
+            ),
             Some("token_usage_record") => {
                 let closed = std::mem::take(&mut open);
                 let calls = std::mem::take(&mut open_calls);
@@ -717,11 +791,7 @@ fn parse_codex(text: &str, session: &str, subagent: bool, ids: &HashSet<&str>) -
                         tokens: codex_tokens(usage),
                         subagent,
                         work_start,
-                        commands: closed
-                            .commands
-                            .iter()
-                            .map(|command| ShellCommand::new(Shell::Posix, command))
-                            .collect(),
+                        commands: closed.commands,
                         other_tool: closed.other_tool,
                         any_tool: closed.any_tool,
                         calls_known: true,

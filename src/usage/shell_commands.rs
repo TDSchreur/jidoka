@@ -31,6 +31,15 @@ pub(crate) enum Shell {
 }
 
 impl Shell {
+    /// The shell a program name or path starts: PowerShell for `pwsh` and `powershell`, else POSIX.
+    pub(crate) fn of_program(program: &str) -> Self {
+        let name = program_name(program).to_ascii_lowercase();
+        match name.strip_suffix(".exe").unwrap_or(&name) {
+            "pwsh" | "powershell" => Shell::PowerShell,
+            _ => Shell::Posix,
+        }
+    }
+
     /// The key of a variable in [`Variables`]. PowerShell names ignore case and are kept apart from the
     /// Bash ones of the same session by a `$`.
     fn variable_key(self, name: &str) -> Cow<'_, str> {

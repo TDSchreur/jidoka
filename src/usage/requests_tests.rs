@@ -985,6 +985,48 @@ fn powershell_commands_get_the_category_of_their_bash_equivalents() {
 }
 
 #[test]
+fn codex_powershell_commands_get_the_category_of_their_bash_equivalents() {
+    let category = |shell: &str, command: &str| {
+        let world = World::new();
+        let state = json!({"type": "world_state", "timestamp": iso(0), "payload": {
+            "state": {"environments": {"environments": {"local": {"shell": shell}}}}}});
+        world.file(
+            CODEX_FILE,
+            &[
+                codex_meta("abc", None),
+                codex_context(),
+                state.to_string(),
+                codex_exec_commands("a1", &[command]),
+                codex_usage(10, "r1"),
+            ],
+        );
+        let target = run(RUN_A, 0, Some(100), &["abc"]);
+        let result = world.analyze(&target, std::slice::from_ref(&target));
+        rows(&result)
+    };
+    for (bash, powershell) in [
+        (
+            "id=1; jidoka run update $id",
+            "$id = '1'; jidoka run update $id",
+        ),
+        (
+            "jidoka run update 1",
+            "& 'C:\\Program Files\\jidoka\\jidoka.exe' run update 1",
+        ),
+        (
+            "git add . && git commit -m x",
+            "git add .; if ($?) { git commit -m x }",
+        ),
+    ] {
+        assert_eq!(
+            category("powershell", powershell),
+            category("bash", bash),
+            "{powershell}"
+        );
+    }
+}
+
+#[test]
 fn a_copilot_powershell_call_without_a_command_string_is_another_tool() {
     let world = World::new();
     world.file(
