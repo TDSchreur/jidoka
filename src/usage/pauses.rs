@@ -68,6 +68,9 @@ const MAX_PAUSES: usize = 50;
 
 /// The pauses and the idle gaps of `target` in the sessions it claims, inside its active time. A gap that a
 /// pause explains is not also an idle gap, and the time the run was done before a Rework is neither.
+///
+/// A pause describes the run, not one session: the next activity in any claimed session ends it, because the
+/// run is moving again. So a run continued in a new session after a usage limit does not stay blocked.
 pub(crate) fn derive_pauses(
     target: &Run,
     sessions: &[LogSession],
@@ -224,5 +227,52 @@ mod tests {
             resumed_at: None,
         };
         assert_eq!(pauses, [limit(29), limit(100)]);
+    }
+
+    /// The pauses of a run with two sessions: one hits a usage limit at minute 10, the other is active at
+    /// `other_activity`.
+    fn pauses_with_another_session_active_at(other_activity: u64) -> Vec<Pause> {
+        let run: Run = serde_json::from_value(serde_json::json!({
+            "id": "1", "title": "t", "gates": [], "project": "/p", "stage": "build", "status": "running",
+            "timeline": [{"at": at(0), "stage": "build", "rework": null, "ticket": null}],
+        }))
+        .unwrap();
+        let session = |id: &str, pauses, activity| LogSession {
+            id: id.into(),
+            has_subagent_logs: false,
+            claims: std::collections::HashSet::from([run.id.clone()]),
+            responses: Vec::new(),
+            pauses,
+            activity,
+            attention: Vec::new(),
+            skills: Vec::new(),
+        };
+        let limited = session(
+            "limited",
+            vec![(PauseKind::UsageLimit, at(10))],
+            vec![at(9)],
+        );
+        let other = session("other", Vec::new(), vec![other_activity]);
+        derive_pauses(&run, &[limited, other], at(20)).0
+    }
+
+    #[test]
+    fn later_activity_in_another_session_of_the_run_ends_a_pause() {
+        let resumed = Pause {
+            kind: PauseKind::UsageLimit,
+            at: at(10),
+            resumed_at: Some(at(12)),
+        };
+        assert_eq!(pauses_with_another_session_active_at(at(12)), [resumed]);
+    }
+
+    #[test]
+    fn earlier_activity_in_another_session_of_the_run_does_not_end_a_pause() {
+        let unresumed = Pause {
+            kind: PauseKind::UsageLimit,
+            at: at(10),
+            resumed_at: None,
+        };
+        assert_eq!(pauses_with_another_session_active_at(at(8)), [unresumed]);
     }
 }
