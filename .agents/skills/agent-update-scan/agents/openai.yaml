@@ -1,0 +1,5 @@
+interface:
+  display_name: "Agent update scan"
+  short_description: "Find agent and model updates Jidoka should adopt and file issues"
+policy:
+  allow_implicit_invocation: false
