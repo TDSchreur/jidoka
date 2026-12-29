@@ -1596,6 +1596,174 @@ mod auto_block {
         );
     }
 
+    #[derive(Clone, Copy)]
+    enum Log {
+        Claude,
+        Codex,
+        Copilot,
+    }
+
+    /// One coordinator session of a run shared by two, in the given agent's log format.
+    struct Session {
+        log: Log,
+        path: String,
+        lines: Vec<String>,
+    }
+
+    impl Session {
+        fn new(f: &Fixture, log: Log, name: &str) -> Self {
+            let ts = timestamps::iso(f.began);
+            let command = format!("jidoka run update {}", f.id);
+            let (path, lines) = match log {
+                Log::Claude => (
+                    format!("claude/projects/-w/{name}.jsonl"),
+                    vec![mention(&f.id)],
+                ),
+                Log::Codex => (
+                    // Rollouts are filed by day, and days before the run are not read.
+                    format!(
+                        "codex/sessions/{}/rollout-{name}.jsonl",
+                        timestamps::day(f.began).replace('-', "/")
+                    ),
+                    vec![
+                        codex_meta_line(name, None),
+                        json!({"type":"response_item", "timestamp":ts, "payload":{"type":"function_call",
+                            "name":"exec_command", "call_id":"c",
+                            "arguments":json!({"cmd": command}).to_string()}})
+                        .to_string(),
+                    ],
+                ),
+                Log::Copilot => (
+                    format!("copilot/session-state/{name}/events.jsonl"),
+                    vec![
+                        json!({"type":"assistant.message", "timestamp":ts, "data":{"apiCallId":"m",
+                            "content":"", "toolRequests":[{"toolCallId":"t", "name":"bash",
+                            "arguments":{"command": command}}]}})
+                        .to_string(),
+                    ],
+                ),
+            };
+            Self { log, path, lines }
+        }
+
+        fn append(&mut self, f: &Fixture, new: &[String]) -> Run {
+            self.lines.extend_from_slice(new);
+            f.world.write(&self.path, &self.lines);
+            collect_and_store(&f.store, &f.id, &f.settings).unwrap();
+            f.run()
+        }
+
+        fn finish(&mut self, f: &Fixture, ms: u64) -> Run {
+            let ts = timestamps::iso(f.began + ms);
+            let lines = match self.log {
+                Log::Claude => vec![json!({"type":"assistant", "timestamp":ts,
+                    "message":{"content":"x", "stop_reason":"end_turn"}})],
+                Log::Codex => vec![json!({"type":"event_msg", "timestamp":ts,
+                    "payload":{"type":"task_complete"}})],
+                Log::Copilot => vec![
+                    json!({"type":"assistant.message", "timestamp":ts,
+                        "data":{"content":"Done", "toolRequests":[]}}),
+                    json!({"type":"assistant.turn_end", "timestamp":ts, "data":{}}),
+                ],
+            };
+            let lines: Vec<String> = lines.iter().map(ToString::to_string).collect();
+            self.append(f, &lines)
+        }
+
+        fn limit(&mut self, f: &Fixture, ms: u64) -> Run {
+            let ts = timestamps::iso(f.began + ms);
+            let line = match self.log {
+                Log::Claude => json!({"type":"assistant", "isApiErrorMessage":true,
+                    "error":"rate_limit", "timestamp":ts, "message":{"model":"<synthetic>"}})
+                .to_string(),
+                Log::Codex => codex_limit_line(&ts, "usage_limit_exceeded"),
+                Log::Copilot => copilot_error_line(&ts, "quota"),
+            };
+            self.append(f, &[line])
+        }
+
+        fn user_message(&mut self, f: &Fixture, ms: u64) -> Run {
+            let ts = timestamps::iso(f.began + ms);
+            let line = match self.log {
+                Log::Claude => json!({"type":"user", "timestamp":ts,
+                    "message":{"content":"Continue"}}),
+                Log::Codex => json!({"type":"response_item", "timestamp":ts,
+                    "payload":{"type":"message", "role":"user"}}),
+                Log::Copilot => json!({"type":"user.message", "timestamp":ts,
+                    "data":{"content":"Continue"}}),
+            };
+            self.append(f, &[line.to_string()])
+        }
+    }
+
+    fn a_later_limit_wins_over_another_sessions_finish(log: Log) {
+        let f = Fixture::new();
+        let mut first = Session::new(&f, log, "a");
+        let mut second = Session::new(&f, log, "b");
+        assert_eq!(
+            first.finish(&f, 1_000).blocking_reason.as_deref(),
+            Some("Agent stopped; it may need you")
+        );
+
+        let limited = second.limit(&f, 2_000);
+        assert_eq!(limited.status, RunStatus::Blocked);
+        assert_eq!(
+            limited.blocking_reason.as_deref(),
+            Some("Usage limit reached")
+        );
+
+        let resumed = second.user_message(&f, 3_000);
+        assert_eq!(resumed.status, RunStatus::Running);
+        assert_eq!(resumed.blocking_reason, None);
+    }
+
+    fn a_later_finish_wins_over_another_sessions_limit(log: Log) {
+        let f = Fixture::new();
+        let mut first = Session::new(&f, log, "a");
+        let mut second = Session::new(&f, log, "b");
+        assert_eq!(
+            second.limit(&f, 1_000).blocking_reason.as_deref(),
+            Some("Usage limit reached")
+        );
+
+        let stopped = first.finish(&f, 2_000);
+        assert_eq!(stopped.status, RunStatus::Blocked);
+        assert_eq!(
+            stopped.blocking_reason.as_deref(),
+            Some("Agent stopped; it may need you")
+        );
+    }
+
+    #[test]
+    fn a_later_claude_usage_limit_wins_over_another_sessions_finish() {
+        a_later_limit_wins_over_another_sessions_finish(Log::Claude);
+    }
+
+    #[test]
+    fn a_later_codex_usage_limit_wins_over_another_sessions_finish() {
+        a_later_limit_wins_over_another_sessions_finish(Log::Codex);
+    }
+
+    #[test]
+    fn a_later_copilot_usage_limit_wins_over_another_sessions_finish() {
+        a_later_limit_wins_over_another_sessions_finish(Log::Copilot);
+    }
+
+    #[test]
+    fn a_later_claude_finish_wins_over_another_sessions_usage_limit() {
+        a_later_finish_wins_over_another_sessions_limit(Log::Claude);
+    }
+
+    #[test]
+    fn a_later_codex_finish_wins_over_another_sessions_usage_limit() {
+        a_later_finish_wins_over_another_sessions_limit(Log::Codex);
+    }
+
+    #[test]
+    fn a_later_copilot_finish_wins_over_another_sessions_usage_limit() {
+        a_later_finish_wins_over_another_sessions_limit(Log::Copilot);
+    }
+
     #[test]
     fn a_copilot_usage_limit_replaces_the_stopped_reason_until_the_next_message() {
         let f = Fixture::new();
