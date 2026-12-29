@@ -541,7 +541,7 @@ fn starter_stages(agent: Agent) -> StarterStages {
                     choice("claude-sonnet-5.5", "medium"),
                 ],
             },
-            finish: choice("claude-haiku-4.5", "low"),
+            finish: choice("claude-haiku-5.5", "low"),
         },
     }
 }

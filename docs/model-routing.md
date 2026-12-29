@@ -43,7 +43,7 @@ Write one policy file, `model-routing.json`, in Jidoka's config folder: `$XDG_CO
             { "model": "claude-sonnet-5.5", "effort": "medium" }
           ]
         },
-        "finish": { "model": "claude-haiku-4.5", "effort": "low" }
+        "finish": { "model": "claude-haiku-5.5", "effort": "low" }
       },
       "complex": {
         "define": { "model": "claude-opus-5.5", "effort": "high" },
