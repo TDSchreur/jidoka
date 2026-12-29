@@ -7,7 +7,9 @@
 
 use crate::{
     pr::state::PrStatus,
-    run::{Run, RunStore, check_reference, check_text, lock_error, new_id, save_records},
+    run::{
+        Run, RunStore, check_reference, check_spec, check_text, lock_error, new_id, save_records,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -155,7 +157,7 @@ impl GroupStore {
 
     pub(crate) fn create(&self, runs: &RunStore, new: NewGroup) -> Result<Group, GroupError> {
         check_text("Title", &new.title, MAX_TITLE_BYTES).map_err(GroupError::Invalid)?;
-        check_reference("Spec", &new.spec, MAX_SPEC_BYTES).map_err(GroupError::Invalid)?;
+        check_spec(&new.spec, MAX_SPEC_BYTES).map_err(GroupError::Invalid)?;
         let lower = new.spec.to_ascii_lowercase();
         let is_url = lower.starts_with("http://") || lower.starts_with("https://");
         if !is_url && !Path::new(&new.spec).is_absolute() {
