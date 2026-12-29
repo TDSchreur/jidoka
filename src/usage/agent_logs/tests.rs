@@ -6,6 +6,7 @@ use crate::{
     run::Run,
     usage::{self, requests},
 };
+use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 use serde_json::json;
 use std::time::Duration;
 
@@ -435,6 +436,122 @@ fn a_recorded_absolute_agent_home_wins_and_relative_or_unknown_ones_are_ignored(
         for_run.get(Agent::Copilot),
         own.path().join(".copilot").join("session-state")
     );
+}
+
+const ROLLOUT: &str = "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-cdx1.jsonl";
+
+fn zstd(lines: &[String]) -> Vec<u8> {
+    let text = lines.join("\n") + "\n";
+    compress_to_vec(text.as_bytes(), CompressionLevel::Fastest)
+}
+
+/// A small frame that decompresses to `len` spaces: RLE blocks of at most 128 KiB.
+fn zstd_of_spaces(len: usize) -> Vec<u8> {
+    const BLOCK: usize = 128 * 1024;
+    // Magic number, a descriptor without size or checksum, and a 128 KiB window.
+    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38];
+    let mut left = len;
+    while left > 0 {
+        let size = left.min(BLOCK);
+        left -= size;
+        let header = (size << 3) | (1 << 1) | usize::from(left == 0);
+        frame.extend_from_slice(&header.to_le_bytes()[..3]);
+        frame.push(b' ');
+    }
+    frame
+}
+
+/// Everything read from a Codex home holding these files, with `recorded` as the run's sessions.
+fn read_codex_files(files: &[(String, Vec<u8>)], recorded: &[&str]) -> ReadResult {
+    let home = tempfile::tempdir().unwrap();
+    for (file, content) in files {
+        let path = home.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    let roots = Roots::from_homes(|agent| home.path().join(agent.name()));
+    let target: Run = serde_json::from_value(json!({
+        "id": RUN, "title": "t", "gates": [], "project": "/p", "stage": "build", "status": "running",
+        "timeline": [{"at": T0, "stage": "build", "rework": null, "ticket": null}],
+        "finished_at": T0 + 100_000, "sessions": recorded,
+    }))
+    .unwrap();
+    let window = RunWindow::new(&target, std::slice::from_ref(&target), T0);
+    read_sessions(
+        &roots,
+        &window,
+        Instant::now() + Duration::from_secs(30),
+        ReadLimits::default(),
+    )
+}
+
+#[test]
+fn a_compressed_codex_rollout_reads_like_the_plain_one_and_the_plain_one_wins() {
+    let mut lines = codex_log();
+    lines.push(
+        json!({"type": "response_item", "timestamp": iso(25), "payload": {"type": "function_call",
+            "call_id": "c2", "arguments": "{\"cmd\":\"cat skills/rust/SKILL.md\"}"}})
+        .to_string(),
+    );
+    lines.push(json!({"type": "compacted", "timestamp": iso(30), "payload": {}}).to_string());
+    let plain = (ROLLOUT.to_string(), (lines.join("\n") + "\n").into_bytes());
+    let compressed = (format!("{ROLLOUT}.zst"), zstd(&lines));
+    // A stale twin with less in it: reading it instead of the plain file would show.
+    let older = (format!("{ROLLOUT}.zst"), zstd(&lines[..4]));
+    let sessions = |files: &[(String, Vec<u8>)]| {
+        let read = read_codex_files(files, &[]);
+        assert!(read.notes.is_empty(), "{:?}", read.notes);
+        format!("{:?}", read.sessions)
+    };
+
+    let expected = sessions(std::slice::from_ref(&plain));
+    assert!(expected.contains("rust") && expected.contains("Compaction"));
+    assert_eq!(sessions(&[compressed]), expected);
+    assert_eq!(sessions(&[plain, older]), expected);
+}
+
+#[test]
+fn an_unusable_compressed_rollout_is_noted_for_the_session_its_name_records() {
+    let whole = zstd(&codex_log());
+    let mut followed = whole.clone();
+    followed.extend_from_slice(b"more");
+    let over_limit = usize::try_from(MAX_FILE_BYTES).unwrap() + 1;
+    // A complete, empty frame declaring a 128 MiB window: only the window makes it unusable.
+    let wide_window = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x88, 0x01, 0x00, 0x00];
+    let name = |id: &str| format!("{}.zst", ROLLOUT.replace("cdx1", id));
+    let read = read_codex_files(
+        &[
+            (name("cdx1"), whole.clone()),
+            (name("cut"), whole[..whole.len() - 1].to_vec()),
+            (name("followed"), followed),
+            (name("huge"), zstd_of_spaces(over_limit)),
+            (name("limit"), zstd_of_spaces(over_limit - 1)),
+            (name("window"), wide_window),
+        ],
+        &["cut", "followed", "huge", "limit", "window"],
+    );
+
+    let ids: Vec<&str> = read.sessions.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["cdx1"]);
+    let notes: Vec<(&str, &str)> = read
+        .notes
+        .iter()
+        .map(|n| (n.session.as_deref().unwrap_or_default(), n.text.as_str()))
+        .collect();
+    assert_eq!(notes.len(), 4, "{notes:?}");
+    for (session, expected) in [
+        ("cut", "could not be read"),
+        ("followed", "could not be read"),
+        ("huge", "larger than 64 MiB"),
+        ("window", "window_size is too big"),
+    ] {
+        assert!(
+            notes
+                .iter()
+                .any(|(s, t)| *s == session && t.contains(expected)),
+            "{session}: {notes:?}"
+        );
+    }
 }
 
 #[test]

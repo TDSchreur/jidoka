@@ -24,16 +24,20 @@ use crate::{
         token_usage::Tokens,
     },
 };
+use ruzstd::decoding::StreamingDecoder;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     time::{Instant, UNIX_EPOCH},
 };
 
-/// The largest log read: real session logs are a few megabytes, so a bigger one is skipped.
+/// The largest log read, measured decompressed.
+///
+/// Real session logs are a few megabytes, so a bigger one is skipped.
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// A day. Codex keeps its rollouts in one folder per day, and a run may start late in the previous one.
 pub(crate) const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -217,7 +221,9 @@ pub(crate) enum LogFile {
     TooBig,
 }
 
-/// The text of a regular log file; a link or special file is not followed.
+/// The text of a regular log file, decompressed when its name ends in `.zst`.
+///
+/// A link or special file is not followed.
 pub(crate) fn read_text(path: &Path) -> io::Result<LogFile> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() {
@@ -226,9 +232,45 @@ pub(crate) fn read_text(path: &Path) -> io::Result<LogFile> {
     if meta.len() > MAX_FILE_BYTES {
         return Ok(LogFile::TooBig);
     }
+    let bytes = if path.extension().is_some_and(|extension| extension == "zst") {
+        read_zstd(path)?
+    } else {
+        fs::read(path)?
+    };
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Ok(LogFile::TooBig);
+    }
     Ok(LogFile::Content(
-        String::from_utf8_lossy(&fs::read(path)?).into_owned(),
+        String::from_utf8_lossy(&bytes).into_owned(),
     ))
+}
+
+/// The content of a zstd log, decompressed in memory and cut off one byte past [`MAX_FILE_BYTES`].
+///
+/// # Errors
+///
+/// When the file cannot be read, or is not exactly one complete zstd frame.
+fn read_zstd(path: &Path) -> io::Result<Vec<u8>> {
+    let damaged = |error: &dyn std::fmt::Display| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the zstd data is damaged or incomplete: {error}"),
+        )
+    };
+    // The decoder buffers a whole window before any output, so the window needs the same limit.
+    let mut decoder =
+        StreamingDecoder::new_with_max_window_size(fs::File::open(path)?, MAX_FILE_BYTES)
+            .map_err(|error| damaged(&error))?;
+    let mut bytes = Vec::new();
+    (&mut decoder)
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| damaged(&error))?;
+    // The decoder stops after one frame, so anything left would be silently missing from the log.
+    if bytes.len() as u64 <= MAX_FILE_BYTES && decoder.get_mut().read(&mut [0])? != 0 {
+        return Err(damaged(&"data follows the first frame"));
+    }
+    Ok(bytes)
 }
 
 fn sorted_dir(path: &Path) -> Vec<fs::DirEntry> {
