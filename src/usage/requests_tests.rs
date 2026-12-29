@@ -903,6 +903,98 @@ fn codex_function_call(call: &str, name: &str) -> String {
     .to_string()
 }
 
+/// A direct call of the tool `name`.
+fn codex_direct_call(call: &str, name: &str, arguments: &Value) -> String {
+    json!({"type": "response_item", "timestamp": iso(5), "payload": {"type": "function_call",
+        "call_id": call, "name": name, "arguments": arguments.to_string()}})
+    .to_string()
+}
+
+fn codex_local_shell_call(call: &str, command: &Value) -> String {
+    json!({"type": "response_item", "timestamp": iso(5), "payload": {"type": "local_shell_call",
+        "call_id": call, "action": {"type": "exec", "command": command}}})
+    .to_string()
+}
+
+#[test]
+fn codex_direct_shell_calls_get_the_category_of_their_command() {
+    let commit = "git commit -m x";
+    let exec = |arguments: Value| codex_direct_call("c", "exec_command", &arguments);
+    let shell = |arguments: Value| codex_direct_call("c", "shell", &arguments);
+    let other = Category::ReadingEditingAnalysis;
+    let cases = [
+        (exec(json!({"cmd": commit})), Category::Commit),
+        (
+            shell(json!({"command": ["bash", "-lc", commit]})),
+            Category::Commit,
+        ),
+        (
+            shell(json!({"command": ["bash", "-ic", commit]})),
+            Category::Commit,
+        ),
+        (
+            shell(json!({"command": ["git", "commit", "-m", "x"]})),
+            Category::Commit,
+        ),
+        (
+            shell(json!({"command": ["pwsh", "-NoProfile", "-Command", commit]})),
+            Category::Commit,
+        ),
+        (
+            codex_local_shell_call("c", &json!(["git", "commit", "-m", "x"])),
+            Category::Commit,
+        ),
+        (codex_function_call("c", "spawn_agent"), other),
+        (shell(json!({"command": []})), other),
+        (exec(json!({"cmd": "  "})), other),
+        (codex_local_shell_call("c", &json!([" "])), other),
+        (
+            codex_direct_call("c", "apply", &json!({"command": commit})),
+            other,
+        ),
+    ];
+    for (call, category) in cases {
+        let world = World::new();
+        world.file(
+            CODEX_FILE,
+            &[
+                codex_meta("abc", None),
+                codex_context(),
+                call.clone(),
+                codex_usage(10, "r1"),
+            ],
+        );
+        let target = run(RUN_A, 0, Some(100), &["abc"]);
+        let result = world.analyze(&target, std::slice::from_ref(&target));
+        assert_eq!(rows(&result), [(category, 1)], "{call}");
+    }
+}
+
+#[test]
+fn a_codex_direct_call_with_an_execution_item_counts_once_and_keeps_its_output_size() {
+    let world = World::new();
+    world.file(
+        CODEX_FILE,
+        &[
+            codex_meta("abc", None),
+            codex_context(),
+            codex_direct_call("a1", "exec_command", &json!({"cmd": "git commit -m x"})),
+            json!({"type": "event_msg", "timestamp": iso(6), "payload": {"type": "item_completed",
+                "item": {"type": "CommandExecution", "command": ["bash", "-lc", "git commit -m x"]}}})
+            .to_string(),
+            codex_usage(10, "r1"),
+            json!({"type": "response_item", "timestamp": iso(11), "payload": {
+                "type": "function_call_output", "call_id": "a1", "output": "done"}})
+            .to_string(),
+        ],
+    );
+    let target = run(RUN_A, 0, Some(100), &["abc"]);
+    let result = world.analyze(&target, std::slice::from_ref(&target));
+    assert_eq!(rows(&result), [(Category::Commit, 1)]);
+    assert_eq!(result.several_categories, 0);
+    assert_eq!(result.total.tool_output_bytes, Some(4));
+}
+
 #[test]
 fn codex_responses_get_the_category_of_their_commands_and_other_tool_calls() {
     let world = World::new();

@@ -4,11 +4,13 @@
 //!
 //! Codex runs commands through a small JavaScript snippet (`tools.exec_command({cmd: "..."})`). The snippet is
 //! scanned for string literals and never run. The command text is handed on only to be classified.
+//! A shell tool can also be called directly, as a `function_call` or a `local_shell_call`.
 //!
 //! A command is read with the shell its call names, or else with the session's shell, which the rollout
 //! states in `world_state` lines and environment context messages.
 
 use super::*;
+use crate::usage::shell_commands::program_name;
 
 /// The Codex adapter.
 pub(crate) struct CodexLogs;
@@ -35,6 +37,15 @@ impl AgentLogs for CodexLogs {
 
 /// The most of one JavaScript snippet that is read. A patch can carry whole files.
 const MAX_SNIPPET_CHARS: usize = 256 * 1024;
+
+/// The names under which Codex versions offer a shell as a `function_call`.
+const SHELL_TOOLS: [&str; 5] = [
+    "exec_command",
+    "shell",
+    "shell_command",
+    "container.exec",
+    "local_shell",
+];
 
 // --- the JavaScript snippet -------------------------------------------------------------------------
 
@@ -390,64 +401,100 @@ fn session_shell(data: &Value) -> Option<Shell> {
     }
 }
 
-/// The commands the agent ran, in order: `exec` snippets, `CommandExecution` items, and the older
-/// `function_call` and `local_shell_call` shapes. Tool output, messages and file contents are not commands.
-/// An argument list names its own shell; other calls without one run in the `session` shell.
+/// The command in an argument list: the script a shell is told to run, else the whole list.
+///
+/// `None` when the list holds only blank text.
+fn argument_list_command(argv: &[Value]) -> Option<ShellCommand> {
+    let words: Vec<&str> = argv.iter().filter_map(Value::as_str).collect();
+    let shell = Shell::of_program(words.first()?);
+    let is_shell = |word: &str| {
+        let name = program_name(word).to_ascii_lowercase();
+        matches!(
+            name.strip_suffix(".exe").unwrap_or(&name),
+            "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "cmd"
+        )
+    };
+    // `/c`, or a short flag group that ends in `c`, such as `-c`, `-lc` or `-ic`.
+    let takes_script = |flag: &str| {
+        flag.eq_ignore_ascii_case("/c")
+            || flag
+                .strip_prefix('-')
+                .is_some_and(|group| !group.starts_with('-') && group.ends_with('c'))
+    };
+    let script = match words.as_slice() {
+        [.., script] if shell == Shell::PowerShell => Some(*script),
+        [before @ .., flag, script]
+            if takes_script(flag) && before.iter().any(|word| is_shell(word)) =>
+        {
+            Some(*script)
+        }
+        _ => None,
+    };
+    let text = script.map_or_else(|| words.join(" "), str::to_string);
+    (!text.trim().is_empty()).then(|| ShellCommand::new(shell, &text))
+}
+
+/// The command of a shell tool's `function_call`: its `cmd` or `command`, a string or an argument list.
+///
+/// A string is in the shell of the call's `shell`, else in the `session` shell. `None` without a readable,
+/// non-blank command.
+fn function_call_command(payload: &Value, session: Shell) -> Option<ShellCommand> {
+    let arguments: Value =
+        serde_json::from_str(payload["arguments"].as_str().unwrap_or("")).unwrap_or_default();
+    let command = if arguments["cmd"].is_null() {
+        &arguments["command"]
+    } else {
+        &arguments["cmd"]
+    };
+    match command {
+        Value::Array(argv) => argument_list_command(argv),
+        Value::String(text) if !text.trim().is_empty() => {
+            let shell = arguments["shell"]
+                .as_str()
+                .map_or(session, Shell::of_program);
+            Some(ShellCommand::new(shell, text))
+        }
+        _ => None,
+    }
+}
+
+/// The command of a `local_shell_call`, whose action holds an argument list.
+fn local_shell_command(payload: &Value) -> Option<ShellCommand> {
+    argument_list_command(payload["action"]["command"].as_array()?)
+}
+
+/// The command of a `CommandExecution` item: the last element of its argument list is the script.
+fn execution_command(command: &Value) -> ShellCommand {
+    // The first element of an argument list is the program that reads the command.
+    let shell = Shell::of_program(command[0].as_str().unwrap_or_default());
+    let script = match command {
+        Value::Array(argv) => argv.last(),
+        other => Some(other),
+    };
+    ShellCommand::new(shell, script.and_then(Value::as_str).unwrap_or_default())
+}
+
+/// The commands one rollout line shows the agent ran, in order.
+///
+/// They come from `exec` snippets, `CommandExecution` items, and direct `function_call` and
+/// `local_shell_call` commands. Tool output, messages and file contents are not commands. An argument list
+/// names its own shell; other calls without one run in the `session` shell.
 fn commands_of(data: &Value, session: Shell) -> Vec<ShellCommand> {
     let payload = &data["payload"];
-    let words = |value: &Value| match value {
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(" "),
-        Value::String(text) => text.clone(),
-        _ => String::new(),
-    };
-    let last_word = |value: &Value| match value {
-        Value::Array(parts) => parts
-            .last()
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        other => words(other),
-    };
-    // The first element of an argument list is the program that reads the command.
-    let program_shell = |argv: &Value| Shell::of_program(argv[0].as_str().unwrap_or_default());
-    // The last element of an argument list is the script; the others are the shell and its flags.
-    let script = |argv: &Value| ShellCommand::new(program_shell(argv), &last_word(argv));
     match (data["type"].as_str(), payload["type"].as_str()) {
         (Some("event_msg"), Some("item_started" | "item_completed"))
             if payload["item"]["type"] == "CommandExecution" =>
         {
-            vec![script(&payload["item"]["command"])]
+            vec![execution_command(&payload["item"]["command"])]
         }
         (Some("response_item"), Some("custom_tool_call")) if payload["name"] == "exec" => {
             read_snippet(payload["input"].as_str().unwrap_or(""), session).commands
         }
-        (Some("response_item"), Some("function_call")) => {
-            let arguments: Value =
-                serde_json::from_str(payload["arguments"].as_str().unwrap_or(""))
-                    .unwrap_or_default();
-            let command = if arguments["cmd"].is_null() {
-                &arguments["command"]
-            } else {
-                &arguments["cmd"]
-            };
-            let command = if !command.is_array() {
-                let shell = arguments["shell"]
-                    .as_str()
-                    .map_or(session, Shell::of_program);
-                ShellCommand::new(shell, &words(command))
-            } else if program_shell(command) == Shell::PowerShell {
-                script(command)
-            } else {
-                ShellCommand::new(Shell::Posix, &words(command))
-            };
-            vec![command]
-        }
+        (Some("response_item"), Some("function_call")) => function_call_command(payload, session)
+            .into_iter()
+            .collect(),
         (Some("response_item"), Some("local_shell_call")) => {
-            vec![script(&payload["action"]["command"])]
+            local_shell_command(payload).into_iter().collect()
         }
         _ => Vec::new(),
     }
@@ -605,9 +652,26 @@ fn response_item(
         }
         Some("function_call") => {
             open.any_tool = true;
-            open.other_tool = true;
             if let Some(call) = payload["call_id"].as_str() {
                 open_calls.insert(call.to_string());
+            }
+            let is_shell = payload["name"]
+                .as_str()
+                .is_some_and(|name| SHELL_TOOLS.contains(&name));
+            match is_shell
+                .then(|| function_call_command(payload, shell))
+                .flatten()
+            {
+                Some(command) => open.commands.push(command),
+                None => open.other_tool = true,
+            }
+        }
+        // Its id is not tracked: the output of these calls is not counted.
+        Some("local_shell_call") => {
+            open.any_tool = true;
+            match local_shell_command(payload) {
+                Some(command) => open.commands.push(command),
+                None => open.other_tool = true,
             }
         }
         Some("custom_tool_call_output" | "function_call_output") => {
