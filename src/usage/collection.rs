@@ -171,10 +171,7 @@ pub(crate) fn collect(
     if let Some(missing) = scan.missing() {
         let reason = match missing {
             Missing::NoLogs => session_attribution::NO_LOGS.to_string(),
-            _ if read.timed_out => "reading the session logs took too long".to_string(),
-            _ if read.truncated => {
-                "reading the session logs stopped at its limit on their number and size".to_string()
-            }
+            Missing::CutShort(reason) => reason.to_string(),
             Missing::RecordedNotFound(note) => note,
             Missing::Unclaimed => "no session log names this run and none was recorded for it; its agent may not write logs this tool reads, or its session id was never recorded".to_string(),
         };

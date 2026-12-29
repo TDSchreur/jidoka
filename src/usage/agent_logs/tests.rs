@@ -111,7 +111,8 @@ fn usage_and_requests_count_the_same_responses_and_tokens_for_every_agent() {
         let (now, deadline) = (T0 + 1_000_000, Instant::now() + Duration::from_secs(30));
 
         let usage = usage::collection::collect(&target, runs, &roots, now, deadline);
-        let requests = requests::analyze(&target, runs, &roots, now, deadline);
+        let requests =
+            requests::analyze(&target, runs, &roots, now, deadline, ReadLimits::default());
 
         let mut used = Tokens::default();
         for row in &usage.rows {
