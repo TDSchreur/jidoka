@@ -1929,16 +1929,85 @@ fn only_subagent_usage_on_another_model_warns_when_a_routed_stage_is_done() {
         "{}",
         reports[0].text
     );
-    let mut row =
-        serde_json::json!({"stage": "define", "model": "sonnet", "input": 10, "output": 5});
-    row["subagents"] = serde_json::json!({"input": 4, "output": 2});
-    let on_model: Usage = serde_json::from_value(
-        serde_json::json!({"status": "tracked", "collected_at": 2, "rows": [row]}),
-    )
+}
+
+#[test]
+fn a_later_collection_withdraws_only_the_warnings_its_usage_no_longer_supports() {
+    use crate::usage::token_usage::Usage;
+    let dir = TestDir::new();
+    let path = dir.0.path().join("runs.json");
+    let store = RunStore::open(&path).unwrap();
+    let id = new_run(&store, "task").id;
+    store
+        .update(
+            &id,
+            parse_update(&["--run-report", "activity", "Note"]).unwrap(),
+        )
+        .unwrap();
+    let mut stored = store.list().unwrap().remove(0);
+    stored.status = RunStatus::Done;
+    stored.model_routing = serde_json::from_value(serde_json::json!(
+        {"agent": "claude", "stages": {"define": {"model": "sonnet"}, "build": {"model": "sonnet"}}}
+    ))
     .unwrap();
-    store.set_usage(&id, on_model).unwrap();
-    let after = store.get(&id).unwrap().unwrap().run_reports;
-    assert_eq!(after.len(), 1, "{after:?}");
+    // Writes the edited record and opens a store over it.
+    let reopen = |run: &Run| {
+        fs::write(&path, serde_json::to_string(&[run]).unwrap()).unwrap();
+        RunStore::open(&path).unwrap()
+    };
+    let usage = |at: u64, define_is_subagent: bool| -> Usage {
+        let row = |stage: &str, ticket: &str, subagent: bool| {
+            let mut row = serde_json::json!(
+                {"stage": stage, "ticket": ticket, "model": "claude-opus-5-5", "input": 10, "output": 5}
+            );
+            if subagent {
+                row["subagents"] = serde_json::json!({"input": 4, "output": 2});
+            }
+            row
+        };
+        let rows = [
+            row("define", "a", define_is_subagent),
+            row("build", "a", true),
+            row("build", "b", true),
+        ];
+        serde_json::from_value(
+            serde_json::json!({"status": "tracked", "collected_at": at, "rows": rows}),
+        )
+        .unwrap()
+    };
+    let reports = |store: &RunStore| -> Vec<(Stage, String, u64)> {
+        let run = store.get(&id).unwrap().unwrap();
+        run.run_reports
+            .into_iter()
+            .map(|report| (report.stage, report.text, report.at))
+            .collect()
+    };
+
+    let store = reopen(&stored);
+    store.set_usage(&id, usage(1, true)).unwrap();
+    let first = reports(&store);
+    let stages: Vec<_> = first.iter().map(|report| report.0).collect();
+    assert_eq!(
+        stages,
+        [Stage::Define, Stage::Define, Stage::Build],
+        "{first:?}"
+    );
+
+    // Define's share turns out to be the coordinator's: its warning goes, the others stay.
+    store.set_usage(&id, usage(2, false)).unwrap();
+    let corrected = [first[0].clone(), first[2].clone()];
+    assert_eq!(reports(&store), corrected);
+
+    // A changed override neither rewrites, repeats nor withdraws the warning, even one allowing the model.
+    let mut overridden = store.list().unwrap().remove(0);
+    for model in ["haiku", "claude-opus-5-5"] {
+        overridden.model_routing.as_mut().unwrap().overrides =
+            serde_json::from_value(serde_json::json!({"build": {"model": model}})).unwrap();
+        let store = reopen(&overridden);
+        store.set_usage(&id, usage(3, false)).unwrap();
+        store.set_usage(&id, usage(4, false)).unwrap();
+        assert_eq!(reports(&store), corrected, "{model}");
+    }
 }
 
 fn event_store() -> (TestDir, RunStore, String) {

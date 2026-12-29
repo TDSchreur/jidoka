@@ -1,5 +1,7 @@
 //! The run records and the one way to change them safely.
 
+use std::collections::HashSet;
+
 use super::*;
 
 /// The run records, shared by clones: usage is collected in the background on a clone.
@@ -753,60 +755,7 @@ impl RunStore {
     /// Replaces the usage of a run. A failed save leaves the stored usage as it was.
     pub(crate) fn set_usage(&self, id: &str, usage: Usage) -> io::Result<()> {
         self.collect(id, |run| {
-            if let Some(routing) = &run.model_routing {
-                for row in usage
-                    .rows
-                    .iter()
-                    .filter(|row| routing.counts_model_usage(&row.model))
-                {
-                    let completed = run.status == RunStatus::Done
-                        || run.timeline.windows(2).any(|marks| {
-                            marks[0].stage == row.stage && marks[1].stage != row.stage
-                        });
-                    // The coordinator keeps its own model; only subagent usage is judged against the routing.
-                    // Without a current route, coordinator and subagent work may both be legitimate.
-                    if let Some(choice) = routing.choice_for(row.stage).or_else(|| {
-                        (row.stage == Stage::Finish)
-                            .then(|| routing.choice_for(Stage::Build))
-                            .flatten()
-                    }) && completed
-                        && crate::usage::token_usage::has_judged_subagents(
-                            &row.subagents,
-                            &row.carried_over,
-                        )
-                        && !routing.allows_model(row.stage, &row.model)
-                    {
-                        // Log model names are untrusted and can exceed a run report's size limit.
-                        let model: String = row.model.chars().take(50).collect();
-                        let model = crate::run::inspect::shown(&model);
-                        let assigned = choice
-                            .entries()
-                            .map(|entry| entry.model.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" or ");
-                        let text = format!(
-                            "{}{} subagent usage recorded model {} while {} was assigned",
-                            crate::routing::WARNING_PREFIX,
-                            row.stage.name(),
-                            model,
-                            assigned
-                        );
-                        if run.run_reports.len() < MAX_REPORTS_PER_RUN
-                            && !run
-                                .run_reports
-                                .iter()
-                                .any(|report| report.stage == row.stage && report.text == text)
-                        {
-                            run.run_reports.push(RunReport {
-                                kind: ReportKind::Activity,
-                                text,
-                                stage: row.stage,
-                                at: usage.collected_at,
-                            });
-                        }
-                    }
-                }
-            }
+            reconcile_routing_warnings(run, &usage);
             run.usage = Some(usage);
             Ok(Edit::Save)
         })
@@ -906,6 +855,95 @@ impl RunStore {
             return Err(error);
         }
         Ok(true)
+    }
+}
+
+/// Subagent usage that is judged against the model routing.
+struct JudgedUsage<'a> {
+    stage: Stage,
+    model: &'a str,
+    /// A warning's text up to the assigned models, which an override may change.
+    subject: String,
+}
+
+/// Withdraws the stored model routing warnings `usage` no longer shows and adds the new ones.
+fn reconcile_routing_warnings(run: &mut Run, usage: &Usage) {
+    let Some(routing) = &run.model_routing else {
+        return;
+    };
+    let judged: Vec<JudgedUsage> = usage
+        .rows
+        .iter()
+        .filter(|row| {
+            routing.counts_model_usage(&row.model)
+                // The coordinator keeps its own model; only subagent usage is judged against the routing.
+                && crate::usage::token_usage::has_judged_subagents(
+                    &row.subagents,
+                    &row.carried_over,
+                )
+        })
+        .map(|row| {
+            // Log model names are untrusted and can exceed a run report's size limit.
+            let model: String = row.model.chars().take(50).collect();
+            JudgedUsage {
+                stage: row.stage,
+                model: &row.model,
+                subject: format!(
+                    "{}{} subagent usage recorded model {} while ",
+                    crate::routing::WARNING_PREFIX,
+                    row.stage.name(),
+                    crate::run::inspect::shown(&model)
+                ),
+            }
+        })
+        .collect();
+
+    // A stored warning is judged by the usage alone: a later routing change does not make it false.
+    // Rows are also split by ticket and rework, so only one warning is kept or added per subject.
+    let mut warned = HashSet::new();
+    run.run_reports.retain(|report| {
+        if !matches!(report.kind, ReportKind::Activity)
+            || !report.text.starts_with(crate::routing::WARNING_PREFIX)
+        {
+            return true;
+        }
+        judged
+            .iter()
+            .find(|row| row.stage == report.stage && report.text.starts_with(&row.subject))
+            .is_some_and(|row| warned.insert(row.subject.as_str()))
+    });
+
+    for row in &judged {
+        let completed = run.status == RunStatus::Done
+            || run
+                .timeline
+                .windows(2)
+                .any(|marks| marks[0].stage == row.stage && marks[1].stage != row.stage);
+        // Without a current route, coordinator and subagent work may both be legitimate.
+        let Some(choice) = routing.choice_for(row.stage).or_else(|| {
+            (row.stage == Stage::Finish)
+                .then(|| routing.choice_for(Stage::Build))
+                .flatten()
+        }) else {
+            continue;
+        };
+        if completed
+            && !routing.allows_model(row.stage, row.model)
+            && run.run_reports.len() < MAX_REPORTS_PER_RUN
+            && warned.insert(row.subject.as_str())
+        {
+            let assigned = choice
+                .entries()
+                .map(|entry| entry.model.as_str())
+                .collect::<Vec<_>>()
+                .join(" or ");
+            run.run_reports.push(RunReport {
+                kind: ReportKind::Activity,
+                text: format!("{}{assigned} was assigned", row.subject),
+                stage: row.stage,
+                at: usage.collected_at,
+            });
+        }
     }
 }
 
