@@ -1,5 +1,5 @@
 //! Input and response boundaries in coordinator session logs. Conversation text is never retained.
-use crate::usage::agent_logs::timestamp;
+use crate::usage::agent_logs::{codex_hit_usage_limit, timestamp};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -112,7 +112,10 @@ impl Parser {
                 self.codex_sync.clear();
                 Some(Signal::Resumed)
             }
-            (Some("event_msg"), Some("task_complete")) if self.pending.is_empty() => {
+            // A turn that hit the usage limit is left to the pause, which names the reason.
+            (Some("event_msg"), Some("task_complete"))
+                if self.pending.is_empty() && !codex_hit_usage_limit(payload) =>
+            {
                 Some(Signal::Finished)
             }
             (Some("response_item"), Some("function_call"))

@@ -788,6 +788,13 @@ fn activity_line(kind: &str, at: u64) -> String {
     json!({"type": kind, "timestamp": iso(at), "message": {"content": "SECRET text"}}).to_string()
 }
 
+/// The end of a Codex turn that failed with the given error.
+fn codex_limit_line(ts: &str, error: &str) -> String {
+    json!({"type":"event_msg", "timestamp":ts, "payload":{"type":"task_complete", "turn_id":"t",
+        "last_agent_message":null, "error":{"message":"SECRET", "codex_error_info":error}}})
+    .to_string()
+}
+
 /// A run from second 0 whose Claude session `S1` names it, with the given extra log lines.
 fn pause_world(lines: Vec<String>) -> (World, Run) {
     let world = World::new();
@@ -985,7 +992,7 @@ fn codex_coordinator_response_needs_attention_until_the_next_turn() {
 }
 
 #[test]
-fn codex_compaction_and_a_full_rate_limit_are_pauses_that_end_at_the_next_message() {
+fn codex_compaction_and_a_usage_limit_error_are_pauses_that_end_at_the_next_message() {
     let world = World::new();
     let target = run(RUN_A, &[(0, "build", None, None)], None, &["s1"]);
     let token_count = |at: u64, used: f64| {
@@ -1006,7 +1013,8 @@ fn codex_compaction_and_a_full_rate_limit_are_pauses_that_end_at_the_next_messag
         message(20, "assistant"),
         json!({"type":"event_msg", "timestamp":iso(25), "payload":{"type":"context_compacted"}})
             .to_string(),
-        token_count(30, 100.0),
+        token_count(29, 100.0),
+        codex_limit_line(&iso(30), "usage_limit_exceeded"),
     ];
     let path = "codex/sessions/2026/11/05/rollout-fixture.jsonl";
     let sub = "codex/sessions/2026/11/05/rollout-sub.jsonl";
@@ -1419,6 +1427,57 @@ mod auto_block {
         assert_eq!(
             resumed.usage.unwrap().pauses[0].resumed_at,
             Some(f.began + 3_600_000)
+        );
+    }
+
+    #[test]
+    fn a_codex_usage_limit_names_the_block_reason_and_later_activity_resumes_the_run() {
+        let f = Fixture::new();
+        let ts = |ms: u64| timestamps::iso(f.began + ms);
+        let claim =
+            json!({"type":"response_item", "timestamp":ts(0), "payload":{"type":"function_call",
+            "name":"exec_command", "call_id":"c",
+            "arguments":json!({"cmd": format!("jidoka run update {}", f.id)}).to_string()}})
+            .to_string();
+        let mut lines = vec![codex_meta_line("s1", None), claim];
+        // Rollouts are filed by day, and days before the run are not read.
+        let path = format!(
+            "codex/sessions/{}/rollout-fixture.jsonl",
+            timestamps::day(f.began).replace('-', "/")
+        );
+        let mut collect = |line: String| {
+            lines.push(line);
+            f.world.write(&path, &lines);
+            collect_and_store(&f.store, &f.id, &f.settings).unwrap();
+            f.run()
+        };
+
+        let other = collect(codex_limit_line(&ts(1_000), "other"));
+        assert_eq!(
+            other.blocking_reason.as_deref(),
+            Some("Agent stopped; it may need you")
+        );
+        let started = |ms: u64| {
+            json!({"type":"event_msg", "timestamp":ts(ms), "payload":{"type":"task_started"}})
+                .to_string()
+        };
+        assert_eq!(collect(started(2_000)).status, RunStatus::Running);
+
+        let limited = collect(codex_limit_line(&ts(3_000), "usage_limit_exceeded"));
+        assert_eq!(limited.status, RunStatus::Blocked);
+        assert_eq!(
+            limited.blocking_reason.as_deref(),
+            Some("Usage limit reached")
+        );
+
+        let message = json!({"type":"response_item", "timestamp":ts(4_000),
+            "payload":{"type":"message", "role":"user"}})
+        .to_string();
+        let resumed = collect(message);
+        assert_eq!(resumed.status, RunStatus::Running);
+        assert_eq!(
+            resumed.usage.unwrap().pauses[0].resumed_at,
+            Some(f.began + 4_000)
         );
     }
 

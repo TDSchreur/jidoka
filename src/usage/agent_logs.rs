@@ -200,6 +200,11 @@ pub(crate) fn timestamp(value: Option<&Value>) -> Option<u64> {
     timestamps::parse(value?.as_str()?)
 }
 
+/// Whether a Codex `task_complete` payload says its turn ended at the account's usage limit.
+pub(crate) fn codex_hit_usage_limit(payload: &Value) -> bool {
+    payload["error"]["codex_error_info"] == "usage_limit_exceeded"
+}
+
 pub(crate) fn modified_ms(path: &Path) -> Option<u64> {
     let modified = fs::symlink_metadata(path).ok()?.modified().ok()?;
     u64::try_from(modified.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()

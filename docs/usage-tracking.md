@@ -53,14 +53,14 @@ Pauses are what each agent logs, nothing more ([ADR-0035](adr/0035-usage-trackin
 | --- | --- |
 | Claude Code | Context compaction (`compact_boundary`), usage limits (rate-limit API error). |
 | Copilot CLI | Context compaction (`session.compaction_start`) only. |
-| Codex | Context compaction (`compacted`, older `context_compacted`) and usage limits, inferred from a `token_count` rate-limit snapshot with a window at 100% or more (Codex does not persist the error; with credits this can show a short pause). |
+| Codex | Context compaction (`compacted`, older `context_compacted`) and usage limits (a `task_complete` with the error `usage_limit_exceeded`; older Codex versions that do not log it show no usage-limit pause). |
 
 - A pause ends at the coordinator session's next user or assistant message. Context compaction clears itself, so it shows as blocked, outside **Needs you**; usage limits and unclear blocks stay under it.
 - Pauses and idle gaps show in run details and `run inspect`. Active and auto-blocked runs are checked about once a minute; one idle for seven days is dropped.
 - Attention detection works with token counts off (`jidoka dashboard --no-usage` or `JIDOKA_USAGE=off`).
 - Browser notifications need the dashboard open and "Notify me" enabled.
 
-**Validated.** Claude Code and Codex logs were inspected on a real machine, Copilot's events in real sessions; all three formats have fixture tests, and the Codex pause shapes fixtures only. Log formats are not stable: when one changes, logs show `partial` or `not tracked`, not wrong numbers.
+**Validated.** Claude Code and Codex logs were inspected on a real machine, Copilot's events in real sessions; all three formats have fixture tests, and the Codex compaction shapes fixtures only. Log formats are not stable: when one changes, logs show `partial` or `not tracked`, not wrong numbers.
 
 ## Request analysis
 
