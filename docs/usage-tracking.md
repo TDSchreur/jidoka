@@ -55,7 +55,7 @@ Pauses are what each agent logs, nothing more ([ADR-0035](adr/0035-usage-trackin
 | Agent | Pauses detected |
 | --- | --- |
 | Claude Code | Context compaction (`compact_boundary`), usage limits (rate-limit API error). |
-| Copilot CLI | Context compaction (`session.compaction_start`) only. |
+| Copilot CLI | Context compaction (`session.compaction_start`) and usage limits (a `session.error` with `errorType` `quota`, seen in a 1.0.117 log, or `rate_limit`, documented but not yet seen in a log). |
 | Codex | Context compaction (`compacted`, older `context_compacted`) and usage limits (a `task_complete` with the error `usage_limit_exceeded`; older Codex versions that do not log it show no usage-limit pause). |
 
 - A pause ends at the coordinator session's next user or assistant message. Context compaction clears itself, so it shows as blocked, outside **Needs you**; usage limits and unclear blocks stay under it.

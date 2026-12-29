@@ -2,7 +2,7 @@
 status: accepted
 ---
 
-> Partly superseded by [ADR-0056](0056-codex-usage-limits-come-from-the-turns-error.md): Codex usage limits are read from the logged error, no longer inferred from a rate-limit snapshot. The rest of this decision stands.
+> Partly superseded by [ADR-0056](0056-codex-usage-limits-come-from-the-turns-error.md): Codex usage limits are read from the logged error, no longer inferred from a rate-limit snapshot. Also by [ADR-0060](0060-copilot-usage-limits-come-from-session-errors.md): Copilot usage limits are detected. The rest of this decision stands.
 
 # Usage tracking reads only what each agent logs
 
@@ -13,7 +13,7 @@ Jidoka reads the local logs of Claude Code, Codex and Copilot CLI for token usag
 These parity gaps are known and accepted:
 
 - **Prices.** Codex does not say which cache retention a cache write used, so OpenAI models have no cache-write price, and some model IDs are unpriced (see `src/usage/cost.rs`). Such rows show an unknown or partial cost, never zero. Copilot rows on OpenAI models inherit this.
-- **Copilot usage limits** are not detected. No logged usage-limit event has been seen. Copilot shows compaction pauses only.
+- **Copilot usage limits** are read from a `session.error` with `errorType` `quota` or `rate_limit`.
 - **Codex usage limits** are read from the `usage_limit_exceeded` error on a turn's `task_complete`. Older Codex versions that do not log the error show no usage-limit pause.
 
 ## Considered options

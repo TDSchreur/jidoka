@@ -211,6 +211,15 @@ pub(crate) fn codex_hit_usage_limit(payload: &Value) -> bool {
     payload["error"]["codex_error_info"] == "usage_limit_exceeded"
 }
 
+/// Whether a Copilot record is a `session.error` for a quota or rate limit.
+pub(crate) fn copilot_hit_usage_limit(record: &Value) -> bool {
+    record["type"] == "session.error"
+        && matches!(
+            record["data"]["errorType"].as_str(),
+            Some("quota" | "rate_limit")
+        )
+}
+
 pub(crate) fn modified_ms(path: &Path) -> Option<u64> {
     let modified = fs::symlink_metadata(path).ok()?.modified().ok()?;
     u64::try_from(modified.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()

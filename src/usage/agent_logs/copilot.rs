@@ -96,14 +96,15 @@ fn copilot_skills(text: &str) -> Vec<(u64, String)> {
     skills
 }
 
-/// The compaction pauses and the moments of activity in a Copilot log; only timestamps are kept. A
-/// compaction is a `session.compaction_start` event; the session's own user and assistant messages are
-/// activity. Subagent events carry an `agentId` and do not count. Copilot writes no usage-limit event, so
-/// none is detected.
+/// The pauses and the moments of activity in a Copilot log; only kinds and timestamps are kept. A
+/// compaction is a `session.compaction_start` event, a usage limit a `session.error` for a quota or rate
+/// limit; the session's own user and assistant messages are activity. Subagent events carry an `agentId`
+/// and do not count.
 fn copilot_pauses(text: &str) -> (Vec<(PauseKind, u64)>, Vec<u64>) {
     let (mut pauses, mut activity) = (Vec::new(), Vec::new());
     for line in text.lines().filter(|line| {
         line.contains("\"session.compaction_start\"")
+            || line.contains("\"session.error\"")
             || line.contains("\"user.message\"")
             || line.contains("\"assistant.message\"")
     }) {
@@ -119,6 +120,7 @@ fn copilot_pauses(text: &str) -> (Vec<(PauseKind, u64)>, Vec<u64>) {
         match data["type"].as_str() {
             Some("session.compaction_start") => pauses.push((PauseKind::Compaction, ts)),
             Some("user.message" | "assistant.message") => activity.push(ts),
+            _ if copilot_hit_usage_limit(&data) => pauses.push((PauseKind::UsageLimit, ts)),
             _ => {}
         }
     }
