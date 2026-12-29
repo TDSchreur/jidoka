@@ -707,8 +707,9 @@ function ModelRouting() {
         <li>
           <${Code}>jidoka doctor<//> has a Model routing section. It checks that the file loads, that your agent
           supports routing, and for Claude Code that the models and efforts are ones it accepts and that nothing in the
-          environment or settings overrides them. For Codex it reports what it cannot check as skipped. The section
-          appears only when a policy file exists and is switched on.
+          environment or settings overrides them. For Codex it warns about a custom agent that replaces a built-in one
+          with its own model or effort, and for Copilot CLI about a subagent whose model is required. What it cannot
+          check reads as skipped. The section appears only when a policy file exists and is switched on.
         </li>
         <li>
           <${Code}>jidoka run inspect ${'<id>'}<//> shows, per Stage, the requested model and effort next to the models and

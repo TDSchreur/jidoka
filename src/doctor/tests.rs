@@ -815,7 +815,7 @@ fn a_codex_policy_reports_what_it_can_and_skips_the_rest() {
     assert_eq!(host.status, Status::Skipped);
     assert!(host.message.contains("0.99.1"), "{}", host.message);
     assert_eq!(routing_check(&report, "model").status, Status::Skipped);
-    assert_eq!(routing_check(&report, "overrides").status, Status::Skipped);
+    assert_eq!(routing_check(&report, "overrides").status, Status::Pass);
     assert!(
         report
             .model_routing
@@ -919,50 +919,119 @@ fn complex_choices_are_labelled_apart_from_the_stage() {
     assert!(!model.message.contains("build: gpt"), "{}", model.message);
 }
 
-#[test]
-fn a_pinned_copilot_subagent_is_a_warning_and_inherit_is_not() {
-    let policy = r#"{"agents":{"copilot":{"stages":{"build":{"model":"claude-sonnet-5.5","effort":"high"}}}}}"#;
-    let world = || {
-        World::ready()
-            .with_agent(Agent::Copilot)
-            .with_version("copilot", "GitHub Copilot CLI 1.0.0")
-            .with_policy(policy)
-    };
-    let clean = world().report(None);
-    assert_eq!(routing_check(&clean, "overrides").status, Status::Pass);
+fn write_file(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
 
-    let pinned = world();
-    let dir = pinned.project.path().join(".github/copilot");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(
-        dir.join("settings.json"),
-        "// comment\n{\"subagents\":{\"agents\":{\"reviewer\":{\"model\":\"gpt-5\",\"effortLevel\":\"inherit\"}}}}",
-    )
-    .unwrap();
-    let report = pinned.report(None);
+#[test]
+fn a_codex_agent_that_replaces_a_built_in_one_is_a_warning() {
+    type Files<'a> = &'a [(&'a str, &'a str)];
+    const PINNED: &str = "name = \"default\"\nmodel = \"gpt-6-luna\"\n";
+    let cases: [(&str, Files, [&str; 2]); 3] = [
+        (
+            "home",
+            &[(".codex/agents/any-name.toml", PINNED)],
+            ["model=gpt-6-luna", "any-name.toml"],
+        ),
+        (
+            "project",
+            &[(
+                ".codex/agents/team/a.toml",
+                "name = \"worker\"\nmodel_reasoning_effort = \"low\"\n",
+            )],
+            ["model_reasoning_effort=low", "a.toml"],
+        ),
+        (
+            "project",
+            &[
+                (
+                    ".codex/config.toml",
+                    "[agents.default]\nconfig_file = \"roles/d.toml\"\n",
+                ),
+                (".codex/roles/d.toml", "model = \"gpt-6-luna\"\n"),
+            ],
+            ["agent default sets model=gpt-6-luna", "d.toml"],
+        ),
+    ];
+    for (base, files, expected) in cases {
+        let world = codex_world(None);
+        let base = match base {
+            "home" => world.home.path(),
+            _ => world.project.path(),
+        };
+        for (file, text) in files {
+            write_file(&base.join(file), text);
+        }
+        let report = world.report(None);
+        assert!(report.ok, "{}", render(&report));
+        let check = routing_check(&report, "overrides");
+        assert_eq!(check.status, Status::Warning, "{}", check.message);
+        for part in expected {
+            assert!(check.message.contains(part), "{}", check.message);
+        }
+    }
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    write_file(&elsewhere.path().join("agents/x.toml"), PINNED);
+    let mut world = codex_world(None);
+    world
+        .vars
+        .insert("CODEX_HOME".into(), elsewhere.path().into());
+    let report = world.report(None);
+    assert_eq!(routing_check(&report, "overrides").status, Status::Warning);
+}
+
+#[test]
+fn other_codex_agents_pass_and_an_unreadable_one_is_skipped() {
+    let world = codex_world(None);
+    let agents = world.home.path().join(".codex/agents");
+    write_file(
+        &agents.join("reviewer.toml"),
+        "name = \"reviewer\"\nmodel = \"gpt-6-luna\"\n",
+    );
+    write_file(&agents.join("default.toml"), "name = \"default\"\n");
+    let report = world.report(None);
+    assert_eq!(routing_check(&report, "overrides").status, Status::Pass);
+
+    write_file(&agents.join("broken.toml"), "name = ");
+    let report = world.report(None);
+    assert!(report.ok, "{}", render(&report));
+    let check = routing_check(&report, "overrides");
+    assert_eq!(check.status, Status::Skipped);
+    assert!(check.message.contains("broken.toml"), "{}", check.message);
+}
+
+#[test]
+fn only_a_required_copilot_model_policy_is_a_warning() {
+    let policy = r#"{"agents":{"copilot":{"stages":{"build":{"model":"claude-sonnet-5.5","effort":"high"}}}}}"#;
+    let world = World::ready()
+        .with_agent(Agent::Copilot)
+        .with_version("copilot", "GitHub Copilot CLI 1.0.0")
+        .with_policy(policy);
+    let file = world.project.path().join(".github/copilot/settings.json");
+    write_file(
+        &file,
+        "// comment\n{\"subagents\":{\"agents\":{\"explore\":{\"model\":\"gpt-5\",\"effortLevel\":\"low\"}}}}",
+    );
+    let report = world.report(None);
+    assert_eq!(routing_check(&report, "overrides").status, Status::Pass);
+
+    write_file(
+        &file,
+        r#"{"subagents":{"agents":{"explore":{"model":"gpt-5","modelPolicy":"required"}}}}"#,
+    );
+    let report = world.report(None);
+    assert!(report.ok, "{}", render(&report));
     let check = routing_check(&report, "overrides");
     assert_eq!(check.status, Status::Warning);
     assert!(
         check
             .message
-            .contains("subagents.agents.reviewer.model=gpt-5")
+            .contains("subagents.agents.explore.modelPolicy=required")
             && check.message.contains("settings.json"),
         "{}",
         check.message
-    );
-    assert!(!check.message.contains("effortLevel"), "{}", check.message);
-
-    let inherit = world();
-    let dir = inherit.home.path().join(".copilot");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(
-        dir.join("settings.json"),
-        r#"{"subagents":{"agents":{"reviewer":{"model":"inherit"}}}}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        routing_check(&inherit.report(None), "overrides").status,
-        Status::Pass
     );
 }
 

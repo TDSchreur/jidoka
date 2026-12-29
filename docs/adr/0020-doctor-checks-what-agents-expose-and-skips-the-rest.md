@@ -18,3 +18,7 @@ status: accepted
 
 - Codex `overrides` and Copilot model availability stay unchecked; the docs say so.
 - A Codex catalog that changes shape turns `model` and `effort` into `skipped`, not into a false warning.
+
+## Correction (2026-12-29)
+
+The decision stands; two facts above do not. A Codex `overrides` check is possible: a custom agent named `default`, `worker` or `explorer` replaces the built-in one, and its `model` and `model_reasoning_effort` take precedence over the values passed to a spawn, so doctor reads the custom agent files. The Copilot CLI order is documented and was observed with 1.0.129: the model passed for a subagent beats a `subagents` setting, except when its `modelPolicy` is `required`, so doctor warns about that only (#819).

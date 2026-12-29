@@ -18,6 +18,7 @@ use std::{
     process::Command,
 };
 
+mod codex_agents;
 mod provider;
 mod routing;
 
