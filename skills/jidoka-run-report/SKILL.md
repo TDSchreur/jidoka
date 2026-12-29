@@ -40,8 +40,10 @@ Also read the run's plan file if `inspect` names one, and the agent's session lo
 | Agent | Log, found by session id | Folder variable |
 | --- | --- | --- |
 | Claude Code | `~/.claude/projects/<project>/<id>.jsonl`, plus a `subagents` folder next to it | `CLAUDE_CONFIG_DIR` |
-| Codex | `~/.codex/sessions/<year>/<month>/<day>/rollout-...<id>.jsonl` | `CODEX_HOME` |
+| Codex | `~/.codex/sessions/<year>/<month>/<day>/rollout-...<id>.jsonl`, or `rollout-...<id>.jsonl.zst` for an older log | `CODEX_HOME` |
 | Copilot | `~/.copilot/session-state/<id>/events.jsonl` | `COPILOT_HOME` |
+
+Codex compresses older logs to `.jsonl.zst`. When both forms exist, read the plain `.jsonl`, as Jidoka does. Read a compressed log through a pipe, for example `zstd -dc <file> | grep <time>` when `zstd` is installed, and never write a decompressed copy next to the original: Jidoka would read that copy instead. If you cannot decompress it, say in the report that the log was not read.
 
 Search the folder for a file or folder name containing the id; never search file contents of the whole tree. A log is the only way to see what the agent was doing at a given time, such as when a block began. If you are inside the run's own session you already have that history. Read the entries around that time, not the whole file.
 

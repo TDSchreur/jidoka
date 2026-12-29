@@ -12,11 +12,11 @@ An explicit `patch`, `minor` or exact version request holds through resyncs and 
 
 Do not publish manually or push tags as a substitute for the release workflow. The installers need all release assets. A public one-line installer also requires the repository and release to be accessible to its users.
 
-The release workflow uses the Rust version pinned in [rust-toolchain.toml](../rust-toolchain.toml), shared with local verification and CI. Dependabot proposes updates to it, which are merged by hand ([ADR-0055](adr/0055-dependabot-updates-are-grouped-and-auto-merged-except-cargo-majors.md)).
+The release workflow uses the Rust version pinned in [rust-toolchain.toml](../rust-toolchain.toml), shared with local verification and CI. Dependabot proposes updates to it, which are merged by hand ([ADR-0061](adr/0061-dependabot-updates-are-grouped-and-auto-merged-except-cargo-majors.md)).
 
 ## Branch protection
 
-The matching rules from the old project are captured in `.github/rulesets/`: `develop` requires a squash PR, signed commits, linear history, resolved review threads and a successful up-to-date `ci-ok`; `master` requires a merge-commit PR, signed commits, resolved review threads and `ci-ok`. Both prevent deletion and force pushes. Release tags cannot be updated or deleted except by the repository administrator. The [Dependabot auto-merge workflow](../.github/workflows/dependabot-auto-merge.yml) also needs the repository setting "Allow auto-merge" (Settings → General); see [ADR-0055](adr/0055-dependabot-updates-are-grouped-and-auto-merged-except-cargo-majors.md).
+The matching rules from the old project are captured in `.github/rulesets/`: `develop` requires a squash PR, signed commits, linear history, resolved review threads and a successful up-to-date `ci-ok`; `master` requires a merge-commit PR, signed commits, resolved review threads and `ci-ok`. Both prevent deletion and force pushes. Release tags cannot be updated or deleted except by the repository administrator. The [Dependabot auto-merge workflow](../.github/workflows/dependabot-auto-merge.yml) also needs the repository setting "Allow auto-merge" (Settings → General); see [ADR-0061](adr/0061-dependabot-updates-are-grouped-and-auto-merged-except-cargo-majors.md).
 
 These rulesets are active on GitHub. If they need to be recreated, apply each file and verify the rules in GitHub:
 
