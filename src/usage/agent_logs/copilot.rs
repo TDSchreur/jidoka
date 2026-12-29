@@ -39,9 +39,13 @@ struct Calls {
     drives: HashSet<String>,
 }
 
+/// The only longer cache lifetime Anthropic offers, as Copilot's `cacheTtlSeconds` writes it.
+const ONE_HOUR_SECONDS: u64 = 3600;
+
 /// The tokens of a Copilot `usage` object, or `None` when it reports neither input nor output. Copilot
 /// counts cache reads and writes inside `inputTokens`; both are taken out of input. Reasoning tokens are part
-/// of output.
+/// of output. A Claude model's record with a one-hour `cacheTtlSeconds` wrote all its cache with that
+/// lifetime.
 fn copilot_tokens(usage: &Value) -> Option<Tokens> {
     let (input, read, write, output) = (
         count(usage.get("inputTokens")),
@@ -52,6 +56,8 @@ fn copilot_tokens(usage: &Value) -> Option<Tokens> {
     if input.is_none() && output.is_none() {
         return None;
     }
+    let one_hour = model_name(&usage["model"]).is_some_and(|model| model.starts_with("claude-"))
+        && count(usage.get("cacheTtlSeconds")) == Some(ONE_HOUR_SECONDS);
     Some(Tokens {
         input: input.map(|n| {
             n.saturating_sub(read.unwrap_or(0))
@@ -59,6 +65,7 @@ fn copilot_tokens(usage: &Value) -> Option<Tokens> {
         }),
         cache_read: read,
         cache_write: write,
+        cache_write_1h: write.filter(|_| one_hour),
         output,
         reasoning: count(usage.get("reasoningTokens")),
     })

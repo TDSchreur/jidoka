@@ -15,7 +15,7 @@ The dashboard reads token counts from your agents' session logs and shows them p
 | --- | --- |
 | Input | Input tokens not read from the cache. |
 | Cache read | Input served from the cache. |
-| Cache write | Tokens written to the cache. |
+| Cache write | Tokens written to the cache. Where the log says so, the part with a one-hour lifetime is stored too, as `cache_write_1h`; it is not added again. |
 | Output | Output tokens, including reasoning where the agent counts it in output. |
 
 **Fresh tokens** (input excluding cache reads, plus cache writes and output) are the headline figure, with cache reads beside them. Reasoning is "of which", never added twice. Codex and Copilot report cached tokens inside input; the dashboard takes them out. An unreported count is `n/a`, never zero.
@@ -24,6 +24,7 @@ The dashboard reads token counts from your agents' session logs and shows them p
 
 - Cost is computed when you look, never stored.
 - Codex cached tokens use the cached-input rate; reasoning is billed as output.
+- Claude cache writes have two rates: five minutes and one hour. Claude Code logs how many tokens had a one-hour lifetime. Copilot CLI counts all cache writes of a Claude model as one-hour when the record has `cacheTtlSeconds` 3600. When the lifetime is unknown, the five-minute rate is used, so the estimate can be too low. Runs that are not collected again keep the old five-minute estimate ([ADR-0058](adr/0058-the-run-record-stores-the-one-hour-part-of-cache-writes.md)).
 - Requests over 272,000 input tokens use the long-context rates of models that list them (gpt-6.x, gpt-5.6-x, gpt-5.5, gpt-5.4). Claude Haiku 5.5 is priced for prompts up to 100,000 tokens only, so larger requests are underestimated ([ADR-0022](adr/0022-haiku-5-5-is-priced-at-its-short-context-tier-only.md)).
 - An OpenAI row with cache writes is `unknown` (retention not reported).
 - An unpriced model (such as `codex-auto-review` or `gpt-5-codex`) or a row with neither input nor output is `unknown`, never `$0.00`. Mixed priced and unpriced rows total as `>= $X (partial)` naming the unpriced models; with no priced row, `unknown`. In `/api/runs` unknown is `null`.

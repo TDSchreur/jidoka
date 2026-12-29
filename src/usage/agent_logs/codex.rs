@@ -468,6 +468,7 @@ pub(crate) fn codex_tokens(usage: &Value) -> Tokens {
         }),
         cache_read: cached,
         cache_write: written,
+        cache_write_1h: None,
         output: count(usage.get("output_tokens")),
         reasoning: count(usage.get("reasoning_output_tokens")),
     }

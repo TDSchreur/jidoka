@@ -20,6 +20,13 @@ pub(crate) struct Rates {
     pub(crate) output: f64,
 }
 
+/// The cache-write rates of a model by lifetime, USD per million tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct CacheWrite {
+    pub(crate) five_minutes: f64,
+    pub(crate) one_hour: f64,
+}
+
 /// US dollars per million tokens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Price {
@@ -27,17 +34,26 @@ pub(crate) struct Price {
     pub(crate) output: f64,
     pub(crate) cache_read: f64,
     /// `None` when the price of a cache write is not known: tokens written to the cache make the cost unknown.
-    pub(crate) cache_write: Option<f64>,
+    pub(crate) cache_write: Option<CacheWrite>,
     /// Rates for a request above the long-context threshold, when the model has them.
     pub(crate) long: Option<Rates>,
 }
 
-const fn price(input: f64, output: f64, cache_read: f64, cache_write: f64) -> Price {
+const fn price(
+    input: f64,
+    output: f64,
+    cache_read: f64,
+    five_minute_write: f64,
+    one_hour_write: f64,
+) -> Price {
     Price {
         input,
         output,
         cache_read,
-        cache_write: Some(cache_write),
+        cache_write: Some(CacheWrite {
+            five_minutes: five_minute_write,
+            one_hour: one_hour_write,
+        }),
         long: None,
     }
 }
@@ -58,9 +74,9 @@ const fn openai(short: Rates, long: Option<Rates>) -> Price {
 ///
 /// Claude source: https://platform.claude.com/docs/en/about-claude/pricing, read on 2026-12-29. Cache reads
 /// are listed explicitly for Fable 5.1 ($0.25), Fable 5.2 ($0.20), Opus 5.5 and 5.6 ($0.20) and Sonnet 5.5
-/// and 5.6 ($0.10). The claude-opus-4-8 and claude-haiku-5-5 cache prices are derived from Anthropic's
-/// documented multipliers: 0.1x input for a cache read, 1.25x input for a 5-minute cache write. Other cache
-/// writes are the documented 1.25x input price. Haiku 5.5 is priced at its up-to-100K-token tier only
+/// and 5.6 ($0.10). The claude-opus-4-8 and claude-haiku-5-5 cache-read prices are derived from Anthropic's
+/// documented multiplier of 0.1x input. Five-minute and one-hour cache-write prices are the ones the page
+/// lists; a write whose lifetime a log does not report is priced at five minutes. Haiku 5.5 is priced at its up-to-100K-token tier only
 /// ($0.10 in, $0.50 out; $0.50 and $2.50 beyond 100K): the stored long-context split uses one threshold for
 /// every model, so its requests above 100K input tokens are underestimated (ADR-0022). Other Claude prices
 /// have no long tier.
@@ -75,15 +91,21 @@ const fn openai(short: Rates, long: Option<Rates>) -> Price {
 /// codex-auto-review, gpt-5-codex, gpt-5.1-codex, gpt-5.2-codex and codex-mini-latest) are unknown; Priority,
 /// Flex, Batch and regional uplifts are not applied.
 pub(crate) const PRICES: &[(&str, Price)] = &[
-    ("claude-fable-5-1", price(10.0, 50.0, 0.25, 12.5)),
-    ("claude-fable-5-2", price(8.0, 40.0, 0.20, 10.0)),
-    ("claude-opus-5-6", price(4.0, 20.0, 0.20, 5.0)),
-    ("claude-sonnet-5-6", price(2.0, 10.0, 0.10, 2.5)),
-    ("claude-haiku-4-5", price(1.0, 5.0, 0.10, 1.25)),
-    ("claude-opus-5-5", price(4.0, 20.0, 0.20, 5.0)),
-    ("claude-sonnet-5-5", price(2.0, 10.0, 0.10, 2.5)),
-    ("claude-haiku-5-5", price(0.10, 0.50, 0.01, 0.125)),
-    ("claude-opus-4-8", price(5.0, 25.0, 0.50, 6.25)),
+    ("claude-fable-5-1", price(10.0, 50.0, 0.25, 12.5, 20.0)),
+    ("claude-fable-5-2", price(8.0, 40.0, 0.20, 10.0, 16.0)),
+    ("claude-opus-5-6", price(4.0, 20.0, 0.20, 5.0, 8.0)),
+    ("claude-sonnet-5-6", price(2.0, 10.0, 0.10, 2.5, 4.0)),
+    ("claude-haiku-4-5", price(1.0, 5.0, 0.10, 1.25, 2.0)),
+    ("claude-opus-5-5", price(4.0, 20.0, 0.20, 5.0, 8.0)),
+    ("claude-sonnet-5-5", price(2.0, 10.0, 0.10, 2.5, 4.0)),
+    ("claude-haiku-5-5", price(0.10, 0.50, 0.01, 0.125, 0.20)),
+    ("claude-opus-4-8", price(5.0, 25.0, 0.50, 6.25, 10.0)),
+    ("claude-fable-5", price(10.0, 50.0, 1.0, 12.5, 20.0)),
+    ("claude-opus-5", price(5.0, 25.0, 0.50, 6.25, 10.0)),
+    ("claude-opus-4-7", price(5.0, 25.0, 0.50, 6.25, 10.0)),
+    ("claude-opus-4-6", price(5.0, 25.0, 0.50, 6.25, 10.0)),
+    ("claude-sonnet-5", price(2.0, 10.0, 0.20, 2.5, 4.0)),
+    ("claude-sonnet-4-6", price(3.0, 15.0, 0.30, 3.75, 6.0)),
     (
         "gpt-6-3-astra",
         openai(
@@ -350,13 +372,17 @@ fn minus(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 }
 
 /// Cost of `tokens` in dollars times a million: each count times its per-million price, `rates` for input,
-/// cache reads and output and `cache_write` for cache writes (uncounted fields add nothing).
-fn cost_at(tokens: &Tokens, rates: &Rates, cache_write: f64) -> f64 {
+/// cache reads and output and `cache_write` for cache writes (uncounted fields add nothing). The one-hour
+/// part of the cache writes, at most all of them, costs the one-hour rate and the rest the five-minute one.
+fn cost_at(tokens: &Tokens, rates: &Rates, cache_write: &CacheWrite) -> f64 {
     let part = |count: Option<u64>, per_million: f64| count.unwrap_or(0) as f64 * per_million;
+    let written = tokens.cache_write.unwrap_or(0);
+    let one_hour = tokens.cache_write_1h.unwrap_or(0).min(written);
     part(tokens.input, rates.input)
         + part(tokens.output, rates.output)
         + part(tokens.cache_read, rates.cache_read)
-        + part(tokens.cache_write, cache_write)
+        + part(Some(written - one_hour), cache_write.five_minutes)
+        + part(Some(one_hour), cache_write.one_hour)
 }
 
 /// The cost of one set of tokens in dollars; `long_context` is the part of them from requests above the
@@ -368,10 +394,10 @@ pub(crate) fn tokens_cost(tokens: &Tokens, long_context: &Tokens, price: &Price)
         return None;
     }
     let written = tokens.cache_write.unwrap_or(0);
-    let write_price = match price.cache_write {
-        Some(p) => p,
+    let write_rates = match price.cache_write {
+        Some(rates) => rates,
         None if written > 0 => return None,
-        None => 0.0,
+        None => CacheWrite::default(),
     };
     let (short, long) = match &price.long {
         Some(_) => (
@@ -379,6 +405,7 @@ pub(crate) fn tokens_cost(tokens: &Tokens, long_context: &Tokens, price: &Price)
                 input: minus(tokens.input, long_context.input),
                 cache_read: minus(tokens.cache_read, long_context.cache_read),
                 cache_write: minus(tokens.cache_write, long_context.cache_write),
+                cache_write_1h: minus(tokens.cache_write_1h, long_context.cache_write_1h),
                 output: minus(tokens.output, long_context.output),
                 reasoning: None,
             },
@@ -391,9 +418,9 @@ pub(crate) fn tokens_cost(tokens: &Tokens, long_context: &Tokens, price: &Price)
         cache_read: price.cache_read,
         output: price.output,
     };
-    let mut total = cost_at(&short, &short_rates, write_price);
+    let mut total = cost_at(&short, &short_rates, &write_rates);
     if let Some(rates) = &price.long {
-        total += cost_at(&long, rates, write_price);
+        total += cost_at(&long, rates, &write_rates);
     }
     Some(total / 1e6)
 }
@@ -517,7 +544,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const TABLE: &[(&str, Price)] = &[("m-priced", price(2.0, 10.0, 0.5, 3.0))];
+    const TABLE: &[(&str, Price)] = &[("m-priced", price(2.0, 10.0, 0.5, 3.0, 4.0))];
 
     fn usage(rows: serde_json::Value) -> Usage {
         serde_json::from_value(json!({"status": "tracked", "collected_at": 0, "rows": rows}))
@@ -534,7 +561,7 @@ mod tests {
 
     #[test]
     fn a_dotted_model_id_is_priced_like_its_dashed_form() {
-        let table: Table = &[("claude-m-5-5", price(2.0, 10.0, 0.5, 3.0))];
+        let table: Table = &[("claude-m-5-5", price(2.0, 10.0, 0.5, 3.0, 4.0))];
         assert!(lookup(table, "claude-m-5.5").is_some());
         assert!(lookup(table, "claude-m-5-5").is_some());
         assert!(lookup(table, "claude-m-5.6").is_none());
@@ -565,6 +592,52 @@ mod tests {
         assert!((cost.usd.unwrap() - 5.6).abs() < 1e-9);
         assert_eq!(format(&cost), "$5.60");
         assert!(!cost.partial);
+    }
+
+    #[test]
+    fn cache_writes_are_priced_by_their_lifetime() {
+        let cost = |tokens| cost_of(&priced_row("claude-opus-5-6", tokens, json!({}))).unwrap();
+        let one_hour = json!({"input": 0, "cache_write": 1_000_000, "cache_write_1h": 1_000_000});
+        assert!((cost(one_hour) - 8.0).abs() < 1e-9);
+        // A stored row without the field, as earlier versions wrote it.
+        let unsplit = json!({"input": 0, "cache_write": 1_000_000});
+        assert!((cost(unsplit) - 5.0).abs() < 1e-9);
+        // 0.75M at 5 + 0.25M at 8 = 3.75 + 2
+        let both = json!({"input": 0, "cache_write": 1_000_000, "cache_write_1h": 250_000});
+        assert!((cost(both) - 5.75).abs() < 1e-9);
+        let more_than_written =
+            json!({"input": 0, "cache_write": 1_000_000, "cache_write_1h": 2_000_000});
+        assert!((cost(more_than_written) - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn older_claude_models_have_their_listed_prices() {
+        // Dollars for 1M each of input, output, cache read, five-minute and one-hour cache writes.
+        for (model, listed) in [
+            ("claude-fable-5", [10.0, 50.0, 1.0, 12.5, 20.0]),
+            ("claude-opus-5", [5.0, 25.0, 0.5, 6.25, 10.0]),
+            ("claude-opus-4.7", [5.0, 25.0, 0.5, 6.25, 10.0]),
+            ("claude-opus-4.6", [5.0, 25.0, 0.5, 6.25, 10.0]),
+            ("claude-sonnet-5", [2.0, 10.0, 0.2, 2.5, 4.0]),
+            ("claude-sonnet-4.6", [3.0, 15.0, 0.3, 3.75, 6.0]),
+        ] {
+            let m = 1_000_000;
+            for (tokens, expected) in [
+                json!({"input": m}),
+                json!({"output": m}),
+                json!({"input": 0, "cache_read": m}),
+                json!({"input": 0, "cache_write": m}),
+                json!({"input": 0, "cache_write": m, "cache_write_1h": m}),
+            ]
+            .into_iter()
+            .zip(listed)
+            {
+                for id in [model.to_string(), model.replace('.', "-")] {
+                    let cost = cost_of(&priced_row(&id, tokens.clone(), json!({}))).unwrap();
+                    assert!((cost - expected).abs() < 1e-9, "{id} {tokens}: {cost}");
+                }
+            }
+        }
     }
 
     #[test]

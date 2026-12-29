@@ -130,6 +130,74 @@ fn usage_and_requests_count_the_same_responses_and_tokens_for_every_agent() {
 }
 
 #[test]
+fn claude_and_copilot_report_the_one_hour_part_of_cache_writes() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots::from_homes(|agent| home.path().join(agent.name()));
+    // One response written twice, with growing counts.
+    let claude = |written: u64| {
+        json!({"type": "assistant", "timestamp": iso(10), "requestId": "req", "isSidechain": false,
+            "message": {"id": "m1", "model": "claude-test", "role": "assistant", "content": [],
+                "usage": {"input_tokens": 1, "output_tokens": 1, "cache_creation_input_tokens": written + 5,
+                    "cache_creation": {"ephemeral_5m_input_tokens": 5, "ephemeral_1h_input_tokens": written}}}})
+        .to_string()
+    };
+    let copilot = |at: u64, model: &str, ttl: Option<u64>| {
+        json!({"type": "session.usage_record", "timestamp": iso(at), "data": {"usage": {"model": model,
+            "apiCallId": format!("a{at}"), "inputTokens": 100, "outputTokens": 1, "cacheWriteTokens": 40,
+            "cacheTtlSeconds": ttl}}})
+        .to_string()
+    };
+    for (file, lines) in [
+        (
+            roots.get(Agent::Claude).join("slug/s1.jsonl"),
+            vec![claude(10), claude(30)],
+        ),
+        (
+            roots.get(Agent::Copilot).join("cop1/events.jsonl"),
+            vec![
+                copilot(20, "claude-test", Some(3600)),
+                copilot(21, "claude-test", Some(300)),
+                copilot(22, "claude-test", None),
+                copilot(23, "gpt-test", Some(3600)),
+            ],
+        ),
+    ] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, lines.join("\n")).unwrap();
+    }
+    let target: Run = serde_json::from_value(json!({
+        "id": RUN, "title": "t", "gates": [], "project": "/p", "stage": "build", "status": "running",
+        "timeline": [{"at": T0, "stage": "build", "rework": null, "ticket": null}],
+        "finished_at": T0 + 100_000, "sessions": ["s1", "cop1"],
+    }))
+    .unwrap();
+    let window = RunWindow::new(&target, std::slice::from_ref(&target), T0);
+    let read = read_sessions(
+        &roots,
+        &window,
+        Instant::now() + Duration::from_secs(30),
+        ReadLimits::default(),
+    );
+    let mut writes: Vec<_> = read
+        .sessions
+        .iter()
+        .flat_map(|session| &session.responses)
+        .map(|r| (r.ts - T0, r.tokens.cache_write, r.tokens.cache_write_1h))
+        .collect();
+    writes.sort_unstable();
+    assert_eq!(
+        writes,
+        [
+            (10_000, Some(35), Some(30)),
+            (20_000, Some(40), Some(40)),
+            (21_000, Some(40), None),
+            (22_000, Some(40), None),
+            (23_000, Some(40), None),
+        ]
+    );
+}
+
+#[test]
 fn copilot_deduplicates_copied_usage_events_without_call_ids() {
     let home = tempfile::tempdir().unwrap();
     let roots = Roots::from_homes(|agent| home.path().join(agent.name()));

@@ -306,6 +306,7 @@ pub(crate) fn merge_largest(into: &mut Tokens, other: &Tokens) {
     into.input = max(into.input, other.input);
     into.cache_read = max(into.cache_read, other.cache_read);
     into.cache_write = max(into.cache_write, other.cache_write);
+    into.cache_write_1h = max(into.cache_write_1h, other.cache_write_1h);
     into.output = max(into.output, other.output);
     into.reasoning = max(into.reasoning, other.reasoning);
 }
