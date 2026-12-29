@@ -245,7 +245,15 @@ pub(crate) fn collect(
                 _ => None,
             }
         })
-        .max_by_key(|(pause, requested)| (*requested, pause.at));
+        .max_by_key(|(pause, requested)| (*requested, pause.at))
+        // A usage limit hit after a finish, in any session, is the newer fact. A resumed limit counts
+        // too, or the old finish would block the run again once the limited session goes on.
+        .filter(|(finish, requested)| {
+            *requested
+                || !pauses
+                    .iter()
+                    .any(|pause| pause.kind == PauseKind::UsageLimit && pause.at > finish.at)
+        });
     let (attention, attention_requested) = match attention {
         Some((pause, requested)) => (Some(pause), requested),
         None => (None, false),
