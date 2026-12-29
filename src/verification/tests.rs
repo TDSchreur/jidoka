@@ -271,8 +271,9 @@ const PID_FILE_ENV: &str = "JIDOKA_TEST_GRANDCHILD_PID_FILE";
 /// The name of [`grandchild_helper`] as the test executable knows it.
 const GRANDCHILD_HELPER: &str = "verification::tests::grandchild_helper";
 
-/// The command of the process-tree tests: starts a long-running grandchild and waits for it, like a
-/// verification script that runs a test runner. Does nothing when [`PID_FILE_ENV`] is not set.
+/// The process-tree tests' command: starts a long-running grandchild and waits for it.
+///
+/// It stands for a verification script that runs a test runner. Does nothing when [`PID_FILE_ENV`] is not set.
 #[test]
 #[ignore = "started by the process-tree tests as their command; not a test of its own"]
 fn grandchild_helper() {
