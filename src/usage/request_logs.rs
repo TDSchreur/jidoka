@@ -1,12 +1,14 @@
 //! Categories of model requests for `jidoka run requests`, read from the shell commands of their tool calls.
 //!
-//! Of each request it keeps the token counts and a category taken from the Bash commands of its
+//! Of each request it keeps the token counts and a category taken from the shell commands of its
 //! tool calls. The command text is dropped as soon as it is classified: nothing but categories, flags and
 //! counts leaves this module.
 
 use crate::usage::{
     agent_logs::Response,
-    shell_commands::{command_words, program_name, segments, skip_git_options},
+    shell_commands::{
+        Segment, Shell, ShellCommand, command_words, program_name, segments, skip_git_options,
+    },
     token_usage::Tokens,
 };
 use serde::Serialize;
@@ -91,6 +93,62 @@ pub(crate) fn request_of(response: &Response) -> Request {
 
 // --- categories -------------------------------------------------------------------------------------
 
+/// The PowerShell counterparts of the read-only helpers, with the aliases agents use.
+const HELPER_CMDLETS: [&str; 27] = [
+    "Get-Content",
+    "gc",
+    "type",
+    "Select-Object",
+    "select",
+    "Select-String",
+    "sls",
+    "Where-Object",
+    "where",
+    "?",
+    "Sort-Object",
+    "Measure-Object",
+    "measure",
+    "Out-String",
+    "Out-Null",
+    "ConvertFrom-Json",
+    "ConvertTo-Json",
+    "Get-Date",
+    "Get-Location",
+    "gl",
+    "Split-Path",
+    "Resolve-Path",
+    "Format-Table",
+    "ft",
+    "Format-List",
+    "fl",
+    "Get-Unique",
+];
+
+/// The PowerShell counterparts of `cd` and `echo`, with their aliases.
+const NEUTRAL_CMDLETS: [&str; 8] = [
+    "Set-Location",
+    "sl",
+    "chdir",
+    "Push-Location",
+    "Pop-Location",
+    "Write-Output",
+    "write",
+    "Write-Host",
+];
+
+/// Whether a PowerShell command is a cmdlet that does no work of its own, as `cd` or a helper in a pipe.
+fn is_supporting_cmdlet(segment: &Segment) -> bool {
+    // PowerShell ignores the case of cmdlets.
+    let is_one_of = |cmdlets: &[&str]| {
+        command_words(&segment.text).first().is_some_and(|program| {
+            cmdlets
+                .iter()
+                .any(|name| program.eq_ignore_ascii_case(name))
+        })
+    };
+    is_one_of(&NEUTRAL_CMDLETS) || (segment.plumbing && is_one_of(&HELPER_CMDLETS))
+}
+
 /// Programs that only read or reformat text. In a substitution or after a pipe they support the command they
 /// belong to; any other program there (`git apply`, `xargs`, `tee`, a script) does work of its own.
 fn is_read_only_helper(segment: &str) -> bool {
@@ -156,9 +214,13 @@ pub(crate) struct Classification {
     pub(crate) several_categories: bool,
 }
 
-/// The category of a request from its Bash commands, whether it called any other tool, and whether it
+/// The category of a request from its shell commands, whether it called any other tool, and whether it
 /// called any tool at all.
-pub(crate) fn classify(commands: &[String], other_tool: bool, any_tool: bool) -> Classification {
+pub(crate) fn classify(
+    commands: &[ShellCommand],
+    other_tool: bool,
+    any_tool: bool,
+) -> Classification {
     if !any_tool {
         return Classification {
             category: Category::TextOnly,
@@ -170,6 +232,9 @@ pub(crate) fn classify(commands: &[String], other_tool: bool, any_tool: bool) ->
     let (mut reporting, mut other) = (false, other_tool);
     for command in commands {
         for segment in segments(command) {
+            if command.shell == Shell::PowerShell && is_supporting_cmdlet(&segment) {
+                continue;
+            }
             match hit(&segment.text) {
                 Hit::Category(category) => {
                     categories.insert(category);

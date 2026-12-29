@@ -17,6 +17,7 @@ pub(crate) mod attention;
 pub(crate) mod collection;
 pub(crate) mod cost;
 pub(crate) mod pauses;
+mod powershell;
 pub(crate) mod request_logs;
 pub(crate) mod requests;
 pub(crate) mod requests_pool;

@@ -1,13 +1,17 @@
 //! Reading a shell command line without running it: where its commands start, their words, and which runs
 //! a Jidoka command in it names. Used to find the sessions that belong to a run and to classify requests.
 
-use std::collections::{HashMap, HashSet};
+use crate::usage::powershell;
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 /// The longest command read: a patch or a here-document can carry whole files.
 pub(crate) const MAX_COMMAND_BYTES: usize = 64 * 1024;
 
 /// `command` cut to `MAX_COMMAND_BYTES`, at a character boundary.
-pub(crate) fn truncate(command: &str) -> &str {
+fn truncate(command: &str) -> &str {
     if command.len() <= MAX_COMMAND_BYTES {
         return command;
     }
@@ -16,6 +20,41 @@ pub(crate) fn truncate(command: &str) -> &str {
         end -= 1;
     }
     &command[..end]
+}
+
+/// Which syntax a command is written in; the tool that ran it says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shell {
+    /// Bash and other POSIX shells.
+    Posix,
+    PowerShell,
+}
+
+impl Shell {
+    /// The key of a variable in [`Variables`]. PowerShell names ignore case and are kept apart from the
+    /// Bash ones of the same session by a `$`.
+    fn variable_key(self, name: &str) -> Cow<'_, str> {
+        match self {
+            Shell::Posix => Cow::Borrowed(name),
+            Shell::PowerShell => Cow::Owned(format!("${}", name.to_lowercase())),
+        }
+    }
+}
+
+/// One command line an agent ran, cut to `MAX_COMMAND_BYTES`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ShellCommand {
+    pub(crate) shell: Shell,
+    text: String,
+}
+
+impl ShellCommand {
+    pub(crate) fn new(shell: Shell, text: &str) -> Self {
+        Self {
+            shell,
+            text: truncate(text).to_string(),
+        }
+    }
 }
 
 /// The shell variables an agent has set to a literal so far, by name.
@@ -46,10 +85,11 @@ pub(crate) struct RunNames {
 /// carries those across the commands of one session, in order. A value that comes from a file or another
 /// command is not known here.
 pub(crate) fn named_runs(
-    command: &str,
+    command: &ShellCommand,
     ids: &HashSet<&str>,
     variables: &mut Variables,
 ) -> RunNames {
+    let shell = command.shell;
     let mut found = RunNames::default();
     for segment in &segments(command) {
         let words = split_words(&segment.text);
@@ -63,10 +103,13 @@ pub(crate) fn named_runs(
             for word in words {
                 if let Some((name, value)) = word.split_once('=') {
                     let value = value.trim_matches(['"', '\'']);
+                    let name = shell.variable_key(name);
                     if value.contains(SUBSTITUTION) {
-                        variables.remove(name);
-                    } else if variables.len() < MAX_VARIABLES || variables.contains_key(name) {
-                        variables.insert(name.to_string(), value.to_string());
+                        variables.remove(name.as_ref());
+                    } else if variables.len() < MAX_VARIABLES
+                        || variables.contains_key(name.as_ref())
+                    {
+                        variables.insert(name.into_owned(), value.to_string());
                     }
                 }
             }
@@ -99,7 +142,7 @@ pub(crate) fn named_runs(
             let id = id.trim_end_matches([')', '}', ';']);
             let id = match id.strip_prefix('$') {
                 Some(name) => variables
-                    .get(name.trim_matches(['{', '}']))
+                    .get(shell.variable_key(name.trim_matches(['{', '}'])).as_ref())
                     .map_or("", String::as_str),
                 None => id,
             };
@@ -150,7 +193,7 @@ fn is_worker_update(options: &[&str]) -> bool {
 
 /// The run ids in `ids` that a Jidoka command in `command` claims; see [`named_runs`].
 pub(crate) fn run_claims(
-    command: &str,
+    command: &ShellCommand,
     ids: &HashSet<&str>,
     variables: &mut Variables,
 ) -> HashSet<String> {
@@ -178,10 +221,10 @@ pub(crate) struct Segment {
 }
 
 /// What a command substitution is replaced by in the text of its command, so that it stays one word.
-const SUBSTITUTION: char = '\u{1}';
+pub(super) const SUBSTITUTION: char = '\u{1}';
 
 /// How deep command substitutions are followed. Deeper text is dropped, which bounds the work.
-const MAX_SUBSTITUTION_DEPTH: usize = 4;
+pub(super) const MAX_SUBSTITUTION_DEPTH: usize = 4;
 
 /// Whether `chars[i]` starts a command substitution: `$(` (but not the arithmetic `$((`) or a backtick.
 fn substitution_start(chars: &[char], i: usize) -> bool {
@@ -304,14 +347,18 @@ fn take_substitution(
     end
 }
 
-/// The commands of a shell line, split at `&&`, `||`, `;`, `|` and line ends. Text inside quotes stays in
+/// The commands of a command line, read in the syntax of its shell.
+pub(crate) fn segments(command: &ShellCommand) -> Vec<Segment> {
+    match command.shell {
+        Shell::Posix => segments_at(&command.text, 0),
+        Shell::PowerShell => powershell::segments(&command.text),
+    }
+}
+
+/// The commands of a POSIX shell line, split at `&&`, `||`, `;`, `|` and line ends. Text inside quotes stays in
 /// its command; comments, here-strings and the lines of a here-document are text, not commands. A
 /// here-document delimiter may be bare, quoted or backslash-escaped. A command substitution is one word of
 /// its command, and the commands inside it follow as nested segments.
-pub(crate) fn segments(command: &str) -> Vec<Segment> {
-    segments_at(command, 0)
-}
-
 fn segments_at(command: &str, depth: usize) -> Vec<Segment> {
     let mut nested: Vec<Segment> = Vec::new();
     let chars: Vec<char> = command.chars().collect();
@@ -410,7 +457,7 @@ fn segments_at(command: &str, depth: usize) -> Vec<Segment> {
     out
 }
 
-fn is_assignment(word: &str) -> bool {
+pub(super) fn is_assignment(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| {
         name.chars()
             .next()
@@ -512,6 +559,10 @@ pub(crate) fn skip_git_options(words: &mut Vec<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn named_runs(command: &str, ids: &HashSet<&str>, variables: &mut Variables) -> RunNames {
+        super::named_runs(&ShellCommand::new(Shell::Posix, command), ids, variables)
+    }
 
     #[test]
     fn jidoka_exe_and_windows_paths_claim_and_drive_a_run() {

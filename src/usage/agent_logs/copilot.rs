@@ -30,7 +30,7 @@ impl AgentLogs for CopilotLogs {
 /// The tool calls of one `assistant.message`.
 #[derive(Default)]
 struct Calls {
-    commands: Vec<String>,
+    commands: Vec<ShellCommand>,
     other_tool: bool,
     ids: Vec<String>,
     /// The run ids its commands name, kept until the usage record says who made the call.
@@ -123,7 +123,7 @@ fn copilot_pauses(text: &str) -> (Vec<(PauseKind, u64)>, Vec<u64>) {
 struct CopilotLog {
     /// The responses and their keys.
     responses: Vec<(String, Response)>,
-    /// The run ids that an executed Jidoka command of the session's own, not a subagent's, names. A bash
+    /// The run ids that an executed Jidoka command of the session's own, not a subagent's, names. A shell
     /// command can reach the id through a shell variable set to a literal (`id=<id> && jidoka run update $id`),
     /// with variables carried across the commands in order.
     claims: HashSet<String>,
@@ -240,13 +240,18 @@ fn add_message(
         if let Some(id) = request["toolCallId"].as_str() {
             message.ids.push(id.to_string());
         }
-        match (request["name"] == "bash")
-            .then(|| request["arguments"]["command"].as_str())
-            .flatten()
-        {
+        let shell = match request["name"].as_str() {
+            Some("bash") => Some(Shell::Posix),
+            Some("powershell") => Some(Shell::PowerShell),
+            _ => None,
+        };
+        let command = shell.and_then(|shell| {
+            let text = request["arguments"]["command"].as_str()?;
+            Some(ShellCommand::new(shell, text))
+        });
+        match command {
             Some(command) => {
-                let command = truncate(command);
-                let named = named_runs(command, ids, variables);
+                let named = named_runs(&command, ids, variables);
                 match call {
                     Some(_) => {
                         message.claims.extend(named.claimed);
@@ -254,7 +259,7 @@ fn add_message(
                     }
                     None => claims.extend(named.claimed),
                 }
-                message.commands.push(command.to_string());
+                message.commands.push(command);
             }
             None => message.other_tool = true,
         }

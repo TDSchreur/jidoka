@@ -564,3 +564,42 @@ fn every_agent_has_exactly_one_log_reader() {
         assert_eq!(readers, 1, "{} needs exactly one log reader", agent.name());
     }
 }
+
+#[test]
+fn powershell_calls_claim_and_attribute_like_bash_calls() {
+    let claude = |sidechain: bool, command: &str| {
+        json!({"type": "assistant", "timestamp": iso(10), "requestId": "req-1", "isSidechain": sidechain,
+            "message": {"id": "m1", "model": "claude-test", "role": "assistant",
+                "content": [{"type": "tool_use", "id": "t1", "name": "PowerShell", "input": {"command": command}}],
+                "usage": {"input_tokens": 10, "output_tokens": 5}}})
+        .to_string()
+    };
+    let call = format!("$id = '{RUN}'; & \"C:\\Program Files\\jidoka\\jidoka.exe\" run update $id");
+    let claimed = HashSet::from([RUN.to_string()]);
+
+    let (claims, _) = read_recorded(
+        &[("claude/projects/slug/s1.jsonl", vec![claude(false, &call)])],
+        "s1",
+    );
+    assert_eq!(claims, claimed);
+    let (claims, subagent) = read_recorded(
+        &[
+            ("claude/projects/slug/s1.jsonl", Vec::new()),
+            (
+                "claude/projects/slug/s1/subagents/agent-a.jsonl",
+                vec![claude(true, &call)],
+            ),
+        ],
+        "s1",
+    );
+    assert_eq!(subagent, [false], "a driving subagent is the coordinator");
+    assert!(claims.is_empty());
+
+    let copilot = json!({"type": "assistant.message", "timestamp": iso(1), "data": {"apiCallId": "c1", "content": "",
+        "toolRequests": [{"toolCallId": "t1", "name": "powershell", "arguments": {"command": call}}]}})
+    .to_string();
+    assert_eq!(
+        copilot::copilot_claims(&copilot, &HashSet::from([RUN])),
+        claimed
+    );
+}
