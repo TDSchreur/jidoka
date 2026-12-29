@@ -2,6 +2,7 @@
 //! `--agent` option and the starter. Every test writes into its own temporary folder.
 
 use super::*;
+use crate::usage::cost::{PRICES, lookup};
 use std::fs;
 
 /// Both agents in one file, with settings that differ so a mix-up would show.
@@ -323,6 +324,29 @@ fn a_copilot_starter_reviews_on_another_model_and_offers_complex_choices() {
         models,
         ["gpt-6.2-astra", "gpt-6-astra", "claude-sonnet-5.5"]
     );
+}
+
+#[test]
+fn every_exact_openai_and_claude_model_in_the_starter_has_a_price() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model-routing.json");
+    let agents = [Agent::Claude, Agent::Codex, Agent::Copilot];
+    assert!(create_starter(&path, &agents).unwrap());
+    for agent in agents {
+        let recorded = load(&path, Some(agent))
+            .unwrap()
+            .selection
+            .expect("the starter routes");
+        let choices = recorded.stages.values().chain(recorded.complex.values());
+        for entry in choices.flat_map(|choice| choice.entries()) {
+            let model = entry.model.as_str();
+            assert!(
+                crate::routing::CLAUDE_CODE_ALIASES.contains(&model)
+                    || lookup(PRICES, model).is_some(),
+                "{agent:?}: {model} has no price"
+            );
+        }
+    }
 }
 
 #[test]
