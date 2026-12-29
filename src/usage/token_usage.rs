@@ -19,7 +19,7 @@ pub(crate) struct Tokens {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cache_write: Option<u64>,
     /// Of which with a one-hour lifetime. Part of `cache_write`, never added to it. Absent when the log
-    /// does not report a lifetime.
+    /// does not report one-hour writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cache_write_1h: Option<u64>,
     /// Output, including reasoning where the agent counts it there.

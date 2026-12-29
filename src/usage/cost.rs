@@ -72,14 +72,12 @@ const fn openai(short: Rates, long: Option<Rates>) -> Price {
 /// Built-in prices by model id (dots written as dashes), USD per million tokens. This is a token-based
 /// estimate at API list prices, not what a ChatGPT/Codex or Claude subscription is charged.
 ///
-/// Claude source: https://platform.claude.com/docs/en/about-claude/pricing, read on 2026-12-29. Cache reads
-/// are listed explicitly for Fable 5.1 ($0.25), Fable 5.2 ($0.20), Opus 5.5 and 5.6 ($0.20) and Sonnet 5.5
-/// and 5.6 ($0.10). The claude-opus-4-8 and claude-haiku-5-5 cache-read prices are derived from Anthropic's
-/// documented multiplier of 0.1x input. Five-minute and one-hour cache-write prices are the ones the page
-/// lists; a write whose lifetime a log does not report is priced at five minutes. Haiku 5.5 is priced at its up-to-100K-token tier only
-/// ($0.10 in, $0.50 out; $0.50 and $2.50 beyond 100K): the stored long-context split uses one threshold for
-/// every model, so its requests above 100K input tokens are underestimated (ADR-0022). Other Claude prices
-/// have no long tier.
+/// Claude source: https://platform.claude.com/docs/en/about-claude/pricing, read on 2026-12-29, which lists
+/// every rate used here: input, output, cache reads, and five-minute and one-hour cache writes. A write whose
+/// lifetime the log does not report is priced at five minutes. Haiku 5.5 is priced at its up-to-100K-token
+/// tier only ($0.10 in, $0.50 out; $0.50 and $2.50 beyond 100K): the stored long-context split uses one
+/// threshold for every model, so its requests above 100K input tokens are underestimated (ADR-0022). Other
+/// Claude prices have no long tier.
 ///
 /// OpenAI source: the Standard tier of https://developers.openai.com/api/docs/pricing (input, cached input,
 /// output) and https://developers.openai.com/api/docs/guides/reasoning (reasoning tokens are billed as
