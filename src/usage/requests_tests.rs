@@ -4,7 +4,11 @@
 use super::*;
 use crate::{
     run::Run,
-    usage::{agent_logs::Roots, request_logs::Category, session_attribution::RECORDED_NOT_FOUND},
+    usage::{
+        agent_logs::{ReadLimits, Roots},
+        request_logs::Category,
+        session_attribution::RECORDED_NOT_FOUND,
+    },
 };
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
@@ -60,12 +64,28 @@ impl World {
     }
 
     fn analyze(&self, target: &Run, runs: &[Run]) -> RunRequests {
+        self.analyze_within(
+            target,
+            runs,
+            Instant::now() + Duration::from_secs(30),
+            ReadLimits::default(),
+        )
+    }
+
+    fn analyze_within(
+        &self,
+        target: &Run,
+        runs: &[Run],
+        deadline: Instant,
+        limits: ReadLimits,
+    ) -> RunRequests {
         analyze(
             target,
             runs,
             &self.roots(),
             T0 + 10_000_000,
-            Instant::now() + Duration::from_secs(30),
+            deadline,
+            limits,
         )
     }
 }
@@ -681,8 +701,87 @@ fn pooled(
         &world.roots(),
         T0 + 10_000_000,
         Instant::now() + Duration::from_secs(30),
+        ReadLimits::default(),
         options,
     )
+}
+
+/// A deadline that has already passed, so reading is out of time without waiting.
+fn expired() -> Instant {
+    Instant::now()
+        .checked_sub(Duration::from_millis(1))
+        .unwrap()
+}
+
+/// The limits and deadline that cut a reading short, each with the reason it must give.
+fn cut_short_readings() -> [(Instant, ReadLimits, &'static str); 2] {
+    [
+        (
+            expired(),
+            ReadLimits::default(),
+            "reading the session logs took too long",
+        ),
+        (
+            Instant::now() + Duration::from_secs(30),
+            ReadLimits { files: 0, bytes: 0 },
+            "reading the session logs stopped at its limit on their number and size",
+        ),
+    ]
+}
+
+#[test]
+fn a_pooled_run_whose_logs_were_not_read_says_the_reading_was_cut_short() {
+    let (world, runs) = pooled_world();
+    for (deadline, limits, reason) in cut_short_readings() {
+        let result = pool(
+            &runs,
+            &world.roots(),
+            T0 + 10_000_000,
+            deadline,
+            limits,
+            &PoolOptions::default(),
+        );
+        assert_eq!(result.left_out.len(), runs.len(), "{result:?}");
+        for run in &result.left_out {
+            assert_eq!(run.reason, reason);
+        }
+        assert!(
+            !result.notes.join("\n").contains("CLAUDE_CONFIG_DIR"),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_pooled_run_whose_recorded_logs_are_not_there_after_a_complete_reading_says_so() {
+    let world = World::new();
+    world.session("other", &[one(10, "m1", bash("ls"))]);
+    let result = pooled(
+        &world,
+        &[pooled_run(1, true, "tracked")],
+        &PoolOptions::default(),
+    );
+    assert_eq!(
+        result.left_out[0].reason,
+        "its recorded session logs were not found in the scanned folders (see CLAUDE_CONFIG_DIR)"
+    );
+}
+
+#[test]
+fn a_cut_short_reading_of_one_run_does_not_say_that_logs_were_not_found() {
+    let world = World::new();
+    world.session("s", &[one(10, "m1", bash("ls"))]);
+    for sessions in [&["s"][..], &[]] {
+        let target = run(RUN_A, 0, Some(100), sessions);
+        for (deadline, limits, reason) in cut_short_readings() {
+            let result =
+                world.analyze_within(&target, std::slice::from_ref(&target), deadline, limits);
+            assert_eq!(
+                result.notes,
+                [format!("{reason}; the counts may be incomplete")]
+            );
+        }
+    }
 }
 
 #[test]

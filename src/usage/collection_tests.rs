@@ -741,6 +741,26 @@ fn missing_unreadable_or_unrecognised_logs_are_not_tracked_with_a_reason_never_z
 }
 
 #[test]
+fn a_collection_that_runs_out_of_time_gives_that_as_its_reason() {
+    let world = World::new();
+    world.write("claude/projects/-w/S1.jsonl", &[mention(RUN_A)]);
+    let target = full_run(RUN_A);
+    let usage = collect(
+        &target,
+        std::slice::from_ref(&target),
+        &world.roots(),
+        T0 + 10_000_000,
+        Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .unwrap(),
+    );
+    assert_eq!(
+        usage.reason.as_deref(),
+        Some("reading the session logs took too long")
+    );
+}
+
+#[test]
 fn recorded_sessions_in_an_unscanned_folder_get_their_own_reason() {
     let world = World::new();
     let target = run(

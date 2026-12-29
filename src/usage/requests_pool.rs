@@ -4,9 +4,10 @@ use crate::{
     run::inspect::shown,
     run::{Run, RunStatus},
     usage::{
-        agent_logs::Roots,
+        agent_logs::{ReadLimits, Roots},
         request_logs::Category,
         requests::{Counts, RunRequests, analyze, cells},
+        session_attribution::Missing,
         stats::{number, table_with},
         token_usage::UsageStatus,
     },
@@ -143,6 +144,7 @@ pub(crate) fn pool(
     roots: &Roots,
     now: u64,
     deadline: Instant,
+    limits: ReadLimits,
     options: &PoolOptions,
 ) -> PooledRequests {
     let mut out = PooledRequests {
@@ -183,7 +185,7 @@ pub(crate) fn pool(
             }));
             continue;
         }
-        let result = analyze(run, runs, roots, now, deadline);
+        let result = analyze(run, runs, roots, now, deadline, limits);
         // A reading that was cut short undercounts every run after it: say so once.
         for note in &result.notes {
             if note.starts_with("reading the session logs") && !out.notes.contains(note) {
@@ -191,14 +193,16 @@ pub(crate) fn pool(
             }
         }
         if result.total.requests == 0 {
-            let missing = result.notes.iter().any(|note| {
-                note.starts_with(crate::usage::session_attribution::RECORDED_NOT_FOUND)
-            });
-            out.left_out.push(left_out(if missing {
-                "its recorded session logs were not found in the scanned folders (see CLAUDE_CONFIG_DIR)".into()
-            } else {
-                "no requests were found for it".into()
-            }));
+            let reason = match result.missing {
+                Some(Missing::CutShort(reason)) => reason,
+                Some(Missing::RecordedNotFound(_)) => {
+                    "its recorded session logs were not found in the scanned folders (see CLAUDE_CONFIG_DIR)"
+                }
+                Some(Missing::NoLogs | Missing::Unclaimed) | None => {
+                    "no requests were found for it"
+                }
+            };
+            out.left_out.push(left_out(reason.into()));
             continue;
         }
         out.included.push(IncludedRun {
@@ -417,6 +421,7 @@ impl crate::cli::Command for PoolCommand {
             &roots,
             crate::run::updated_now()?,
             Instant::now() + POOL_DEADLINE,
+            ReadLimits::default(),
             pool_options,
         ))
     }
