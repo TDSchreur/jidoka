@@ -761,6 +761,9 @@ pub(crate) fn check_spec(value: &str, limit: usize) -> Result<(), String> {
 fn commented_issue(value: &str) -> Option<&str> {
     let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     let (url, fragment) = value.split_once('#')?;
+    if url.contains('?') {
+        return None;
+    }
     let (scheme, rest) = url.split_once("://")?;
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
         return None;

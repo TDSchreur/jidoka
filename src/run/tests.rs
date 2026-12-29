@@ -2396,8 +2396,13 @@ fn only_a_spec_accepts_a_link_to_an_issue_comment() {
         "https://issues/1#issuecomment-2",
         "https://dev.azure.com/org/project/_workitems/edit/12#",
         "https://example.com/docs/12#345",
+        "https://h.example/x?token=s/issues/1#issuecomment-2",
     ] {
-        assert!(parse_update(&["--spec", link]).is_err(), "{link}");
+        let error = parse_update(&["--spec", link]).unwrap_err();
+        // The entry with credentials is refused for those and needs no hint.
+        if !link.contains('@') {
+            assert!(error.contains("#issuecomment-<number>"), "{link}: {error}");
+        }
     }
     let comment = "https://github.com/o/r/issues/1#issuecomment-2";
     let ticket = format!("{comment} title");
