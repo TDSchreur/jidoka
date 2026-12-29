@@ -3,7 +3,7 @@
 //! Everything else is a warning or skipped: model routing is optional, and without it a stage uses the
 //! session's model. Nothing here changes a file or calls a model; at most it asks an agent for its `--version`.
 
-use super::{Check, Machine, read_doc};
+use super::{Check, Machine, codex_agents, read_doc};
 use crate::agent::Agent;
 use crate::program::find_program;
 use crate::routing::{
@@ -68,7 +68,7 @@ pub(super) fn checks(root: &Path, machine: &Machine, agent: Option<Agent>) -> Ve
 fn agent_checks(selection: &ModelRouting, root: &Path, machine: &Machine) -> Vec<Check> {
     match selection.agent {
         Agent::Claude => claude_checks(selection, root, machine),
-        Agent::Codex => codex_checks(selection, machine),
+        Agent::Codex => codex_checks(selection, root, machine),
         Agent::Copilot => copilot_checks(selection, root, machine),
     }
 }
@@ -127,16 +127,13 @@ fn host_check(agent: &'static str, machine: &Machine, minimum: Option<(u32, u32,
     }
 }
 
-fn codex_checks(selection: &ModelRouting, machine: &Machine) -> Vec<Check> {
+fn codex_checks(selection: &ModelRouting, root: &Path, machine: &Machine) -> Vec<Check> {
     let catalog = codex_catalog(machine);
     vec![
         host_check("codex", machine, None),
         codex_model_check(selection, &catalog),
         codex_effort_check(selection, &catalog),
-        Check::skipped(
-            "overrides",
-            "Codex has no known setting that replaces the model or effort passed to a subagent, so there is nothing to check",
-        ),
+        codex_agents::overrides_check(root, machine),
     ]
 }
 
@@ -404,8 +401,8 @@ fn settings_files(root: &Path, machine: &Machine) -> Vec<(String, std::path::Pat
     ]
 }
 
-/// Copilot CLI settings can pin a subagent's model and effort: `subagents.agents.<name>.model` and `.effortLevel`.
-/// Whether a pin beats what the `task` tool passes is not verified, so a pin is a warning that it can.
+/// A Copilot CLI setting can require a subagent's model: `subagents.agents.<name>.modelPolicy` set to `required`.
+/// A `model` or `effortLevel` without it gives way to what the `task` tool passes, so it is not reported.
 fn copilot_overrides_check(root: &Path, machine: &Machine) -> Check {
     let files = [
         Agent::Copilot
@@ -414,7 +411,7 @@ fn copilot_overrides_check(root: &Path, machine: &Machine) -> Check {
         root.join(".github/copilot/settings.json"),
         root.join(".github/copilot/settings.local.json"),
     ];
-    let (mut pins, mut unreadable) = (Vec::new(), Vec::new());
+    let (mut required, mut unreadable) = (Vec::new(), Vec::new());
     for path in files {
         let text = match read_doc(&path) {
             Ok(text) => text,
@@ -438,27 +435,22 @@ fn copilot_overrides_check(root: &Path, machine: &Machine) -> Check {
             continue;
         };
         for (name, agent) in agents {
-            for key in ["model", "effortLevel"] {
-                if let Some(value) = agent[key]
-                    .as_str()
-                    .filter(|v| !v.is_empty() && *v != "inherit")
-                {
-                    pins.push(format!(
-                        "subagents.agents.{name}.{key}={value} in {}",
-                        path.display()
-                    ));
-                }
+            if agent["modelPolicy"].as_str() == Some("required") {
+                required.push(format!(
+                    "subagents.agents.{name}.modelPolicy=required in {}",
+                    path.display()
+                ));
             }
         }
     }
-    if !pins.is_empty() {
+    if !required.is_empty() {
         return Check::warning(
             "overrides",
             format!(
-                "{} can replace the model or effort the policy routes for that subagent",
-                pins.join("; ")
+                "{}: Copilot can refuse or replace the model the policy routes for that subagent",
+                required.join("; ")
             ),
-            "Set these to \"inherit\", or remove them, while you use model routing.",
+            "Set modelPolicy to \"preferred\" while you use model routing.",
         );
     }
     if !unreadable.is_empty() {
@@ -472,7 +464,7 @@ fn copilot_overrides_check(root: &Path, machine: &Machine) -> Check {
     }
     Check::pass(
         "overrides",
-        "no Copilot CLI settings file pins a subagent's model or effort",
+        "no Copilot CLI settings file requires a subagent's model",
     )
 }
 
