@@ -769,6 +769,7 @@ fn codex_commands_claim_when_read_with_the_shell_the_log_names() {
     ];
     let not_claiming = [
         vec![call()],
+        vec![codex_call(json!({"cmd": quoted}))],
         vec![codex_session("bash"), call()],
         vec![codex_environment("cmd"), call()],
         vec![codex_session("powershell"), codex_session("bash"), call()],

@@ -1006,6 +1006,10 @@ fn codex_powershell_commands_get_the_category_of_their_bash_equivalents() {
     };
     for (bash, powershell) in [
         (
+            "id=1; jidoka run update $id",
+            "$id = '1'; jidoka run update $id",
+        ),
+        (
             "jidoka run update 1",
             "& 'C:\\Program Files\\jidoka\\jidoka.exe' run update 1",
         ),
