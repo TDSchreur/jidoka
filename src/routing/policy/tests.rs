@@ -310,32 +310,35 @@ fn a_copilot_starter_reviews_on_another_model_and_offers_complex_choices() {
         .selection
         .expect("the starter routes");
     assert_eq!(recorded.complex.len(), 2);
-    let models: Vec<&str> = recorded
-        .choice_for(Stage::Check)
-        .unwrap()
-        .entries()
-        .map(|entry| entry.model.as_str())
-        .collect();
+    // The text `jidoka run inspect` prints for the Stage.
     assert_eq!(
-        models,
-        ["gpt-6.3-astra", "gpt-6.2-astra", "claude-sonnet-5.5"]
+        crate::run::inspect::choice_text(recorded.choice_for(Stage::Check).unwrap()),
+        "gpt-6.2-sol, effort medium > claude-sonnet-5.5, effort medium"
     );
 }
 
 #[test]
-fn a_codex_starter_shows_its_check_fallback_in_order() {
+fn no_starter_entry_names_a_premium_model() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("model-routing.json");
-    assert!(create_starter(&path, &[Agent::Codex]).unwrap());
-    let recorded = load(&path, Some(Agent::Codex))
-        .unwrap()
-        .selection
-        .expect("the starter routes");
-    // The text `jidoka run inspect` prints for the Stage.
-    assert_eq!(
-        crate::run::inspect::choice_text(recorded.choice_for(Stage::Check).unwrap()),
-        "gpt-6.3-astra, effort medium > gpt-6.2-astra, effort medium"
-    );
+    let agents = [Agent::Claude, Agent::Codex, Agent::Copilot];
+    assert!(create_starter(&path, &agents).unwrap());
+    for agent in agents {
+        let recorded = load(&path, Some(agent))
+            .unwrap()
+            .selection
+            .expect("the starter routes");
+        let choices = recorded.stages.values().chain(recorded.complex.values());
+        for entry in choices.flat_map(|choice| choice.entries()) {
+            let model = entry.model.as_str();
+            assert!(
+                !["astra", "fable", "opus"]
+                    .iter()
+                    .any(|premium| model.contains(premium)),
+                "{agent:?}: {model}"
+            );
+        }
+    }
 }
 
 #[test]

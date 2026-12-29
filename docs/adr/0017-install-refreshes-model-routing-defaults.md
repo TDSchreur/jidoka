@@ -1,4 +1,4 @@
-> Partly superseded by [ADR-0059](0059-check-starts-on-gpt-6-3-astra-on-codex-and-copilot.md): Codex Check is now an ordered list that starts on GPT-6.3 Astra. The rest of this decision stands.
+> Partly superseded by [ADR-0062](0062-default-routing-optimizes-for-cost.md): Codex Check now uses GPT-6.2 Sol. The rest of this decision stands.
 
 # Install refreshes model routing defaults
 

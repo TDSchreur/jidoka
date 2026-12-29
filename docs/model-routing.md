@@ -16,20 +16,15 @@ Write one policy file, `model-routing.json`, in Jidoka's config folder: `$XDG_CO
         "finish": { "model": "haiku", "effort": "low" }
       },
       "complex": {
-        "define": { "model": "opus", "effort": "high" },
-        "build": { "model": "opus", "effort": "high" }
+        "define": { "model": "sonnet", "effort": "high" },
+        "build": { "model": "sonnet", "effort": "high" }
       }
     },
     "codex": {
       "stages": {
         "define": { "model": "gpt-6.2-sol", "effort": "medium" },
         "build": { "model": "gpt-6.2-sol", "effort": "medium" },
-        "check": {
-          "model": [
-            { "model": "gpt-6.3-astra", "effort": "medium" },
-            { "model": "gpt-6.2-astra", "effort": "medium" }
-          ]
-        },
+        "check": { "model": "gpt-6.2-sol", "effort": "medium" },
         "finish": { "model": "gpt-6-luna", "effort": "low" }
       },
       "complex": {
@@ -43,16 +38,15 @@ Write one policy file, `model-routing.json`, in Jidoka's config folder: `$XDG_CO
         "build": { "model": "claude-sonnet-5.5", "effort": "medium" },
         "check": {
           "model": [
-            { "model": "gpt-6.3-astra", "effort": "medium" },
-            { "model": "gpt-6.2-astra", "effort": "medium" },
+            { "model": "gpt-6.2-sol", "effort": "medium" },
             { "model": "claude-sonnet-5.5", "effort": "medium" }
           ]
         },
         "finish": { "model": "claude-haiku-5.5", "effort": "low" }
       },
       "complex": {
-        "define": { "model": "claude-opus-5.5", "effort": "high" },
-        "build": { "model": "claude-opus-5.5", "effort": "high" }
+        "define": { "model": "claude-sonnet-5.5", "effort": "high" },
+        "build": { "model": "claude-sonnet-5.5", "effort": "high" }
       }
     }
   }
@@ -99,6 +93,8 @@ Codex automatic approval reviews (`codex-auto-review`) count toward token usage 
 ## Complex work and CI repairs
 
 An agent entry may contain an optional `complex` map with `define` and/or `build` model choices in the same format as `stages`. `run next` displays the applicable option; choose it with the existing `--model-routing` override and record the reason in `--activity` and the stage summary. Overrides replace the complete set, so repeat all overrides to retain them. Normal policy defaults remain unchanged.
+
+The default `complex` choices use the same model as `stages`, at high effort. The defaults use no Astra, Fable or Opus model. If you want a stronger model, configure it in `complex` or `stages`.
 
 For a Rework, the effective Build choice raises known lower host efforts to high and preserves stronger or unknown effort values. Finish uses its own choice for PR text and the effective Build choice for CI repair, in every mode. Every CI repair goes to a fresh agent on that choice, even when it is the coordinator's own model, because a small fresh context avoids re-reading the coordinator's long one. Finish usage is aggregated and cannot attribute a model to either task.
 

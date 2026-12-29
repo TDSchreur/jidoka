@@ -64,19 +64,27 @@ fn install_replaces_the_policy_with_defaults_for_all_agents() {
     }
     assert_eq!(
         value["agents"]["codex"]["stages"]["check"],
-        serde_json::json!({"model": [
-            {"model": "gpt-6.3-astra", "effort": "medium"},
-            {"model": "gpt-6.2-astra", "effort": "medium"},
-        ]})
+        serde_json::json!({"model": "gpt-6.2-sol", "effort": "medium"})
     );
     assert_eq!(
         value["agents"]["copilot"]["stages"]["check"],
         serde_json::json!({"model": [
-            {"model": "gpt-6.3-astra", "effort": "medium"},
-            {"model": "gpt-6.2-astra", "effort": "medium"},
+            {"model": "gpt-6.2-sol", "effort": "medium"},
             {"model": "claude-sonnet-5.5", "effort": "medium"},
         ]})
     );
+    for (agent, model) in [
+        ("claude", "sonnet"),
+        ("codex", "gpt-6.2-sol"),
+        ("copilot", "claude-sonnet-5.5"),
+    ] {
+        let choice = serde_json::json!({"model": model, "effort": "high"});
+        assert_eq!(
+            value["agents"][agent]["complex"],
+            serde_json::json!({"define": choice, "build": choice}),
+            "{agent}"
+        );
+    }
     fs::write(&path, "my existing policy").unwrap();
     assert!(run().status.success());
     assert_eq!(
