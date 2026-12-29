@@ -1,0 +1,5 @@
+interface:
+  display_name: "Work through issues"
+  short_description: "Take the open GitHub issues one by one to a merged pull request"
+policy:
+  allow_implicit_invocation: false
