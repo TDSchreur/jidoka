@@ -528,7 +528,12 @@ fn starter_stages(agent: Agent) -> StarterStages {
         Agent::Codex => StarterStages {
             define: choice("gpt-6.2-sol", "medium"),
             build: choice("gpt-6.2-sol", "medium"),
-            check: StarterModel::One(choice("gpt-6.2-astra", "medium")),
+            check: StarterModel::List {
+                model: vec![
+                    choice("gpt-6.3-astra", "medium"),
+                    choice("gpt-6.2-astra", "medium"),
+                ],
+            },
             finish: choice("gpt-6-luna", "low"),
         },
         Agent::Copilot => StarterStages {
@@ -536,8 +541,8 @@ fn starter_stages(agent: Agent) -> StarterStages {
             build: choice("claude-sonnet-5.5", "medium"),
             check: StarterModel::List {
                 model: vec![
+                    choice("gpt-6.3-astra", "medium"),
                     choice("gpt-6.2-astra", "medium"),
-                    choice("gpt-6-astra", "medium"),
                     choice("claude-sonnet-5.5", "medium"),
                 ],
             },

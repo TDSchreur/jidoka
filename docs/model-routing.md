@@ -24,7 +24,12 @@ Write one policy file, `model-routing.json`, in Jidoka's config folder: `$XDG_CO
       "stages": {
         "define": { "model": "gpt-6.2-sol", "effort": "medium" },
         "build": { "model": "gpt-6.2-sol", "effort": "medium" },
-        "check": { "model": "gpt-6.2-astra", "effort": "medium" },
+        "check": {
+          "model": [
+            { "model": "gpt-6.3-astra", "effort": "medium" },
+            { "model": "gpt-6.2-astra", "effort": "medium" }
+          ]
+        },
         "finish": { "model": "gpt-6-luna", "effort": "low" }
       },
       "complex": {
@@ -38,8 +43,8 @@ Write one policy file, `model-routing.json`, in Jidoka's config folder: `$XDG_CO
         "build": { "model": "claude-sonnet-5.5", "effort": "medium" },
         "check": {
           "model": [
+            { "model": "gpt-6.3-astra", "effort": "medium" },
             { "model": "gpt-6.2-astra", "effort": "medium" },
-            { "model": "gpt-6-astra", "effort": "medium" },
             { "model": "claude-sonnet-5.5", "effort": "medium" }
           ]
         },
