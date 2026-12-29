@@ -14,4 +14,4 @@ GPT-6.3 Astra succeeds GPT-6.2 Astra at the same token price, allows about three
 ## Consequences
 
 - `jidoka install` and the automatic version refresh replace `model-routing.json` ([ADR-0017](0017-install-refreshes-model-routing-defaults.md)), so save a custom policy first. Runs already started keep their recorded models.
-- The Copilot list still ends in Claude Sonnet 5.5, for Copilot Pro, which has no GPT-6.3 Astra, and as a model the `task` tool is known to accept. That the `task` tool accepts `gpt-6.3-astra` is not verified.
+- The Copilot list still ends in Claude Sonnet 5.5, for Copilot Pro, which has no GPT-6.3 Astra, and as a model the `task` tool is known to accept. The `task` tool of Copilot CLI 1.0.129 also accepts `gpt-6.3-astra`: an agent started with that ID ran on it.
