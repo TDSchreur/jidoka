@@ -56,6 +56,12 @@ Windows Defender sometimes flags the unsigned Windows build; see [what to do](do
    /jidoka Add a --json option to the export command
    ```
 
+   In Codex, type `$` instead of `/` to mention a skill:
+
+   ```text
+   $jidoka Add a --json option to the export command
+   ```
+
    `/jidoka` picks a workflow mode for the task. You can also pick one yourself:
 
    | Mode | Use it for |
@@ -83,7 +89,7 @@ Run `jidoka --help` for every command.
 
 ### Skills you can use directly
 
-`jidoka install` adds these skills for every agent you chose. Call one by name, for example `/jidoka-security-review src/api`, or describe the task and let the agent pick it.
+`jidoka install` adds these skills for every agent you chose. Call one by name, for example `/jidoka-security-review src/api` (`$jidoka-security-review src/api` in Codex). In Claude Code and Copilot CLI you can also describe the task and let the agent pick the skill. In Codex, name the skill: since version 0.176.0 it no longer shows skill descriptions to the model by default ([agent comparison](docs/workflows.md#agent-comparison)).
 
 | Skill | What it does |
 | --- | --- |
