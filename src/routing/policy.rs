@@ -473,7 +473,7 @@ enum StarterModel {
     List { model: Vec<ModelChoice> },
 }
 
-/// The stronger models offered for complex Define and Build work.
+/// The higher-effort choices offered for complex Define and Build work.
 #[derive(Serialize)]
 struct StarterComplex {
     define: ModelChoice,
@@ -528,12 +528,7 @@ fn starter_stages(agent: Agent) -> StarterStages {
         Agent::Codex => StarterStages {
             define: choice("gpt-6.2-sol", "medium"),
             build: choice("gpt-6.2-sol", "medium"),
-            check: StarterModel::List {
-                model: vec![
-                    choice("gpt-6.3-astra", "medium"),
-                    choice("gpt-6.2-astra", "medium"),
-                ],
-            },
+            check: StarterModel::One(choice("gpt-6.2-sol", "medium")),
             finish: choice("gpt-6-luna", "low"),
         },
         Agent::Copilot => StarterStages {
@@ -541,8 +536,7 @@ fn starter_stages(agent: Agent) -> StarterStages {
             build: choice("claude-sonnet-5.5", "medium"),
             check: StarterModel::List {
                 model: vec![
-                    choice("gpt-6.3-astra", "medium"),
-                    choice("gpt-6.2-astra", "medium"),
+                    choice("gpt-6.2-sol", "medium"),
                     choice("claude-sonnet-5.5", "medium"),
                 ],
             },
@@ -553,9 +547,9 @@ fn starter_stages(agent: Agent) -> StarterStages {
 
 fn starter_complex(agent: Agent) -> StarterComplex {
     let model = match agent {
-        Agent::Claude => "opus",
+        Agent::Claude => "sonnet",
         Agent::Codex => "gpt-6.2-sol",
-        Agent::Copilot => "claude-opus-5.5",
+        Agent::Copilot => "claude-sonnet-5.5",
     };
     StarterComplex {
         define: choice(model, "high"),

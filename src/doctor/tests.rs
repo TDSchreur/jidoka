@@ -925,20 +925,18 @@ fn complex_choices_are_labelled_apart_from_the_stage() {
 }
 
 #[test]
-fn the_default_codex_policy_passes_without_its_preferred_check_model() {
-    let world = World::ready().with_config_folder();
-    world.create_model_routing(&[Agent::Codex]).unwrap();
-    let catalog = r#"{"models":[
-        {"slug":"gpt-6.2-sol"},{"slug":"gpt-6.2-astra"},{"slug":"gpt-6-luna"}]}"#;
-    write_file(&world.home.path().join(".codex/models_cache.json"), catalog);
+fn a_list_passes_when_a_fallback_covers_its_unlisted_first_model() {
+    let policy = r#"{"agents":{"codex":{"stages":{"check":{"model":[
+        {"model":"gpt-9","effort":"medium"},{"model":"gpt-6.2-sol","effort":"medium"}]}}}}}"#;
+    let world = World::ready().with_policy(policy);
+    write_file(
+        &world.home.path().join(".codex/models_cache.json"),
+        CODEX_CATALOG,
+    );
     let report = world.report(None);
     let model = routing_check(&report, "model");
     assert_eq!(model.status, Status::Pass);
-    assert!(
-        model.message.contains("check: gpt-6.3-astra"),
-        "{}",
-        model.message
-    );
+    assert!(model.message.contains("check: gpt-9"), "{}", model.message);
     assert!(!model.message.contains("session"), "{}", model.message);
 }
 

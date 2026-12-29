@@ -4,7 +4,7 @@ status: accepted
 
 > Partly superseded by [ADR-0041](0041-fact-finding-is-routed-in-every-mode.md): Define's fact-finding lookups are now routed in Fast and small runs too.
 
-> Partly superseded by [ADR-0059](0059-check-starts-on-gpt-6-3-astra-on-codex-and-copilot.md): the Copilot Check list now starts on GPT-6.3 Astra. The rest of this decision stands.
+> Partly superseded by [ADR-0062](0062-default-routing-optimizes-for-cost.md): the Copilot Check list now starts on GPT-6.2 Sol, and the `complex` map raises the effort instead of offering a stronger model. The rest of this decision stands.
 
 # Finish is routed in every mode, and starters offer a second reviewer and complex models
 

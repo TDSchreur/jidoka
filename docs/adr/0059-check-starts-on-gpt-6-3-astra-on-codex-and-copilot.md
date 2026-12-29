@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0062
 ---
 
 # Check starts on GPT-6.3 Astra on Codex and Copilot CLI

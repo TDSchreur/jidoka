@@ -4,7 +4,7 @@ A map for judging whether an upstream change matters. It names files and symbols
 
 | Theme | What Jidoka relies on | Where | ADRs |
 | --- | --- | --- | --- |
-| Default models | A model and effort per stage and agent, plus a `complex` option. Claude uses aliases, Codex and Copilot exact IDs. Copilot may list several models in order. | `src/routing/policy.rs` (starter policies), `docs/model-routing.md` | 0009, 0017, 0018, 0031, 0041 |
+| Default models | A model and effort per stage and agent, plus a `complex` option. Claude uses aliases, Codex and Copilot exact IDs. Copilot may list several models in order. | `src/routing/policy.rs` (starter policies), `docs/model-routing.md` | 0009, 0017, 0018, 0031, 0041, 0062 |
 | Model and effort names | Accepted Claude aliases, Copilot effort levels, matching an alias to a logged ID, the Codex approval-review model | `src/routing.rs`, `src/doctor/routing.rs` | 0031 |
 | Prices | Price per model for input, cache read, cache write, output and long context | `src/usage/cost.rs` (`PRICES`), `src/usage/token_usage.rs` | 0022, 0035 |
 | Starting subagents | Claude: Agent tool `model` and `effort`. Codex: its subagent model and effort settings. Copilot: `task` tool `model` and `reasoning_effort`. | `.agents/skills/jidoka-procedures/chunks/` (`model-routing.md`, `routing-*.md`, `stage-routing.md`), `stages/` in the repository root, `src/run/next.rs` | 0040 |
