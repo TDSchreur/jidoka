@@ -416,7 +416,9 @@ fn argument_list_command(argv: &[Value]) -> Option<ShellCommand> {
     };
     let script = match words.as_slice() {
         [.., script] if shell == Shell::PowerShell => Some(*script),
-        [before @ .., "-c" | "-lc" | "/c", script] if before.iter().any(|word| is_shell(word)) => {
+        [before @ .., "-c" | "-lc" | "/c" | "/C", script]
+            if before.iter().any(|word| is_shell(word)) =>
+        {
             Some(*script)
         }
         _ => None,

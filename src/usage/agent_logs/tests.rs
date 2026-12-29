@@ -773,6 +773,9 @@ fn codex_commands_claim_when_read_with_the_shell_the_log_names() {
         vec![codex_call(
             json!({"command": ["bash", "-lc", format!("jidoka run update {RUN}")]}),
         )],
+        vec![codex_call(
+            json!({"command": ["cmd.exe", "/C", format!("jidoka run update {RUN}")]}),
+        )],
         vec![
             codex_session("powershell"),
             codex_world(json!({"local": {"cwd": "/p"}})),
