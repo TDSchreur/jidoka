@@ -20,7 +20,12 @@ const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// The routing checks for `agent` (all agents when `None`), as `--agent` on `jidoka doctor` selects. What
 /// the policy does for each agent comes from `Policy::coverage`, the same rule `jidoka run start` follows;
 /// this only adds what the machine needs.
-pub(super) fn checks(root: &Path, machine: &Machine, agent: Option<Agent>) -> Vec<Check> {
+pub(super) fn checks(
+    root: &Path,
+    start: &Path,
+    machine: &Machine,
+    agent: Option<Agent>,
+) -> Vec<Check> {
     let Some(path) = policy_path_in(|name| (machine.var)(name)) else {
         return Vec::new();
     };
@@ -55,7 +60,11 @@ pub(super) fn checks(root: &Path, machine: &Machine, agent: Option<Agent>) -> Ve
         match policy.coverage(agent) {
             None => {}
             Some(Coverage::Routed(selection)) => {
-                checks.extend(agent_checks(&selection, root, machine).into_iter().map(tag));
+                checks.extend(
+                    agent_checks(&selection, root, start, machine)
+                        .into_iter()
+                        .map(tag),
+                );
             }
             Some(Coverage::NotRouted(why)) => {
                 checks.push(tag(Check::skipped("policy", why.text(agent))));
@@ -65,10 +74,15 @@ pub(super) fn checks(root: &Path, machine: &Machine, agent: Option<Agent>) -> Ve
     checks
 }
 
-fn agent_checks(selection: &ModelRouting, root: &Path, machine: &Machine) -> Vec<Check> {
+fn agent_checks(
+    selection: &ModelRouting,
+    root: &Path,
+    start: &Path,
+    machine: &Machine,
+) -> Vec<Check> {
     match selection.agent {
         Agent::Claude => claude_checks(selection, root, machine),
-        Agent::Codex => codex_checks(selection, root, machine),
+        Agent::Codex => codex_checks(selection, root, start, machine),
         Agent::Copilot => copilot_checks(selection, root, machine),
     }
 }
@@ -127,13 +141,18 @@ fn host_check(agent: &'static str, machine: &Machine, minimum: Option<(u32, u32,
     }
 }
 
-fn codex_checks(selection: &ModelRouting, root: &Path, machine: &Machine) -> Vec<Check> {
+fn codex_checks(
+    selection: &ModelRouting,
+    root: &Path,
+    start: &Path,
+    machine: &Machine,
+) -> Vec<Check> {
     let catalog = codex_catalog(machine);
     vec![
         host_check("codex", machine, None),
         codex_model_check(selection, &catalog),
         codex_effort_check(selection, &catalog),
-        codex_agents::overrides_check(root, machine),
+        codex_agents::overrides_check(root, start, machine),
     ]
 }
 

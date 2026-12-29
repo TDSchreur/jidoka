@@ -87,6 +87,11 @@ impl World {
     }
 
     fn report(&self, agent: Option<Agent>) -> Report {
+        self.report_from(self.project.path(), agent)
+    }
+
+    /// The report of a doctor run started in `start`.
+    fn report_from(&self, start: &Path, agent: Option<Agent>) -> Report {
         let machine = Machine {
             home: self.home.path().to_path_buf(),
             path: self.bin.path().into(),
@@ -99,7 +104,7 @@ impl World {
             rustup_targets: &|_, _| self.rustup_targets.clone(),
             git: &TestGit::default(),
         };
-        diagnose(self.project.path(), agent, &machine)
+        diagnose(start, agent, &machine)
     }
 }
 
@@ -1039,6 +1044,120 @@ fn other_codex_agents_pass_and_an_unreadable_one_is_skipped() {
     let check = routing_check(&report, "overrides");
     assert_eq!(check.status, Status::Skipped);
     assert!(check.message.contains("broken.toml"), "{}", check.message);
+}
+
+const PINNED_DEFAULT: &str = "name = \"default\"\nmodel = \"gpt-6-luna\"\n";
+
+#[test]
+fn codex_folders_from_the_root_down_to_the_start_folder_are_read() {
+    let cases: [(&[(&str, &str)], &str); 2] = [
+        (
+            &[("a/.codex/agents/nested.toml", PINNED_DEFAULT)],
+            "nested.toml",
+        ),
+        (
+            &[
+                (
+                    "a/b/.codex/config.toml",
+                    "[agents.default]\nconfig_file = \"declared.toml\"\n",
+                ),
+                ("a/b/.codex/declared.toml", PINNED_DEFAULT),
+            ],
+            "declared.toml",
+        ),
+    ];
+    for (files, named) in cases {
+        let world = codex_world(None);
+        let start = world.project.path().join("a/b");
+        fs::create_dir_all(&start).unwrap();
+        for (file, text) in files {
+            write_file(&world.project.path().join(file), text);
+        }
+
+        let report = world.report_from(&start, None);
+        let check = routing_check(&report, "overrides");
+        assert_eq!(check.status, Status::Warning, "{}", check.message);
+        assert!(check.message.contains(named), "{}", check.message);
+
+        let report = world.report(None);
+        assert_eq!(routing_check(&report, "overrides").status, Status::Pass);
+    }
+}
+
+#[test]
+fn a_codex_home_on_the_path_to_the_start_folder_is_read_once() {
+    let mut world = codex_world(None);
+    let start = world.project.path().join("a/b");
+    fs::create_dir_all(&start).unwrap();
+    let folder = world.project.path().join("a/.codex");
+    write_file(&folder.join("agents/once.toml"), PINNED_DEFAULT);
+    write_file(&folder.join("config.toml"), "agents = ");
+    // The same folder, spelled differently than the search of the project spells it.
+    world
+        .vars
+        .insert("CODEX_HOME".into(), start.join("../.codex").into());
+
+    let report = world.report_from(&start, None);
+    let message = &routing_check(&report, "overrides").message;
+    assert_eq!(message.matches("once.toml").count(), 1, "{message}");
+
+    fs::remove_file(folder.join("agents/once.toml")).unwrap();
+    let report = world.report_from(&start, None);
+    let check = routing_check(&report, "overrides");
+    assert_eq!(check.status, Status::Skipped);
+    assert_eq!(
+        check.message.matches("config.toml").count(),
+        1,
+        "{}",
+        check.message
+    );
+}
+
+#[test]
+fn codex_folders_of_a_linked_worktree_are_read() {
+    let world = codex_world(None);
+    let dir = world.project.path();
+    git(dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let worktree = elsewhere.path().join("linked");
+    git(dir, &["worktree", "add", "-q", worktree.to_str().unwrap()]);
+    let start = worktree.join("sub");
+    write_file(&start.join(".codex/agents/linked.toml"), PINNED_DEFAULT);
+
+    let report = world.report_from(&start, None);
+    let message = &routing_check(&report, "overrides").message;
+    assert!(message.contains("linked.toml"), "{message}");
+}
+
+// Unix only: creating a symbolic link on Windows needs a privilege that test machines may not have.
+#[cfg(unix)]
+#[test]
+fn codex_folders_are_found_from_a_start_folder_reached_through_a_symbolic_link() {
+    let world = codex_world(None);
+    let project = world.project.path();
+    fs::create_dir_all(project.join("a/b")).unwrap();
+    write_file(&project.join("a/.codex/agents/nested.toml"), PINNED_DEFAULT);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let link = elsewhere.path().join("link");
+    std::os::unix::fs::symlink(project, &link).unwrap();
+
+    let report = world.report_from(&link.join("a/b"), None);
+    let message = &routing_check(&report, "overrides").message;
+    assert!(message.contains("nested.toml"), "{message}");
+}
+
+#[test]
+fn outside_a_work_tree_the_codex_folder_of_the_current_folder_is_read() {
+    let world = codex_world(None);
+    let folder = tempfile::tempdir().unwrap();
+    write_file(
+        &folder.path().join(".codex/agents/loose.toml"),
+        PINNED_DEFAULT,
+    );
+
+    let report = world.report_from(folder.path(), None);
+    let message = &routing_check(&report, "overrides").message;
+    assert!(message.contains("loose.toml"), "{message}");
 }
 
 #[test]
