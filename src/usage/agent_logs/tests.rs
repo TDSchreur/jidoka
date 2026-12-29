@@ -386,19 +386,28 @@ fn a_codex_subagent_rollout_driving_the_run_is_not_subagent_usage_but_one_readin
             json!({"type": "turn_context", "timestamp": iso(0), "payload": {"model": "gpt-test", "turn_id": "turn-1"}}).to_string(),
         ];
         if let Some(command) = with_command {
-            lines.push(json!({"type": "response_item", "timestamp": iso(at - 1), "payload": {"type": "custom_tool_call",
-                "name": "exec", "call_id": "c1", "input": format!("tools.exec_command({{cmd: \"{command}\"}})")}}).to_string());
+            lines.push(command);
         }
         lines.push(json!({"type": "token_usage_record", "timestamp": iso(at), "payload": {"response_id": format!("r-{id}"),
             "turn_id": "turn-1", "usage": {"input_tokens": 10, "cached_input_tokens": 0, "output_tokens": 5}}}).to_string());
         lines
     };
-    for (command, coordinator) in [(command(), true), (read_command(), false)] {
+    let snippet = |command: String| {
+        json!({"type": "response_item", "timestamp": iso(9), "payload": {"type": "custom_tool_call",
+            "name": "exec", "call_id": "c1", "input": format!("tools.exec_command({{cmd: \"{command}\"}})")}})
+        .to_string()
+    };
+    let advance = format!("jidoka run advance {RUN}");
+    for (call, coordinator) in [
+        (snippet(command()), true),
+        (snippet(read_command()), false),
+        (codex_call(json!({"cmd": advance})), true),
+    ] {
         let (claims, subagent) = read_recorded(
             &[
                 (
                     "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-sub-a.jsonl",
-                    rollout("sub-a", 10, Some(command)),
+                    rollout("sub-a", 10, Some(call)),
                 ),
                 (
                     "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-sub-b.jsonl",
@@ -761,6 +770,9 @@ fn codex_commands_claim_when_read_with_the_shell_the_log_names() {
         vec![codex_session("bash"), shell_first("pwsh")],
         vec![codex_session("bash"), shell_last(windows)],
         vec![codex_call(json!({"cmd": variable, "shell": "pwsh"}))],
+        vec![codex_call(
+            json!({"command": ["bash", "-lc", format!("jidoka run update {RUN}")]}),
+        )],
         vec![
             codex_session("powershell"),
             codex_world(json!({"local": {"cwd": "/p"}})),
