@@ -1242,6 +1242,33 @@ mod auto_block {
     }
 
     #[test]
+    fn an_explicit_resume_holds_until_a_newer_question() {
+        let mut f = Fixture::new();
+        let question = |ts: &str| {
+            json!({"type":"assistant", "timestamp":ts,
+                "message":{"content":[{"type":"tool_use","name":"AskUserQuestion","id":ts}]}})
+            .to_string()
+        };
+        assert_eq!(f.log(question, 1_000).status, RunStatus::Blocked);
+        let resume = crate::run::LifecycleRequest::Resume {
+            source: "agent".into(),
+        };
+        f.store.transition(&f.id, resume).unwrap();
+        let resumed_at = f.run().events.last().expect("a resume event").at;
+
+        collect_and_store(&f.store, &f.id, &f.settings).unwrap();
+        assert_eq!(f.run().status, RunStatus::Running);
+
+        // Collection ignores log moments in the future, so let the clock pass the newer question's.
+        let asked_at = resumed_at + 1;
+        while crate::run::updated_now().unwrap() < asked_at {
+            std::thread::yield_now();
+        }
+        let blocked_again = f.log(question, asked_at - f.began);
+        assert_eq!(blocked_again.status, RunStatus::Blocked);
+    }
+
+    #[test]
     fn finished_response_before_progress_does_not_alert() {
         let mut f = Fixture::new();
         f.lines.push(
