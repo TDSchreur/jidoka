@@ -10,7 +10,7 @@ The starter policy uses only mid-tier or cheaper models, so no Astra, Fable or O
 
 - **Keep Astra for Check.** Rejected: at list price it costs four times as much as `gpt-6.2-sol`.
 - **Keep Opus for complex work.** Rejected: at list price it costs twice as much as Sonnet.
-- **Sonnet only for Copilot CLI Check.** Rejected: Sol has the same list price and keeps a second opinion from another model family.
+- **Sonnet only for Copilot CLI Check.** Rejected: Sol has the same list price up to 272K input tokens and keeps a second opinion from another model family.
 
 ## Consequences
 
