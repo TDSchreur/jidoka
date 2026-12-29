@@ -671,45 +671,52 @@ function ModelRouting() {
         ${' '}(or <${Code}>~/.config/jidoka/<//>) on Linux, and <${Code}>%APPDATA%\\jidoka\\<//> on Windows. It has an
         entry for each agent under <${Code}>agents<//> (<${Code}>claude<//>, <${Code}>codex<//> and <${Code}>copilot<//>), and each entry has${' '}
         <${Code}>stages<//> that map <${Code}>define<//>, <${Code}>build<//>, <${Code}>check<//> and${' '}
-        <${Code}>finish<//> to a model and an optional effort. A file in the earlier format (roles and tasks) stops a Run from starting
-        until <${Code}>jidoka install<//> replaces it. A run records only the entry of
-        the agent it started in, which the workflow names with <${Code}>jidoka run start --agent<//>. Set${' '}
-        <${Code}>"enabled": false<//> at the top, or inside an entry, to switch routing off without deleting anything.
+        <${Code}>finish<//> to a model and an optional effort. A run records only the entry of
+        the agent it started in, which the workflow names with <${Code}>jidoka run begin --agent<//>. Set${' '}
+        <${Code}>"enabled": false<//> at the top, or inside an entry, to switch routing off without deleting anything. A file
+        with a mistake, or in the earlier format (roles and tasks), stops a Run from starting until you correct it or
+        run <${Code}>jidoka install<//>.
       </p>
+      <p>This is the Claude Code part of the starter policy:</p>
       <pre class="help-code"><code>{
   "enabled": true,
   "agents": {
     "claude": {
       "stages": {
-        "define": { "model": "sonnet", "effort": "low" },
-        "build": { "model": "sonnet", "effort": "low" },
+        "define": { "model": "sonnet", "effort": "medium" },
+        "build": { "model": "sonnet", "effort": "medium" },
         "check": { "model": "sonnet", "effort": "medium" },
         "finish": { "model": "haiku", "effort": "low" }
-      }
-    },
-    "codex": {
-      "stages": {
-        "define": { "model": "gpt-6.1-terra", "effort": "low" },
-        "build": { "model": "gpt-6.1-terra", "effort": "low" },
-        "check": { "model": "gpt-6.1-terra", "effort": "medium" },
-        "finish": { "model": "gpt-6-luna", "effort": "low" }
+      },
+      "complex": {
+        "define": { "model": "sonnet", "effort": "high" },
+        "build": { "model": "sonnet", "effort": "high" }
       }
     }
   }
 }</code></pre>
       <p>
-        <${Code}>jidoka doctor --agent claude --create-model-routing<//> writes this starter with an entry for each agent (add${' '}
-        <${Code}>--agent claude<//>, <${Code}>--agent codex<//> or <${Code}>--agent copilot<//> for one). It replaces only a file in the earlier format, keeping a switched-off policy or agent switched off (install, update and doctor name what is off, and that removing its <${Code}>"enabled": false<//> switches it on), and never overwrites any other file.
+        The starter also has <${Code}>codex<//> and <${Code}>copilot<//> entries in the same form, and a${' '}
+        <${Code}>model<//> may also be an ordered list of models. <${Code}>complex<//> is an optional stronger choice for
+        Define and Build that the agent can pick for complex work. The rest is in${' '}
+        <${Code}>docs/model-routing.md<//>.
+      </p>
+      <p>
+        <${Code}>jidoka doctor --create-model-routing<//> writes the starter for all agents (add${' '}
+        <${Code}>--agent ${'<name>'}<//> for one) and never replaces an existing file, in any format.${' '}
+        <${Code}>jidoka install<//>, and the refresh after an upgrade, replace the file with the starter for all agents,
+        also when you edited it or switched it off, so save your own settings first.
       </p>
     <//>
     <${Topic} title="Checking that it works">
       <ul>
         <li>
-          <${Code}>jidoka doctor<//> has a Model routing section. It checks that the file loads, that your agent
-          supports routing, and for Claude Code that the models and efforts are ones it accepts and that nothing in the
-          environment or settings overrides them. For Codex it warns about a custom agent that replaces a built-in one
-          with its own model or effort, and for Copilot CLI about a subagent whose model is required. What it cannot
-          check reads as skipped. The section appears only when a policy file exists and is switched on.
+          <${Code}>jidoka doctor<//> has a Model routing section. It checks that the file loads. For Claude Code it checks
+          the version, the models and the efforts, and that nothing in the environment or settings overrides them. For
+          Codex it checks the models and efforts against Codex’s own model catalog, and warns about a custom agent that
+          replaces a built-in one with its own model or effort. For Copilot CLI it checks the efforts, and warns about a
+          subagent whose model is required. What it cannot check reads as skipped.
+          The section appears only when a policy file exists and is switched on.
         </li>
         <li>
           <${Code}>jidoka run inspect ${'<id>'}<//> shows, per Stage, the requested model and effort next to the models and

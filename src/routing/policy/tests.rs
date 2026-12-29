@@ -301,6 +301,23 @@ fn a_broken_policy_stops_a_run_in_any_agent() {
 // --- the starter ------------------------------------------------------------------------------------
 
 #[test]
+fn the_dashboard_help_shows_the_claude_code_starter() {
+    let help = include_str!("../../../dashboard/help.js");
+    let (_, rest) = help
+        .split_once(r#"<pre class="help-code"><code>"#)
+        .expect("the help has a code example");
+    let (example, _) = rest
+        .split_once("</code></pre>")
+        .expect("the code example ends");
+    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("valid JSON");
+    assert_eq!(
+        parse(example),
+        parse(&starter(&[Agent::Claude])),
+        "update the model routing example in dashboard/help.js to match the starter"
+    );
+}
+
+#[test]
 fn a_copilot_starter_reviews_on_another_model_and_offers_complex_choices() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("model-routing.json");
