@@ -43,7 +43,6 @@ fn install_replaces_the_policy_with_defaults_for_all_agents() {
             &[
                 ("define", "gpt-6.2-sol", "medium"),
                 ("build", "gpt-6.2-sol", "medium"),
-                ("check", "gpt-6.2-astra", "medium"),
                 ("finish", "gpt-6-luna", "low"),
             ],
         ),
@@ -64,10 +63,17 @@ fn install_replaces_the_policy_with_defaults_for_all_agents() {
         }
     }
     assert_eq!(
+        value["agents"]["codex"]["stages"]["check"],
+        serde_json::json!({"model": [
+            {"model": "gpt-6.3-astra", "effort": "medium"},
+            {"model": "gpt-6.2-astra", "effort": "medium"},
+        ]})
+    );
+    assert_eq!(
         value["agents"]["copilot"]["stages"]["check"],
         serde_json::json!({"model": [
+            {"model": "gpt-6.3-astra", "effort": "medium"},
             {"model": "gpt-6.2-astra", "effort": "medium"},
-            {"model": "gpt-6-astra", "effort": "medium"},
             {"model": "claude-sonnet-5.5", "effort": "medium"},
         ]})
     );

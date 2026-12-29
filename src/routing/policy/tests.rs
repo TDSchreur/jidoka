@@ -309,10 +309,6 @@ fn a_copilot_starter_reviews_on_another_model_and_offers_complex_choices() {
         .unwrap()
         .selection
         .expect("the starter routes");
-    assert_eq!(
-        recorded.choice_for(Stage::Check).unwrap().model,
-        "gpt-6.2-astra"
-    );
     assert_eq!(recorded.complex.len(), 2);
     let models: Vec<&str> = recorded
         .choice_for(Stage::Check)
@@ -322,7 +318,23 @@ fn a_copilot_starter_reviews_on_another_model_and_offers_complex_choices() {
         .collect();
     assert_eq!(
         models,
-        ["gpt-6.2-astra", "gpt-6-astra", "claude-sonnet-5.5"]
+        ["gpt-6.3-astra", "gpt-6.2-astra", "claude-sonnet-5.5"]
+    );
+}
+
+#[test]
+fn a_codex_starter_shows_its_check_fallback_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model-routing.json");
+    assert!(create_starter(&path, &[Agent::Codex]).unwrap());
+    let recorded = load(&path, Some(Agent::Codex))
+        .unwrap()
+        .selection
+        .expect("the starter routes");
+    // The text `jidoka run inspect` prints for the Stage.
+    assert_eq!(
+        crate::run::inspect::choice_text(recorded.choice_for(Stage::Check).unwrap()),
+        "gpt-6.3-astra, effort medium > gpt-6.2-astra, effort medium"
     );
 }
 
