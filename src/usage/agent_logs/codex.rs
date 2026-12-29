@@ -1,5 +1,6 @@
 //! The Codex adapter: rollout files under `sessions/<year>/<month>/<day>/rollout-*.jsonl`, and the rollouts of
-//! a session's subagents, which name their root session.
+//! a session's subagents, which name their root session. Codex may compress an old rollout to `.jsonl.zst`;
+//! it is the same log, and the plain file wins when both exist.
 //!
 //! Codex runs commands through a small JavaScript snippet (`tools.exec_command({cmd: "..."})`). The snippet is
 //! scanned for string literals and never run. The command text is handed on only to be classified.
@@ -766,10 +767,17 @@ struct Found {
     claims: HashSet<String>,
 }
 
-/// The recorded session a rollout's file name ends with (`rollout-<time>-<session id>.jsonl`). A rollout
+/// A rollout's file name without `.jsonl` or `.jsonl.zst`; `None` for any other ending.
+fn without_log_suffix(name: &str) -> Option<&str> {
+    name.strip_suffix(".zst")
+        .unwrap_or(name)
+        .strip_suffix(".jsonl")
+}
+
+/// The recorded session a rollout's file name ends with (`rollout-<time>-<session id>.jsonl[.zst]`). A rollout
 /// that cannot be read has no `session_meta` to say whose it is, so its name does.
 fn recorded_in_name<'a>(name: &str, recorded: &HashSet<&'a str>) -> Option<&'a str> {
-    let stem = name.strip_suffix(".jsonl")?;
+    let stem = without_log_suffix(name)?;
     recorded
         .iter()
         .find(|id| stem == **id || stem.ends_with(&format!("-{id}")))
@@ -807,10 +815,21 @@ fn read_codex(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLi
                 if name < earliest_day {
                     continue;
                 }
-                for file in files_in(&day.path()) {
+                let files = files_in(&day.path());
+                for file in &files {
                     let path = file.path();
                     let file_name = file.file_name().to_string_lossy().into_owned();
-                    if !(file_name.starts_with("rollout-") && file_name.ends_with(".jsonl")) {
+                    if !file_name.starts_with("rollout-")
+                        || without_log_suffix(&file_name).is_none()
+                    {
+                        continue;
+                    }
+                    // Codex prefers the plain file when both forms exist. `files` is sorted by name.
+                    if let Some(plain) = file_name.strip_suffix(".zst")
+                        && files
+                            .binary_search_by_key(&OsString::from(plain), fs::DirEntry::file_name)
+                            .is_ok()
+                    {
                         continue;
                     }
                     if pass.over_limit(&mut state) {

@@ -37,6 +37,8 @@ The dashboard reads token counts from your agents' session logs and shows them p
 
 **Which folders are read.** The commands that record a session ID and `run advance` also record the agent's home folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `COPILOT_HOME`, else `~/.claude`, `~/.codex`, `~/.copilot`) in the run's `agent_homes`; `jidoka run update --agent-home <agent>=<absolute-path>` sets one by hand. Usage and `run requests` read the recorded home, else their own environment's. The home must be absolute: a relative `CLAUDE_CONFIG_DIR` is not recorded (with a warning). When sessions are not found, the reason names the folders read.
 
+**Compressed Codex logs.** Codex may compress a rollout it has not changed for a week to `rollout-*.jsonl.zst`. Jidoka reads it like the plain file, decompressing in memory, and reads only the plain file when both exist. The size limit applies to the decompressed log.
+
 **Coverage.** `tracked`, `partial` (unreadable log, stage with no data, unassigned work) or `not tracked`. Stored counts survive deleted logs.
 
 **When it is collected.** In the background when a run changes stage, Rework, ticket or session and when it finishes, then again about 15 and 60 seconds later (logs arrive late); the whole run is recomputed, so nothing counts twice. Reading is bounded in time, log count and size and does not follow links out of the log folders. On start the dashboard recollects `not tracked` runs with sessions finished in the last seven days.
