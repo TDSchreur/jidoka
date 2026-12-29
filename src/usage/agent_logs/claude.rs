@@ -43,15 +43,15 @@ struct ClaudeLog {
 
 /// The tool calls of one Claude Code line.
 struct ToolCalls {
-    /// The Bash commands, truncated.
-    commands: Vec<String>,
+    /// The shell commands.
+    commands: Vec<ShellCommand>,
     /// The ids of the calls, to match their results.
     ids: Vec<String>,
     any_tool: bool,
     other_tool: bool,
 }
 
-/// The tool calls in a line's content blocks. When `claiming`, the run ids their Bash commands name are
+/// The tool calls in a line's content blocks. When `claiming`, the run ids their shell commands name are
 /// added to `claims`, and those they drive to `drives`.
 fn tool_calls(
     blocks: &[Value],
@@ -72,18 +72,23 @@ fn tool_calls(
         if let Some(id) = block["id"].as_str() {
             calls.ids.push(id.to_string());
         }
-        let command = (block["name"] == "Bash")
-            .then(|| block["input"]["command"].as_str())
-            .flatten();
+        let shell = match block["name"].as_str() {
+            Some("Bash") => Some(Shell::Posix),
+            Some("PowerShell") => Some(Shell::PowerShell),
+            _ => None,
+        };
+        let command = shell.and_then(|shell| {
+            let text = block["input"]["command"].as_str()?;
+            Some(ShellCommand::new(shell, text))
+        });
         match command {
             Some(command) => {
-                let command = truncate(command);
                 if claiming {
-                    let named = named_runs(command, ids, variables);
+                    let named = named_runs(&command, ids, variables);
                     claims.extend(named.claimed);
                     drives.extend(named.driven);
                 }
-                calls.commands.push(command.to_string());
+                calls.commands.push(command);
             }
             None => calls.other_tool = true,
         }
@@ -115,7 +120,7 @@ fn add_result_bytes(
 
 /// The responses and claims of one Claude Code log file. `input_tokens` excludes the cache; thinking tokens
 /// are inside `output_tokens`. A usage-limit message and a virtual line (a tool called from inside a script
-/// tool) carry zero usage under a made-up model: they are not responses. A virtual line's Bash command was
+/// tool) carry zero usage under a made-up model: they are not responses. A virtual line's shell command was
 /// still executed, so it can claim a run.
 fn parse_claude(text: &str, session: &str, subagent_file: bool, ids: &HashSet<&str>) -> ClaudeLog {
     let mut parsed = ClaudeLog::default();

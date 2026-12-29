@@ -1,6 +1,6 @@
 //! Readers for the session logs of Claude Code, Codex and Copilot, for Token usage and for the request
 //! analysis alike. A response keeps only its model, reasoning effort (Claude Code and Codex record it), token
-//! counts, timestamp and the Bash commands of its tool calls, which the request analysis classifies and
+//! counts, timestamp and the shell commands of its tool calls, which the request analysis classifies and
 //! drops; a session keeps the names and times of the skills the agent used and which run ids its executed
 //! Jidoka commands name (the Session claim in the glossary). No conversation text, prompt, tool output or
 //! credential leaves this module. Claude Code logs also give the moments of pause markers (usage limit,
@@ -20,7 +20,9 @@ use crate::{
     timestamps,
     usage::{
         pauses::PauseKind,
-        shell_commands::{MAX_COMMAND_BYTES, Variables, named_runs, run_claims, truncate},
+        shell_commands::{
+            MAX_COMMAND_BYTES, Shell, ShellCommand, Variables, named_runs, run_claims,
+        },
         token_usage::Tokens,
     },
 };
@@ -407,10 +409,10 @@ pub(crate) struct Response {
     pub(crate) subagent: bool,
     /// The time of the first response of the piece of work this one belongs to, such as one subagent task.
     pub(crate) work_start: u64,
-    /// The Bash commands of its tool calls, for the request analysis to classify. Nothing else of a tool
+    /// The shell commands of its tool calls, for the request analysis to classify. Nothing else of a tool
     /// call is kept.
-    pub(crate) commands: Vec<String>,
-    /// It called a tool that is not Bash.
+    pub(crate) commands: Vec<ShellCommand>,
+    /// It called a tool that is not a shell.
     pub(crate) other_tool: bool,
     pub(crate) any_tool: bool,
     /// Whether the log says which tool calls it made. A Copilot usage record whose message is missing does not.

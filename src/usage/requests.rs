@@ -271,7 +271,7 @@ fn plural(count: u64) -> &'static str {
     if count == 1 { "request" } else { "requests" }
 }
 
-const EXPLANATION: &str = "A model request is one response of the model, counted once. Each has one category from its Bash commands. Tokens are separate columns; n/a means the log did not report it, and it is never zero. Tool output is the bytes of text the tool calls returned.";
+const EXPLANATION: &str = "A model request is one response of the model, counted once. Each has one category from its shell commands. Tokens are separate columns; n/a means the log did not report it, and it is never zero. Tool output is the bytes of text the tool calls returned.";
 
 pub(crate) fn render_run(result: &RunRequests) -> String {
     let mut out = format!(

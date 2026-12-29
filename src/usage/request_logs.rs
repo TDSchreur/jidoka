@@ -1,12 +1,12 @@
 //! Categories of model requests for `jidoka run requests`, read from the shell commands of their tool calls.
 //!
-//! Of each request it keeps the token counts and a category taken from the Bash commands of its
+//! Of each request it keeps the token counts and a category taken from the shell commands of its
 //! tool calls. The command text is dropped as soon as it is classified: nothing but categories, flags and
 //! counts leaves this module.
 
 use crate::usage::{
     agent_logs::Response,
-    shell_commands::{command_words, program_name, segments, skip_git_options},
+    shell_commands::{ShellCommand, command_words, program_name, segments, skip_git_options},
     token_usage::Tokens,
 };
 use serde::Serialize;
@@ -91,6 +91,36 @@ pub(crate) fn request_of(response: &Response) -> Request {
 
 // --- categories -------------------------------------------------------------------------------------
 
+/// The PowerShell counterparts of the read-only helpers.
+const HELPER_CMDLETS: [&str; 10] = [
+    "Get-Content",
+    "Select-Object",
+    "Select-String",
+    "Where-Object",
+    "Sort-Object",
+    "Measure-Object",
+    "Out-String",
+    "Out-Null",
+    "ConvertFrom-Json",
+    "Get-Date",
+];
+
+/// The PowerShell counterparts of `cd` and `echo`.
+const NEUTRAL_CMDLETS: [&str; 5] = [
+    "Set-Location",
+    "Push-Location",
+    "Pop-Location",
+    "Write-Output",
+    "Write-Host",
+];
+
+/// Whether `program` is one of these cmdlets; PowerShell ignores their case.
+fn is_one_of(program: &str, cmdlets: &[&str]) -> bool {
+    cmdlets
+        .iter()
+        .any(|cmdlet| program.eq_ignore_ascii_case(cmdlet))
+}
+
 /// Programs that only read or reformat text. In a substitution or after a pipe they support the command they
 /// belong to; any other program there (`git apply`, `xargs`, `tee`, a script) does work of its own.
 fn is_read_only_helper(segment: &str) -> bool {
@@ -112,7 +142,7 @@ fn is_read_only_helper(segment: &str) -> bool {
     if words.iter().any(|word| word.starts_with("--output")) {
         return false;
     }
-    program.is_some_and(|program| HELPERS.contains(&program))
+    program.is_some_and(|program| HELPERS.contains(&program) || is_one_of(program, &HELPER_CMDLETS))
         || matches!(
             (program, word(1), word(2)),
             (
@@ -156,9 +186,13 @@ pub(crate) struct Classification {
     pub(crate) several_categories: bool,
 }
 
-/// The category of a request from its Bash commands, whether it called any other tool, and whether it
+/// The category of a request from its shell commands, whether it called any other tool, and whether it
 /// called any tool at all.
-pub(crate) fn classify(commands: &[String], other_tool: bool, any_tool: bool) -> Classification {
+pub(crate) fn classify(
+    commands: &[ShellCommand],
+    other_tool: bool,
+    any_tool: bool,
+) -> Classification {
     if !any_tool {
         return Classification {
             category: Category::TextOnly,
@@ -209,6 +243,9 @@ fn hit(segment: &str) -> Hit {
     }
     let word = |index: usize| words.get(index).copied().unwrap_or("");
     let has = |text: &str| words.iter().any(|w| w.contains(text));
+    if is_one_of(program, &NEUTRAL_CMDLETS) {
+        return Hit::Neutral;
+    }
     let category = match (program, word(1), word(2)) {
         ("cd" | "pushd" | "popd" | "echo" | "export" | "set" | "true" | ":" | "printf", _, _) => {
             return Hit::Neutral;

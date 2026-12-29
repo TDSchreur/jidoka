@@ -926,3 +926,79 @@ fn recorded_sessions_get_their_note_even_when_no_log_folder_exists() {
     let note = result.notes.join("\n");
     assert!(note.starts_with(RECORDED_NOT_FOUND), "{note}");
 }
+
+// --- PowerShell commands ----------------------------------------------------------------------------
+
+#[test]
+fn powershell_commands_get_the_category_of_their_bash_equivalents() {
+    let category = |name: &str, command: &str| {
+        let world = World::new();
+        let block =
+            json!({"type": "tool_use", "id": "t", "name": name, "input": {"command": command}});
+        world.session("s", &[one(10, "m1", block)]);
+        let target = run(RUN_A, 0, Some(100), &["s"]);
+        let result = world.analyze(&target, std::slice::from_ref(&target));
+        let row = &result.categories[0];
+        (row.category, result.total.requests)
+    };
+    for (bash, powershell) in [
+        (
+            "cd /p && git commit -m x",
+            "Set-Location C:\\p; git commit -m x",
+        ),
+        (
+            "git add . && git commit -m x",
+            "git add .; if ($?) { git commit -m x }",
+        ),
+        ("out=$(git push)", "$out = git push"),
+        (
+            "cargo test 2>&1 | tail -5",
+            "cargo test 2>&1 | Select-Object -Last 5",
+        ),
+        (
+            "jidoka run update 1",
+            "& 'C:\\t\\jidoka.exe' run update 1 | out-null",
+        ),
+        (
+            "jidoka run update 1; echo ok",
+            "jidoka run update 1; Write-Host ok",
+        ),
+        (
+            "jidoka run update 1 --activity \"$(date)\"",
+            "jidoka run update 1 --activity \"$(Get-Date)\"",
+        ),
+        (
+            "jidoka run inspect 1 | jq .stage",
+            "jidoka run inspect 1 | ConvertFrom-Json | Select-Object stage",
+        ),
+    ] {
+        assert_eq!(
+            category("PowerShell", powershell),
+            category("Bash", bash),
+            "{powershell}"
+        );
+    }
+}
+
+#[test]
+fn a_copilot_powershell_call_without_a_command_string_is_another_tool() {
+    let world = World::new();
+    world.file(
+        "copilot/session-state/c1/events.jsonl",
+        &[
+            copilot_message(
+                10,
+                "a1",
+                &[copilot_call(
+                    "t1",
+                    "powershell",
+                    json!({"command": ["git"]}),
+                )],
+            ),
+            copilot_usage(11, "a1", false),
+        ],
+    );
+    let target = run(RUN_A, 0, Some(100), &["c1"]);
+    let result = world.analyze(&target, std::slice::from_ref(&target));
+    assert_eq!(rows(&result), [(Category::ReadingEditingAnalysis, 1)]);
+}

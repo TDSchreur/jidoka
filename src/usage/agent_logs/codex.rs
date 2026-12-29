@@ -410,7 +410,8 @@ pub(crate) fn codex_claims(text: &str, ids: &HashSet<&str>) -> HashSet<String> {
             continue;
         };
         for command in commands_of(&data) {
-            claims.extend(run_claims(truncate(&command), ids, &mut variables));
+            let command = ShellCommand::new(Shell::Posix, &command);
+            claims.extend(run_claims(&command, ids, &mut variables));
         }
     }
     claims
@@ -715,7 +716,11 @@ fn parse_codex(text: &str, session: &str, subagent: bool, ids: &HashSet<&str>) -
                         tokens: codex_tokens(usage),
                         subagent,
                         work_start,
-                        commands: closed.commands,
+                        commands: closed
+                            .commands
+                            .iter()
+                            .map(|command| ShellCommand::new(Shell::Posix, command))
+                            .collect(),
                         other_tool: closed.other_tool,
                         any_tool: closed.any_tool,
                         calls_known: true,
@@ -750,11 +755,7 @@ fn drives_a_run(responses: &[(String, Response)], ids: &HashSet<&str>) -> bool {
     ordered
         .iter()
         .flat_map(|response| &response.commands)
-        .any(|command| {
-            !named_runs(truncate(command), ids, &mut variables)
-                .driven
-                .is_empty()
-        })
+        .any(|command| !named_runs(command, ids, &mut variables).driven.is_empty())
 }
 
 /// A rollout seen on the first pass: its ids and where it is, not its text, so unclaimed rollouts cost no
