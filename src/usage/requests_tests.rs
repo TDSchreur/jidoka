@@ -968,6 +968,10 @@ fn powershell_commands_get_the_category_of_their_bash_equivalents() {
             "jidoka run update 1 --activity \"$(Get-Date)\"",
         ),
         (
+            "jidoka run update 1 --activity \"$(cat note.txt)\"",
+            "sl C:\\p; jidoka run update 1 --activity \"$(gc note.txt)\"",
+        ),
+        (
             "jidoka run inspect 1 | jq .stage",
             "jidoka run inspect 1 | ConvertFrom-Json | Select-Object stage",
         ),

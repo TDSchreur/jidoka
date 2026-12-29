@@ -6,7 +6,9 @@
 
 use crate::usage::{
     agent_logs::Response,
-    shell_commands::{ShellCommand, command_words, program_name, segments, skip_git_options},
+    shell_commands::{
+        Segment, Shell, ShellCommand, command_words, program_name, segments, skip_git_options,
+    },
     token_usage::Tokens,
 };
 use serde::Serialize;
@@ -91,34 +93,60 @@ pub(crate) fn request_of(response: &Response) -> Request {
 
 // --- categories -------------------------------------------------------------------------------------
 
-/// The PowerShell counterparts of the read-only helpers.
-const HELPER_CMDLETS: [&str; 10] = [
+/// The PowerShell counterparts of the read-only helpers, with the aliases agents use.
+const HELPER_CMDLETS: [&str; 27] = [
     "Get-Content",
+    "gc",
+    "type",
     "Select-Object",
+    "select",
     "Select-String",
+    "sls",
     "Where-Object",
+    "where",
+    "?",
     "Sort-Object",
     "Measure-Object",
+    "measure",
     "Out-String",
     "Out-Null",
     "ConvertFrom-Json",
+    "ConvertTo-Json",
     "Get-Date",
+    "Get-Location",
+    "gl",
+    "Split-Path",
+    "Resolve-Path",
+    "Format-Table",
+    "ft",
+    "Format-List",
+    "fl",
+    "Get-Unique",
 ];
 
-/// The PowerShell counterparts of `cd` and `echo`.
-const NEUTRAL_CMDLETS: [&str; 5] = [
+/// The PowerShell counterparts of `cd` and `echo`, with their aliases.
+const NEUTRAL_CMDLETS: [&str; 8] = [
     "Set-Location",
+    "sl",
+    "chdir",
     "Push-Location",
     "Pop-Location",
     "Write-Output",
+    "write",
     "Write-Host",
 ];
 
-/// Whether `program` is one of these cmdlets; PowerShell ignores their case.
-fn is_one_of(program: &str, cmdlets: &[&str]) -> bool {
-    cmdlets
-        .iter()
-        .any(|cmdlet| program.eq_ignore_ascii_case(cmdlet))
+/// Whether a PowerShell command is a cmdlet that does no work of its own, as `cd` or a helper in a pipe.
+fn is_supporting_cmdlet(segment: &Segment) -> bool {
+    // PowerShell ignores the case of cmdlets.
+    let is_one_of = |cmdlets: &[&str]| {
+        command_words(&segment.text).first().is_some_and(|program| {
+            cmdlets
+                .iter()
+                .any(|name| program.eq_ignore_ascii_case(name))
+        })
+    };
+    is_one_of(&NEUTRAL_CMDLETS) || (segment.plumbing && is_one_of(&HELPER_CMDLETS))
 }
 
 /// Programs that only read or reformat text. In a substitution or after a pipe they support the command they
@@ -142,7 +170,7 @@ fn is_read_only_helper(segment: &str) -> bool {
     if words.iter().any(|word| word.starts_with("--output")) {
         return false;
     }
-    program.is_some_and(|program| HELPERS.contains(&program) || is_one_of(program, &HELPER_CMDLETS))
+    program.is_some_and(|program| HELPERS.contains(&program))
         || matches!(
             (program, word(1), word(2)),
             (
@@ -204,6 +232,9 @@ pub(crate) fn classify(
     let (mut reporting, mut other) = (false, other_tool);
     for command in commands {
         for segment in segments(command) {
+            if command.shell == Shell::PowerShell && is_supporting_cmdlet(&segment) {
+                continue;
+            }
             match hit(&segment.text) {
                 Hit::Category(category) => {
                     categories.insert(category);
@@ -243,9 +274,6 @@ fn hit(segment: &str) -> Hit {
     }
     let word = |index: usize| words.get(index).copied().unwrap_or("");
     let has = |text: &str| words.iter().any(|w| w.contains(text));
-    if is_one_of(program, &NEUTRAL_CMDLETS) {
-        return Hit::Neutral;
-    }
     let category = match (program, word(1), word(2)) {
         ("cd" | "pushd" | "popd" | "echo" | "export" | "set" | "true" | ":" | "printf", _, _) => {
             return Hit::Neutral;

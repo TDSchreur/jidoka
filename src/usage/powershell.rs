@@ -16,9 +16,11 @@ const KEYWORDS: [&str; 12] = [
 /// The assignment operators; only a plain `=` can give a variable a known value.
 const ASSIGNMENTS: [&str; 7] = ["=", "+=", "-=", "*=", "/=", "%=", "??="];
 
-/// The commands of a PowerShell line, split at `;`, `&&`, `||`, `|`, line ends and the braces of script
-/// blocks. A subexpression is one word of its command, and the commands inside it are nested segments. A
-/// literal assignment to a variable becomes `name='value'`.
+/// The commands of a PowerShell line.
+///
+/// It is split at `;`, `&&`, `||`, `|`, line ends and the braces of script blocks. A subexpression is one
+/// word of its command, and the commands inside it are nested segments. A literal assignment to a variable
+/// becomes `name='value'`.
 pub(super) fn segments(command: &str) -> Vec<Segment> {
     let command = command.replace("\r\n", "\n");
     let mut reader = Reader {
@@ -237,8 +239,9 @@ impl Reader<'_> {
     }
 }
 
-/// Adds the segments of one statement: a command, an assignment (with the command it assigns), or nothing
-/// for an expression.
+/// Adds the segments of one statement.
+///
+/// They are a command, an assignment (with the command it assigns), or nothing for an expression.
 fn read_statement(statement: &str, plumbing: bool, out: &mut Vec<Segment>) {
     let Some(variable) = without_type(statement).strip_prefix('$') else {
         out.extend(command(statement, plumbing));

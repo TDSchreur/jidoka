@@ -44,7 +44,7 @@ impl Shell {
 /// One command line an agent ran, cut to `MAX_COMMAND_BYTES`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ShellCommand {
-    shell: Shell,
+    pub(crate) shell: Shell,
     text: String,
 }
 
