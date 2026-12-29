@@ -111,6 +111,7 @@ Jidoka installs the same skills for Claude Code, Codex and GitHub Copilot, but t
 | | Claude Code | Codex | GitHub Copilot |
 | --- | --- | --- | --- |
 | Skills folder | `$CLAUDE_CONFIG_DIR/skills` or `~/.claude/skills` | `$CODEX_HOME` skills folder | `$COPILOT_HOME/skills` or `~/.copilot/skills` |
+| Starting a skill | By name (`/jidoka`), or describe the task: the agent matches it to the skill descriptions | By name (`$jidoka`, or pick it with `/skills`). Since Codex CLI 0.176.0 the model sees only skill names and locations by default, so a described task may not start a skill. Optional: `omit_skill_descriptions = false` under `[features]` in `~/.codex/config.toml` (restart Codex) [restores the descriptions](https://learn.chatgpt.com/docs/build-skills) of all your skills | By name (`/jidoka`), or describe the task: the agent matches it to the skill descriptions |
 | Model routing | Agent tool `model` and `effort` | Subagent model and effort settings | `task` tool `model` and `reasoning_effort` |
 | Model names | Aliases only: `opus`, `sonnet`, `haiku`, `fable` | Plain text, not checked | Exact IDs such as `claude-sonnet-5.5` |
 | Unavailable model | Not applicable | Not checked | Silently runs on the session's model |
