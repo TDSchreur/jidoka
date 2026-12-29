@@ -13,7 +13,7 @@ Implement the provided spec on a single feature branch. A clear user request wit
 4. Then add or update behavior tests for the ticket’s acceptance criteria when appropriate under the project’s instructions. Apply the test-quality rules from `jidoka-tdd` (its "What a good test is" and "Anti-patterns" sections, plus [tests.md](../jidoka-tdd/tests.md) and [mocking.md](../jidoka-tdd/mocking.md) when needed):
    - test through public interfaces, preferring existing seams;
    - take expected values from an independent source such as the spec or a worked example, never by recomputing them the way the code does;
-   - take what a boundary mock returns, raises or writes from the real dependency's docs, types or a recorded response, so it does not drift;
+   - take what a boundary mock returns, raises or writes from the real dependency's docs, types or a recorded response, not from what the code expects (mock drift);
    - do not mock internal collaborators, test private functions, or verify through a side channel.
 
    Choose the seams yourself; do not ask for seam approval. Follow the project’s instructions on test scope and explain any omission.

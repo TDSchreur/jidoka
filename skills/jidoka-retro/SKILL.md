@@ -17,7 +17,7 @@ Read and propose only. Until the user chooses, leave the project, the tracker an
 | The user gives | Read |
 | --- | --- |
 | Nothing | This session, and its run if there is one |
-| A run id (a long number) | That run's record and its sessions, whichever agent made them |
+| A run id (a long number, digits only) | That run's record and its sessions, whichever agent made them |
 | A session id or a log path | That one session, outside a run |
 
 - With a run id, run `jidoka run inspect <id> --json` first. When it does not know the id (`Not found`), say so, ask for the right one (the dashboard shows it) and stop. Do not pick a similar run.
