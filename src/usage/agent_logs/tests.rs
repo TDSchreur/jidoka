@@ -516,6 +516,8 @@ fn an_unusable_compressed_rollout_is_noted_for_the_session_its_name_records() {
     let mut followed = whole.clone();
     followed.extend_from_slice(b"more");
     let over_limit = usize::try_from(MAX_FILE_BYTES).unwrap() + 1;
+    // A complete, empty frame declaring a 128 MiB window: only the window makes it unusable.
+    let wide_window = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x88, 0x01, 0x00, 0x00];
     let name = |id: &str| format!("{}.zst", ROLLOUT.replace("cdx1", id));
     let read = read_codex_files(
         &[
@@ -524,8 +526,9 @@ fn an_unusable_compressed_rollout_is_noted_for_the_session_its_name_records() {
             (name("followed"), followed),
             (name("huge"), zstd_of_spaces(over_limit)),
             (name("limit"), zstd_of_spaces(over_limit - 1)),
+            (name("window"), wide_window),
         ],
-        &["cut", "followed", "huge", "limit"],
+        &["cut", "followed", "huge", "limit", "window"],
     );
 
     let ids: Vec<&str> = read.sessions.iter().map(|s| s.id.as_str()).collect();
@@ -535,11 +538,12 @@ fn an_unusable_compressed_rollout_is_noted_for_the_session_its_name_records() {
         .iter()
         .map(|n| (n.session.as_deref().unwrap_or_default(), n.text.as_str()))
         .collect();
-    assert_eq!(notes.len(), 3, "{notes:?}");
+    assert_eq!(notes.len(), 4, "{notes:?}");
     for (session, expected) in [
         ("cut", "could not be read"),
         ("followed", "could not be read"),
         ("huge", "larger than 64 MiB"),
+        ("window", "window_size is too big"),
     ] {
         assert!(
             notes

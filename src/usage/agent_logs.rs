@@ -35,8 +35,9 @@ use std::{
     time::{Instant, UNIX_EPOCH},
 };
 
-/// The largest log read, measured decompressed: real session logs are a few megabytes, so a bigger one is
-/// skipped.
+/// The largest log read, measured decompressed.
+///
+/// Real session logs are a few megabytes, so a bigger one is skipped.
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// A day. Codex keeps its rollouts in one folder per day, and a run may start late in the previous one.
 pub(crate) const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -256,8 +257,10 @@ fn read_zstd(path: &Path) -> io::Result<Vec<u8>> {
             format!("the zstd data is damaged or incomplete: {error}"),
         )
     };
+    // The decoder buffers a whole window before any output, so the window needs the same limit.
     let mut decoder =
-        StreamingDecoder::new(fs::File::open(path)?).map_err(|error| damaged(&error))?;
+        StreamingDecoder::new_with_max_window_size(fs::File::open(path)?, MAX_FILE_BYTES)
+            .map_err(|error| damaged(&error))?;
     let mut bytes = Vec::new();
     (&mut decoder)
         .take(MAX_FILE_BYTES + 1)
