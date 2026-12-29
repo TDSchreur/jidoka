@@ -266,6 +266,12 @@ pub(crate) fn merge_largest(into: &mut Tokens, other: &Tokens) {
     into.reasoning = max(into.reasoning, other.reasoning);
 }
 
+/// Merges a repeat of a response into the one already held: the largest counts and the earliest work start.
+pub(crate) fn merge_repeat(into: &mut Response, repeat: &Response) {
+    merge_largest(&mut into.tokens, &repeat.tokens);
+    into.work_start = into.work_start.min(repeat.work_start);
+}
+
 /// The pause markers, moments of activity, attention signals and skills one session's logs gave: all but the
 /// responses, which an adapter reads on their own.
 #[derive(Default)]
@@ -357,6 +363,8 @@ pub(crate) struct Response {
     pub(crate) tokens: Tokens,
     /// Whether a subagent made the call.
     pub(crate) subagent: bool,
+    /// The time of the first response of the piece of work this one belongs to, such as one subagent task.
+    pub(crate) work_start: u64,
     /// The Bash commands of its tool calls, for the request analysis to classify. Nothing else of a tool
     /// call is kept.
     pub(crate) commands: Vec<String>,

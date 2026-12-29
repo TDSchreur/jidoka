@@ -8,7 +8,7 @@ use crate::{
     timestamps,
     usage::{
         stats::number,
-        token_usage::{Tokens, Usage, UsageStatus, coordinator_fresh},
+        token_usage::{Tokens, Usage, UsageStatus, coordinator_fresh, has_judged_subagents},
     },
 };
 use std::collections::BTreeSet;
@@ -192,12 +192,19 @@ struct Seen<'a> {
     /// All fresh tokens of the model in the stage, and the part subagents used.
     total: Tokens,
     subagent_tokens: Tokens,
+    /// The part of `subagent_tokens` from work that began in another stage.
+    carried_over: Tokens,
 }
 
 impl Seen<'_> {
     /// Whether the coordinator used the model: it did unless subagents account for every fresh token.
     fn coordinator(&self) -> bool {
         coordinator_fresh(&self.total, &self.subagent_tokens) != Some(0)
+    }
+
+    /// Whether a subagent used the model for work of this stage, which the request is judged by.
+    fn judged(&self) -> bool {
+        has_judged_subagents(&self.subagent_tokens, &self.carried_over)
     }
 }
 
@@ -253,6 +260,7 @@ fn observed_text(
                 known.efforts.extend(efforts);
                 known.total.add(&row.tokens);
                 known.subagent_tokens.add(&row.subagents);
+                known.carried_over.add(&row.carried_over);
             }
             None => seen.push(Seen {
                 model: &row.model,
@@ -260,6 +268,7 @@ fn observed_text(
                 subagents,
                 total: row.tokens,
                 subagent_tokens: row.subagents,
+                carried_over: row.carried_over,
             }),
         }
     }
@@ -315,7 +324,28 @@ fn observed_text(
         ""
     };
     let repairs = repairs_note(routing, stage, rework, ci_failed, &seen, partial);
-    (format!("{list}; {verdict}{by_design}{repairs}"), mismatch)
+    let carried = carried_over_note(&seen);
+    (
+        format!("{list}; {verdict}{by_design}{repairs}{carried}"),
+        mismatch,
+    )
+}
+
+/// Names the models whose subagent usage in this stage all belongs to work of an earlier stage.
+fn carried_over_note(seen: &[Seen]) -> String {
+    let models: Vec<String> = seen
+        .iter()
+        .filter(|s| s.subagents && !s.judged())
+        .map(|s| shown(s.model))
+        .collect();
+    if models.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; subagent usage of {} was carried over from an earlier stage",
+            models.join(", ")
+        )
+    }
 }
 
 /// What failed CI says about the repairs at Finish: they were not seen on the CI repair route.
@@ -333,7 +363,7 @@ fn repairs_note(
             stage == Stage::Finish
                 && ci_failed > 0
                 && !seen.iter().any(|s| {
-                    s.subagents
+                    s.judged()
                         && repair
                             .entries()
                             .any(|entry| model_matches(&entry.model, s.model))
@@ -360,7 +390,7 @@ fn aggregate_verdict(
     seen: &[Seen],
     partial: bool,
 ) -> (String, bool) {
-    if !seen.iter().any(|s| s.subagents) {
+    if !seen.iter().any(Seen::judged) {
         return if partial {
             ("kept on the coordinator (usage is partial)".into(), false)
         } else {
@@ -369,7 +399,7 @@ fn aggregate_verdict(
     }
     let unexpected: Vec<&str> = seen
         .iter()
-        .filter(|s| s.subagents && !routing.allows_model(stage, s.model))
+        .filter(|s| s.judged() && !routing.allows_model(stage, s.model))
         .map(|s| s.model)
         .collect();
     if unexpected.is_empty() {
@@ -414,12 +444,14 @@ fn verdict(requested: &ModelChoice, seen: &[Seen], partial: bool) -> (String, bo
         .map(|entry| shown(&entry.model))
         .collect::<Vec<_>>()
         .join(" or ");
-    if !seen.iter().any(|s| s.subagents) {
+    if !seen.iter().any(Seen::judged) {
         let note = if partial { "; usage is partial" } else { "" };
+        // A model that only carried-over subagents used is not the coordinator's.
         let text = if seen.iter().any(|s| {
-            requested
-                .entries()
-                .any(|entry| model_matches(&entry.model, s.model))
+            (!s.subagents || s.coordinator())
+                && requested
+                    .entries()
+                    .any(|entry| model_matches(&entry.model, s.model))
         }) {
             format!("matches the request (kept on the coordinator{note})")
         } else if partial {
@@ -436,7 +468,7 @@ fn verdict(requested: &ModelChoice, seen: &[Seen], partial: bool) -> (String, bo
         .find_map(|entry| {
             let matching: Vec<&Seen> = seen
                 .iter()
-                .filter(|s| s.subagents && model_matches(&entry.model, s.model))
+                .filter(|s| s.judged() && model_matches(&entry.model, s.model))
                 .collect();
             (!matching.is_empty()).then_some((entry, matching))
         })
@@ -457,7 +489,7 @@ fn verdict(requested: &ModelChoice, seen: &[Seen], partial: bool) -> (String, bo
     let unexpected: Vec<&str> = seen
         .iter()
         .filter(|s| {
-            s.subagents
+            s.judged()
                 && !all_entries
                     .iter()
                     .any(|entry| model_matches(&entry.model, s.model))
@@ -1526,6 +1558,47 @@ mod tests {
             text.contains("matches the request (kept on the coordinator)"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn carried_over_subagent_usage_is_listed_but_not_judged() {
+        // Check requests opus; haiku is the coordinator, and the subagents on opus and sonnet started earlier.
+        for with_prior_choice in [false, true] {
+            let mut run = with_usage(
+                "tracked",
+                &[
+                    ("check", "claude-haiku-4-5", false),
+                    ("check", "claude-opus-5-5", true),
+                    ("check", "claude-sonnet-5-5", true),
+                ],
+            );
+            for row in &mut run.usage.as_mut().unwrap().rows[1..] {
+                row.tokens = row.subagents;
+                row.carried_over = row.subagents;
+            }
+            if with_prior_choice {
+                let routing = run.model_routing.as_mut().unwrap();
+                let choice = routing.stages[&Stage::Check].clone();
+                routing.prior_choices.insert(Stage::Check, vec![choice]);
+            }
+            let text = observed(&render(&run), "check");
+            assert!(text.contains("kept on the coordinator"), "{text}");
+            assert!(!text.contains("matches the request"), "{text}");
+            assert!(!text.contains("MISMATCH"), "{text}");
+            assert!(
+                text.contains(
+                    "subagent usage of claude-opus-5-5, claude-sonnet-5-5 was carried over from an earlier stage"
+                ),
+                "{text}"
+            );
+
+            // Sonnet also starts work in Check.
+            let row = &mut run.usage.as_mut().unwrap().rows[2];
+            row.subagents.add(&row.carried_over.clone());
+            row.tokens = row.subagents;
+            let text = observed(&render(&run), "check");
+            assert!(text.contains("MISMATCH"), "{text}");
+        }
     }
 
     #[test]

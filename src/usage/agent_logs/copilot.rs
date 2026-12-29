@@ -139,6 +139,7 @@ struct Record {
     effort: Option<String>,
     tokens: Tokens,
     subagent: bool,
+    work_start: u64,
     /// The `agentId` of a sub-agent record.
     agent: Option<String>,
 }
@@ -170,6 +171,7 @@ fn join_calls(
                 effort: record.effort,
                 tokens: record.tokens,
                 subagent: record.subagent,
+                work_start: record.work_start,
                 commands: message.map(|m| m.commands.clone()).unwrap_or_default(),
                 other_tool: message.is_some_and(|m| m.other_tool),
                 any_tool: message.is_some_and(|m| !m.commands.is_empty() || m.other_tool),
@@ -223,6 +225,50 @@ fn settle_subagents(
     }
 }
 
+/// Keeps the tool calls of one `assistant.message` under its call id, for the usage record to claim. Without
+/// an id the run ids its commands name are claimed at once.
+fn add_message(
+    body: &Value,
+    ids: &HashSet<&str>,
+    variables: &mut Variables,
+    calls: &mut HashMap<String, Calls>,
+    claims: &mut HashSet<String>,
+) {
+    let mut message = Calls::default();
+    let call = body["apiCallId"].as_str();
+    for request in body["toolRequests"].as_array().into_iter().flatten() {
+        if let Some(id) = request["toolCallId"].as_str() {
+            message.ids.push(id.to_string());
+        }
+        match (request["name"] == "bash")
+            .then(|| request["arguments"]["command"].as_str())
+            .flatten()
+        {
+            Some(command) => {
+                let command = truncate(command);
+                let named = named_runs(command, ids, variables);
+                match call {
+                    Some(_) => {
+                        message.claims.extend(named.claimed);
+                        message.drives.extend(named.driven);
+                    }
+                    None => claims.extend(named.claimed),
+                }
+                message.commands.push(command.to_string());
+            }
+            None => message.other_tool = true,
+        }
+    }
+    if let Some(call) = call {
+        let entry = calls.entry(call.to_string()).or_default();
+        entry.commands.extend(message.commands);
+        entry.other_tool |= message.other_tool;
+        entry.ids.extend(message.ids);
+        entry.claims.extend(message.claims);
+        entry.drives.extend(message.drives);
+    }
+}
+
 /// The responses and claims of one log. A response is a `session.usage_record`; the `assistant.message`
 /// with the same `apiCallId` (or `accounting.usageId`) holds its tool calls, and each call's `tool.execution_complete` holds its
 /// result. Each record also names the effort of its call as `reasoningEffort`.
@@ -232,10 +278,14 @@ fn parse_copilot(text: &str, session: &str, ids: &HashSet<&str>) -> CopilotLog {
     let mut calls: HashMap<String, Calls> = HashMap::new();
     let mut results: HashMap<String, u64> = HashMap::new();
     let mut records: Vec<Record> = Vec::new();
+    // The first response of each subagent since it was last given work. Reuse of an `agentId` for new work
+    // was never observed in real logs.
+    let mut work_starts: HashMap<String, u64> = HashMap::new();
     for (number, line) in text.lines().enumerate().filter(|(_, line)| {
         line.contains("\"session.usage_record\"")
             || line.contains("\"assistant.message\"")
             || line.contains("\"tool.execution_complete\"")
+            || line.contains("\"user.message\"")
     }) {
         let Ok(data) = serde_json::from_str::<Value>(line) else {
             log.skipped.malformed += 1;
@@ -243,40 +293,13 @@ fn parse_copilot(text: &str, session: &str, ids: &HashSet<&str>) -> CopilotLog {
         };
         let body = &data["data"];
         match data["type"].as_str() {
+            Some("user.message") => {
+                if let Some(agent) = data["agentId"].as_str() {
+                    work_starts.remove(agent);
+                }
+            }
             Some("assistant.message") => {
-                let mut message = Calls::default();
-                let call = body["apiCallId"].as_str();
-                for request in body["toolRequests"].as_array().into_iter().flatten() {
-                    if let Some(id) = request["toolCallId"].as_str() {
-                        message.ids.push(id.to_string());
-                    }
-                    match (request["name"] == "bash")
-                        .then(|| request["arguments"]["command"].as_str())
-                        .flatten()
-                    {
-                        Some(command) => {
-                            let command = truncate(command);
-                            let named = named_runs(command, ids, &mut variables);
-                            match call {
-                                Some(_) => {
-                                    message.claims.extend(named.claimed);
-                                    message.drives.extend(named.driven);
-                                }
-                                None => log.claims.extend(named.claimed),
-                            }
-                            message.commands.push(command.to_string());
-                        }
-                        None => message.other_tool = true,
-                    }
-                }
-                if let Some(call) = call {
-                    let entry = calls.entry(call.to_string()).or_default();
-                    entry.commands.extend(message.commands);
-                    entry.other_tool |= message.other_tool;
-                    entry.ids.extend(message.ids);
-                    entry.claims.extend(message.claims);
-                    entry.drives.extend(message.drives);
-                }
+                add_message(body, ids, &mut variables, &mut calls, &mut log.claims);
             }
             Some("tool.execution_complete") => {
                 if let (Some(id), content) =
@@ -309,15 +332,21 @@ fn parse_copilot(text: &str, session: &str, ids: &HashSet<&str>) -> CopilotLog {
                         format!("copilot|line|{session}|{number}")
                     }
                 };
+                let agent = data["agentId"].as_str().map(str::to_string);
+                let work_start = match &agent {
+                    Some(agent) => *work_starts.entry(agent.clone()).or_insert(ts),
+                    None => ts,
+                };
                 records.push(Record {
                     key,
+                    work_start,
                     call: call.map(str::to_string),
                     ts,
                     model,
                     effort: effort_name(&usage["reasoningEffort"]),
                     tokens,
                     subagent: usage["initiator"] == "sub-agent",
-                    agent: data["agentId"].as_str().map(str::to_string),
+                    agent,
                 });
             }
             _ => {}
@@ -395,7 +424,7 @@ fn read_copilot(root: &Path, window: &RunWindow, deadline: Instant, limits: Read
         );
         for (key, response) in parsed.responses {
             match seen.get_mut(&key) {
-                Some(existing) => merge_largest(&mut existing.tokens, &response.tokens),
+                Some(existing) => merge_repeat(existing, &response),
                 None => {
                     seen.insert(key, response);
                 }
