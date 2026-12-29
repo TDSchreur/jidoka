@@ -866,6 +866,8 @@ mod tests {
             "jidoka-triage/AGENT-BRIEF.md",
             "jidoka-triage/LICENSE",
             "jidoka-run-report/SKILL.md",
+            "jidoka-retro/SKILL.md",
+            "jidoka-retro/LICENSE",
             "jidoka-awesome-copilot/references/target-layout.md",
             "jidoka-work-through-plan/SKILL.md",
             "jidoka-pr-watch/SKILL.md",

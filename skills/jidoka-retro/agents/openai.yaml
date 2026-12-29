@@ -1,0 +1,5 @@
+interface:
+  display_name: "Retro"
+  short_description: "Improve the project from one run or session"
+policy:
+  allow_implicit_invocation: false

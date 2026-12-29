@@ -19,6 +19,7 @@ Upstream paths are below `skills/` in mattpocock/skills. Ours are below `skills/
 | `jidoka-pr` | `engineering/pr` | Review section, breaking changes, refresh of an open pull request |
 | `jidoka-setup` | `engineering/setup-matt-pocock-skills` | Writes to the uncommitted `.jidoka/`; Azure Boards; verification commands; no GitLab |
 | `jidoka-triage` | `engineering/triage` | |
+| `jidoka-retro` | `engineering/retro` | Reads a Jidoka run record too; no `writing-for-agents`; standards are not only for the reviewer; offers a run or an issue |
 | `diagnosing-bugs` | `engineering/diagnosing-bugs` | Not bundled |
 
 Also relevant without being a copy:

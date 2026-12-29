@@ -29,6 +29,7 @@ BUNDLED_SKILL_PREFIXES = (
     b"skills/jidoka-security-review/",
     b"skills/jidoka-pr/",
     b"skills/jidoka-run-report/",
+    b"skills/jidoka-retro/",
     b"skills/jidoka-setup/",
     b"skills/jidoka-awesome-copilot/",
     b"skills/jidoka-setup-knowledge-repo/",
