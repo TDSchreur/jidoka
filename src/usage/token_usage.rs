@@ -96,6 +96,9 @@ pub(crate) struct UsageRow {
     /// The part of `tokens` that subagents used.
     #[serde(default, skip_serializing_if = "Tokens::is_empty")]
     pub(crate) subagents: Tokens,
+    /// The part of `subagents` from work that began in another stage of the run.
+    #[serde(default, skip_serializing_if = "Tokens::is_empty")]
+    pub(crate) carried_over: Tokens,
     /// The part of `tokens` from requests whose total input (input, cache reads and cache writes) was above
     /// `LONG_CONTEXT_INPUT_TOKENS`, which some models bill at higher rates.
     #[serde(default, skip_serializing_if = "Tokens::is_empty")]
@@ -103,6 +106,11 @@ pub(crate) struct UsageRow {
     /// The reasoning efforts the agent's log recorded for these calls, sorted. Empty when it recorded none.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) efforts: BTreeSet<String>,
+}
+
+/// Whether some of the subagent usage is work of this stage, so its model is checked against the routing.
+pub(crate) fn has_judged_subagents(subagents: &Tokens, carried_over: &Tokens) -> bool {
+    !subagents.is_empty() && subagents != carried_over
 }
 
 /// A request with more input than this (cache reads and writes included) is in the long-context tier.

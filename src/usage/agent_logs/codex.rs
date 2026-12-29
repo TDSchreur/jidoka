@@ -601,6 +601,39 @@ fn codex_pauses(text: &str, parsed: &mut Markers) {
     }
 }
 
+/// Keeps the model and effort of a `turn_context` line, for its turn and as the latest ones.
+fn note_turn_settings(
+    payload: &Value,
+    by_turn: &mut BTreeMap<String, TurnSettings>,
+    last: &mut Option<TurnSettings>,
+) {
+    if let Some(model) = model_name(&payload["model"]) {
+        // The effort belongs to the same turn as the model.
+        let settings = TurnSettings {
+            model,
+            effort: effort_name(&payload["effort"]),
+        };
+        if let Some(turn) = payload["turn_id"].as_str() {
+            by_turn.insert(turn.to_string(), settings.clone());
+        }
+        *last = Some(settings);
+    }
+}
+
+/// The time of the first response of the turn that a response at `ts` belongs to. A record that names no
+/// turn counts as part of the rollout's first work.
+fn work_start(
+    turn: Option<&str>,
+    ts: u64,
+    turn_starts: &mut HashMap<String, u64>,
+    responses: &[(String, Response)],
+) -> u64 {
+    match turn {
+        Some(turn) => *turn_starts.entry(turn.to_string()).or_insert(ts),
+        None => responses.first().map_or(ts, |(_, first)| first.ts),
+    }
+}
+
 /// Reads the responses of one rollout. A response ends at its `token_usage_record`; the calls since the
 /// previous record or the start of the turn belong to it, and their results, which come after it, are added
 /// to it by `call_id`. Its model and effort come from the `turn_context` of its turn. Reasoning tokens are
@@ -621,6 +654,8 @@ fn parse_codex(text: &str, session: &str, subagent: bool, ids: &HashSet<&str>) -
     let mut open_calls: HashSet<String> = HashSet::new();
     let mut owners: HashMap<String, usize> = HashMap::new();
     let mut by_turn: BTreeMap<String, TurnSettings> = BTreeMap::new();
+    // The first response of each turn. Not taken from `task_started`, which copied parent history holds too.
+    let mut turn_starts: HashMap<String, u64> = HashMap::new();
     let mut last: Option<TurnSettings> = None;
     for (number, line) in text
         .lines()
@@ -633,19 +668,7 @@ fn parse_codex(text: &str, session: &str, subagent: bool, ids: &HashSet<&str>) -
         };
         let payload = &data["payload"];
         match data["type"].as_str() {
-            Some("turn_context") => {
-                if let Some(model) = model_name(&payload["model"]) {
-                    // The effort belongs to the same turn as the model.
-                    let settings = TurnSettings {
-                        model,
-                        effort: effort_name(&payload["effort"]),
-                    };
-                    if let Some(turn) = payload["turn_id"].as_str() {
-                        by_turn.insert(turn.to_string(), settings.clone());
-                    }
-                    last = Some(settings);
-                }
-            }
+            Some("turn_context") => note_turn_settings(payload, &mut by_turn, &mut last),
             // A turn starts. Calls still open belong to no response: a subagent rollout opens with a copy
             // of its parent's history, which has calls and results but no token records.
             Some("event_msg") if payload["type"] == "task_started" => {
@@ -679,6 +702,8 @@ fn parse_codex(text: &str, session: &str, subagent: bool, ids: &HashSet<&str>) -
                 for call in calls {
                     owners.insert(call, log.responses.len());
                 }
+                let turn = payload["turn_id"].as_str();
+                let work_start = work_start(turn, ts, &mut turn_starts, &log.responses);
                 log.responses.push((
                     key,
                     Response {
@@ -688,6 +713,7 @@ fn parse_codex(text: &str, session: &str, subagent: bool, ids: &HashSet<&str>) -
                         effort: settings.effort.clone(),
                         tokens: codex_tokens(usage),
                         subagent,
+                        work_start,
                         commands: closed.commands,
                         other_tool: closed.other_tool,
                         any_tool: closed.any_tool,
@@ -872,7 +898,7 @@ fn read_codex(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLi
         for (key, response) in parsed.responses {
             match seen.get_mut(&key) {
                 Some(existing) => {
-                    merge_largest(&mut existing.tokens, &response.tokens);
+                    merge_repeat(existing, &response);
                     existing.tool_output_bytes =
                         existing.tool_output_bytes.max(response.tool_output_bytes);
                 }

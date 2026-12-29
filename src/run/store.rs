@@ -770,7 +770,10 @@ impl RunStore {
                             .then(|| routing.choice_for(Stage::Build))
                             .flatten()
                     }) && completed
-                        && !row.subagents.is_empty()
+                        && crate::usage::token_usage::has_judged_subagents(
+                            &row.subagents,
+                            &row.carried_over,
+                        )
                         && !routing.allows_model(row.stage, &row.model)
                     {
                         // Log model names are untrusted and can exceed a run report's size limit.

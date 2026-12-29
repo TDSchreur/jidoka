@@ -429,6 +429,125 @@ fn copilot_cache_reads_and_writes_are_taken_out_of_input() {
     assert_eq!(row.subagents.output, Some(5));
 }
 
+// --- work carried over into a later stage -----------------------------------------------------------
+
+/// The `(subagent output, carried-over output)` of `model` in `stage`.
+fn carried(usage: &Usage, stage: Stage, model: &str) -> (Option<u64>, Option<u64>) {
+    let row = rows_of(usage, stage)
+        .into_iter()
+        .find(|row| row.model == model)
+        .unwrap();
+    (row.subagents.output, row.carried_over.output)
+}
+
+#[test]
+fn claude_subagent_work_is_carried_over_until_the_coordinator_prompts_again() {
+    let world = World::new();
+    let target = full_run(RUN_A);
+    let line = |at: u64, id: &str, model: &str, output: u64| {
+        claude_line("S1", at, id, id, model, (1, 0, 0, output), 0, true)
+    };
+    let prompt = |at: u64| {
+        json!({"type": "user", "timestamp": iso(at), "isMeta": true, "isSidechain": true,
+            "origin": {"kind": "coordinator"}, "message": {"role": "user", "content": "SECRET"}})
+        .to_string()
+    };
+    world.write("claude/projects/-w/S1.jsonl", &[mention(RUN_A)]);
+    // Starts in Build and ends in Check.
+    world.write(
+        "claude/projects/-w/S1/subagents/agent-a.jsonl",
+        &[
+            line(390, "a1", "claude-sonnet-test", 1),
+            line(410, "a2", "claude-sonnet-test", 2),
+        ],
+    );
+    // Reused in Check.
+    world.write(
+        "claude/projects/-w/S1/subagents/agent-b.jsonl",
+        &[
+            line(380, "b1", "claude-opus-test", 4),
+            prompt(420),
+            line(430, "b2", "claude-opus-test", 8),
+        ],
+    );
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    assert_eq!(
+        carried(&usage, Stage::Build, "claude-sonnet-test"),
+        (Some(1), None)
+    );
+    assert_eq!(
+        carried(&usage, Stage::Check, "claude-sonnet-test"),
+        (Some(2), Some(2))
+    );
+    assert_eq!(
+        carried(&usage, Stage::Check, "claude-opus-test"),
+        (Some(8), None)
+    );
+    assert_eq!(usage.fresh(), Some(4 + 15), "totals are unchanged");
+}
+
+#[test]
+fn codex_subagent_work_is_carried_over_within_its_turn_only() {
+    let world = World::new();
+    let target = full_run(RUN_A);
+    let in_turn = |turn: &str, line: String| line.replace("turn-1", turn);
+    world.write(
+        "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-abc.jsonl",
+        &[codex_meta_line("root-1", None), codex_command(RUN_A)],
+    );
+    // A forked rollout opens with a copy of its parent's history, which has no token records.
+    world.write(
+        "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-30-def.jsonl",
+        &[
+            codex_meta_line("sub-1", Some("root-1")),
+            json!({"type": "event_msg", "timestamp": iso(10), "payload": {"type": "task_started", "turn_id": "turn-2"}})
+                .to_string(),
+            in_turn("turn-2", codex_context("gpt-sub")),
+            codex_usage(390, "resp-1", 1, 0, 0, 1, 0),
+            codex_usage(410, "resp-2", 1, 0, 0, 2, 0),
+            in_turn("turn-2", codex_context("gpt-sub")),
+            in_turn("turn-2", codex_usage(420, "resp-3", 1, 0, 0, 4, 0)),
+        ],
+    );
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    assert_eq!(carried(&usage, Stage::Build, "gpt-sub"), (Some(1), None));
+    assert_eq!(carried(&usage, Stage::Check, "gpt-sub"), (Some(6), Some(2)));
+}
+
+#[test]
+fn copilot_subagent_work_is_carried_over_until_its_next_user_message() {
+    let world = World::new();
+    let target = full_run(RUN_A);
+    let of_agent = |line: String| {
+        let mut value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        value["agentId"] = json!("agent-1");
+        value.to_string()
+    };
+    let message = |at: u64| {
+        of_agent(
+            json!({"type": "user.message", "timestamp": iso(at), "data": {"content": "SECRET"}})
+                .to_string(),
+        )
+    };
+    let record = |at: u64, call: &str, output: u64| {
+        of_agent(copilot_usage(at, call, "gpt-sub", 1, 0, 0, output, true))
+    };
+    world.write(
+        "copilot/session-state/cop-session-1/events.jsonl",
+        &[
+            copilot_mention(RUN_A),
+            message(380),
+            record(390, "c1", 1),
+            record(410, "c2", 2),
+            message(415),
+            record(420, "c3", 4),
+        ],
+    );
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    assert_eq!(carried(&usage, Stage::Build, "gpt-sub"), (Some(1), None));
+    assert_eq!(carried(&usage, Stage::Check, "gpt-sub"), (Some(6), Some(2)));
+}
+
 // --- attribution ------------------------------------------------------------------------------------
 
 #[test]
