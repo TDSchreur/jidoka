@@ -929,6 +929,10 @@ fn codex_direct_shell_calls_get_the_category_of_their_command() {
             Category::Commit,
         ),
         (
+            shell(json!({"command": ["bash", "-ic", commit]})),
+            Category::Commit,
+        ),
+        (
             shell(json!({"command": ["git", "commit", "-m", "x"]})),
             Category::Commit,
         ),

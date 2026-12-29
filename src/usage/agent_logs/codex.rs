@@ -411,13 +411,20 @@ fn argument_list_command(argv: &[Value]) -> Option<ShellCommand> {
         let name = program_name(word).to_ascii_lowercase();
         matches!(
             name.strip_suffix(".exe").unwrap_or(&name),
-            "sh" | "bash" | "zsh" | "cmd"
+            "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "cmd"
         )
+    };
+    // `/c`, or a short flag group that ends in `c`, such as `-c`, `-lc` or `-ic`.
+    let takes_script = |flag: &str| {
+        flag.eq_ignore_ascii_case("/c")
+            || flag
+                .strip_prefix('-')
+                .is_some_and(|group| !group.starts_with('-') && group.ends_with('c'))
     };
     let script = match words.as_slice() {
         [.., script] if shell == Shell::PowerShell => Some(*script),
-        [before @ .., "-c" | "-lc" | "/c" | "/C", script]
-            if before.iter().any(|word| is_shell(word)) =>
+        [before @ .., flag, script]
+            if takes_script(flag) && before.iter().any(|word| is_shell(word)) =>
         {
             Some(*script)
         }
@@ -467,9 +474,11 @@ fn execution_command(command: &Value) -> ShellCommand {
     ShellCommand::new(shell, script.and_then(Value::as_str).unwrap_or_default())
 }
 
-/// The commands the agent ran, in order: `exec` snippets, `CommandExecution` items, and direct
-/// `function_call` and `local_shell_call` commands. Tool output, messages and file contents are not commands.
-/// An argument list names its own shell; other calls without one run in the `session` shell.
+/// The commands one rollout line shows the agent ran, in order.
+///
+/// They come from `exec` snippets, `CommandExecution` items, and direct `function_call` and
+/// `local_shell_call` commands. Tool output, messages and file contents are not commands. An argument list
+/// names its own shell; other calls without one run in the `session` shell.
 fn commands_of(data: &Value, session: Shell) -> Vec<ShellCommand> {
     let payload = &data["payload"];
     match (data["type"].as_str(), payload["type"].as_str()) {

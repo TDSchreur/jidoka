@@ -716,6 +716,12 @@ fn codex_call(arguments: serde_json::Value) -> String {
     .to_string()
 }
 
+fn codex_local_shell(argv: &[&str]) -> String {
+    json!({"type": "response_item", "payload": {"type": "local_shell_call", "call_id": "c1",
+        "action": {"type": "exec", "command": argv}}})
+    .to_string()
+}
+
 fn codex_execution(program: &str, script: &str) -> String {
     json!({"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "CommandExecution",
         "command": [program, "-NoProfile", "-Command", script]}}})
@@ -731,6 +737,7 @@ fn codex_commands_claim_when_read_with_the_shell_the_log_names() {
         "try {{ [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 }} catch {{}}\n{variable}"
     );
     let literal = |text: &str| serde_json::to_string(text).unwrap();
+    let update = format!("jidoka run update {RUN}");
     let call = || {
         codex_snippet(format!(
             "tools.exec_command({{cmd: {}}})",
@@ -776,6 +783,8 @@ fn codex_commands_claim_when_read_with_the_shell_the_log_names() {
         vec![codex_call(
             json!({"command": ["cmd.exe", "/C", format!("jidoka run update {RUN}")]}),
         )],
+        vec![codex_local_shell(&["bash", "-ic", &update])],
+        vec![codex_local_shell(&["dash", "-c", &update])],
         vec![
             codex_session("powershell"),
             codex_world(json!({"local": {"cwd": "/p"}})),
