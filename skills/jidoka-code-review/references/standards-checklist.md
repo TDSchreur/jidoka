@@ -1,6 +1,6 @@
 # Standards checklist
 
-The smell baseline and the cross-platform checklist for the Standards axis of a review. Code review and self-review in Build use the same list.
+The smell baseline, the cross-platform checklist and the test check for the Standards axis of a review. Code review and self-review in Build use the same list.
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Three rules bind it:
 
@@ -31,3 +31,9 @@ The Standards axis also carries a **cross-platform checklist**, with the same th
 - **Line endings**: text compared, hashed, or written assuming `\n`, or files whose line endings the diff changes.
 - **Case sensitivity**: file names that differ only by case, or lookups that assume a case-sensitive file system.
 - **Shell and processes**: shell syntax, quoting, program names, `PATH` lookup, or signals that differ between shells and operating systems.
+
+## Tests
+
+The Standards axis also carries one check on tests, with the same three rules:
+
+- **Mock drift**: a boundary mock returns, raises, writes or accepts something the real dependency never would, so the test passes against behaviour that doesn't exist. → take the mock's behaviour from a recorded response, the dependency's docs or types, or a contract test. The harm to name is specific: the mocked behaviour, and the source that shows the real dependency differs. "This test uses a mock" is not a finding.
