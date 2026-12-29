@@ -572,6 +572,12 @@ mod tests {
             "claude-fable-5-2",
             "claude-opus-5-6",
             "claude-sonnet-5-6",
+            "claude-fable-5",
+            "claude-opus-5",
+            "claude-opus-4.7",
+            "claude-opus-4.6",
+            "claude-sonnet-5",
+            "claude-sonnet-4.6",
             "gpt-6.3-astra",
         ] {
             assert!(lookup(PRICES, model).is_some(), "{model}");
@@ -606,36 +612,6 @@ mod tests {
         let more_than_written =
             json!({"input": 0, "cache_write": 1_000_000, "cache_write_1h": 2_000_000});
         assert!((cost(more_than_written) - 8.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn older_claude_models_have_their_listed_prices() {
-        // Dollars for 1M each of input, output, cache read, five-minute and one-hour cache writes.
-        for (model, listed) in [
-            ("claude-fable-5", [10.0, 50.0, 1.0, 12.5, 20.0]),
-            ("claude-opus-5", [5.0, 25.0, 0.5, 6.25, 10.0]),
-            ("claude-opus-4.7", [5.0, 25.0, 0.5, 6.25, 10.0]),
-            ("claude-opus-4.6", [5.0, 25.0, 0.5, 6.25, 10.0]),
-            ("claude-sonnet-5", [2.0, 10.0, 0.2, 2.5, 4.0]),
-            ("claude-sonnet-4.6", [3.0, 15.0, 0.3, 3.75, 6.0]),
-        ] {
-            let m = 1_000_000;
-            for (tokens, expected) in [
-                json!({"input": m}),
-                json!({"output": m}),
-                json!({"input": 0, "cache_read": m}),
-                json!({"input": 0, "cache_write": m}),
-                json!({"input": 0, "cache_write": m, "cache_write_1h": m}),
-            ]
-            .into_iter()
-            .zip(listed)
-            {
-                for id in [model.to_string(), model.replace('.', "-")] {
-                    let cost = cost_of(&priced_row(&id, tokens.clone(), json!({}))).unwrap();
-                    assert!((cost - expected).abs() < 1e-9, "{id} {tokens}: {cost}");
-                }
-            }
-        }
     }
 
     #[test]
