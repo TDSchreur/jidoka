@@ -265,25 +265,56 @@ fn command_running_past_the_timeout_is_killed() {
     );
 }
 
-/// A command that starts a long-running grandchild, writes the grandchild's process ID to `pid_file` and
-/// waits for it, like a verification script that runs a test runner.
-fn command_with_grandchild(pid_file: &Path) -> Vec<String> {
-    let pid_file = pid_file.display().to_string();
-    if cfg!(windows) {
-        let script = format!(
-            "$p = Start-Process -FilePath ping.exe -ArgumentList '-n','121','127.0.0.1' -WindowStyle Hidden \
-             -PassThru; Set-Content -LiteralPath '{pid_file}' -Value $p.Id; Wait-Process -Id $p.Id"
-        );
-        argv(&["powershell", "-NoProfile", "-Command", &script])
+/// Names the file that [`grandchild_helper`] writes its grandchild's process ID to.
+const PID_FILE_ENV: &str = "JIDOKA_TEST_GRANDCHILD_PID_FILE";
+
+/// The name of [`grandchild_helper`] as the test executable knows it.
+const GRANDCHILD_HELPER: &str = "verification::tests::grandchild_helper";
+
+/// The command of the process-tree tests: starts a long-running grandchild and waits for it, like a
+/// verification script that runs a test runner. Does nothing when [`PID_FILE_ENV`] is not set.
+#[test]
+#[ignore = "started by the process-tree tests as their command; not a test of its own"]
+fn grandchild_helper() {
+    let Some(pid_file) = std::env::var_os(PID_FILE_ENV) else {
+        return;
+    };
+    let mut command = if cfg!(windows) {
+        let mut ping = Command::new("ping.exe");
+        ping.args(["-n", "121", "127.0.0.1"]);
+        ping
     } else {
-        argv(&[
-            "sh",
-            "-c",
-            "sleep 120 & echo $! > \"$1\"; wait",
-            "sh",
-            &pid_file,
-        ])
+        let mut sleep = Command::new("sleep");
+        sleep.arg("120");
+        sleep
+    };
+    let mut grandchild = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the grandchild could not be started");
+    if let Err(error) = fs::write(&pid_file, grandchild.id().to_string()) {
+        let _ = grandchild.kill();
+        let _ = grandchild.wait();
+        panic!("the grandchild's process ID could not be written to {pid_file:?}: {error}");
     }
+    grandchild
+        .wait()
+        .expect("the grandchild could not be waited for");
+}
+
+/// This test executable, started so that it runs only [`grandchild_helper`]. It starts quickly, also on a
+/// loaded Windows machine.
+fn command_with_grandchild() -> Vec<String> {
+    let executable = std::env::current_exe().unwrap().display().to_string();
+    argv(&[
+        &executable,
+        "--exact",
+        GRANDCHILD_HELPER,
+        "--ignored",
+        "--nocapture",
+    ])
 }
 
 /// Whether process `pid` still runs. A Linux zombie, which has ended and only waits to be reaped, does not.
@@ -341,28 +372,49 @@ impl Drop for Started {
 }
 
 /// Starts [`command_with_grandchild`] in `dir`, once the grandchild's process ID is known.
+///
+/// # Panics
+///
+/// Panics with the command's state and log when the command exits or 30 seconds pass without a process ID.
 fn start_with_grandchild(dir: &Path) -> Started {
     let pid_file = dir.join("grandchild.pid");
-    let command = command_with_grandchild(&pid_file);
+    let log = dir.join("verify.log");
+    let command = command_with_grandchild();
     let mut child = start(
         &command[0],
         &command[1..],
         dir,
-        &dir.join("verify.log"),
-        &[],
+        &log,
+        &[(PID_FILE_ENV, &pid_file.display().to_string())],
     )
     .unwrap();
     let mut grandchild = None;
+    let mut exited = Ok(None);
     eventually(|| {
         grandchild = fs::read_to_string(&pid_file)
             .ok()
             .and_then(|text| text.trim().parse::<u32>().ok());
-        grandchild.is_some()
+        if grandchild.is_some() {
+            return true;
+        }
+        exited = child.try_wait();
+        !matches!(exited, Ok(None))
     });
     let Some(grandchild) = grandchild else {
-        let _ = kill_tree(&mut child);
-        let _ = child.wait();
-        panic!("the command did not write its grandchild's process ID within 30s");
+        // A command that `try_wait` reaped must not be killed: its process ID may be in use again.
+        if !matches!(exited, Ok(Some(_))) {
+            let _ = kill_tree(&mut child);
+            let _ = child.wait();
+        }
+        let state = match exited {
+            Ok(Some(status)) => format!("had exited with {status}"),
+            Ok(None) => "was still running".to_string(),
+            Err(error) => format!("could not be waited for: {error}"),
+        };
+        let output = log_tail(&log, 50).unwrap_or_else(|error| format!("not readable: {error}"));
+        panic!(
+            "the command did not write its grandchild's process ID; it {state}. Its log:\n{output}"
+        );
     };
     Started { child, grandchild }
 }
