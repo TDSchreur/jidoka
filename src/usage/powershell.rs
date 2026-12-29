@@ -240,7 +240,7 @@ impl Reader<'_> {
 /// Adds the segments of one statement: a command, an assignment (with the command it assigns), or nothing
 /// for an expression.
 fn read_statement(statement: &str, plumbing: bool, out: &mut Vec<Segment>) {
-    let Some(variable) = statement.strip_prefix('$') else {
+    let Some(variable) = without_type(statement).strip_prefix('$') else {
         out.extend(command(statement, plumbing));
         return;
     };
@@ -269,6 +269,16 @@ fn read_statement(statement: &str, plumbing: bool, out: &mut Vec<Segment>) {
             plumbing,
         });
     }
+}
+
+/// An assignment without the type of its variable: `$id = 1` for `[string]$id = 1`.
+fn without_type(statement: &str) -> &str {
+    statement
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .map(|(_, rest)| rest.trim_start())
+        .filter(|rest| rest.starts_with('$'))
+        .unwrap_or(statement)
 }
 
 /// The value of a quoted string without variables, quotes or subexpressions, or of digits.
@@ -340,6 +350,7 @@ mod tests {
             r"C:\tools\jidoka.exe run update 42",
             "$id = '42'; jidoka run update $id",
             "$Id = \"42\"\r\njidoka run update $ID",
+            "[string]$id = '42'; jidoka run update $id",
             "${id} = 42; jidoka run update \"${id}\"",
             r"cd C:\repo\; jidoka run update 42",
             "git status && jidoka run update 42",
@@ -372,6 +383,7 @@ mod tests {
             r#""C:\x\jidoka.exe" run update 42"#,
             "$id = Get-Content id.txt; jidoka run update $id",
             "$id = '42'; $id = $other; jidoka run update $id",
+            "$id = '42'; [string]$id = $other; jidoka run update $id",
             "$id = '42'; $id += '1'; jidoka run update $id",
             "$env:id = '42'; jidoka run update $id",
             "id=42; jidoka run update $id",
