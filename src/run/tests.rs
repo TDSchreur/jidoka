@@ -2363,3 +2363,44 @@ fn update_accepts_free_text_that_starts_with_dashes() {
     assert!(error.contains("found --summary, which looks like an option"));
     assert!(parse_update(&["--activity"]).is_err());
 }
+
+#[test]
+fn only_a_spec_accepts_a_link_to_an_issue_comment() {
+    let dir = TestDir::new();
+    let store = RunStore::open(&dir.0.path().join("runs.json")).unwrap();
+    let run = new_run(&store, "task");
+    for link in [
+        "https://github.com/o/r/issues/1#issuecomment-8199577037",
+        "https://github.example.corp/o/r/issues/1#issuecomment-2",
+        "http://forge.example.org:3000/o/r/issues/1#issuecomment-2",
+        "https://dev.azure.com/org/project/_workitems/edit/12#345",
+        "https://dev.azure.com/org/project/_workitems/edit/12/#345",
+    ] {
+        let stored = store
+            .update(&run.id, update(&["--spec", link]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.spec.as_deref(), Some(link));
+        let text = inspect::render(&stored, AgentLiveness::Unknown);
+        assert!(text.contains(link), "{text}");
+    }
+    for link in [
+        "https://github.com/o/r/issues/1?a=b",
+        "https://github.com/o/r/issues/1?a=b#issuecomment-2",
+        "https://github.com/o/r/issues/1#token=abc",
+        "https://github.com/o/r/issues/1#issuecomment-12x",
+        "https://github.com/o/r/issues/1#issuecomment-",
+        "https://github.com/o/r/issues/x#issuecomment-2",
+        "https://user:secret@github.com/o/r/issues/1#issuecomment-2",
+        "https://github.com/o/r/pull/1#issuecomment-2",
+        "https://issues/1#issuecomment-2",
+        "https://dev.azure.com/org/project/_workitems/edit/12#",
+        "https://example.com/docs/12#345",
+    ] {
+        assert!(parse_update(&["--spec", link]).is_err(), "{link}");
+    }
+    let comment = "https://github.com/o/r/issues/1#issuecomment-2";
+    let ticket = format!("{comment} title");
+    assert!(parse_update(&["--ticket", &ticket]).is_err());
+    assert!(parse_update(&["--pr", comment]).is_err());
+}

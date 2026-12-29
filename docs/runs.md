@@ -44,7 +44,7 @@ A run records the context a new session needs to continue it: references and sho
 | `jidoka run start` | The canonical `repository` (main checkout) and the folder the run started in. |
 | `--worktree <absolute-path>`, `--branch <name>`, `--base-commit <sha>` | Where the work lives and the commit it started from. |
 | `--mode <full\|balanced\|fast\|jidoka-full\|jidoka-balanced\|jidoka-fast>` | The workflow mode (once; the same mode again is allowed). |
-| `--spec <http(s)-url\|path>`, `--pr <http(s)-url>` | Spec and pull request. URLs with credentials are refused. |
+| `--spec <http(s)-url\|path>`, `--pr <http(s)-url>` | Spec and pull request. URLs with credentials, query strings or fragments are refused because they can carry secrets; only a spec may link one comment, as `<issue URL>#issuecomment-<number>` (GitHub, GitHub Enterprise, Forgejo) or `<work item URL>#<number>` (Azure Boards). |
 | `--ticket "<reference> <title>"` (repeat), `--ticket-status <reference>=<pending\|in-progress\|done>` | The ordered ticket list, given whole each time (statuses of kept tickets are preserved), and progress. At most one ticket is in progress. |
 | `--unticketed`, `--clear-tickets` | Declare work without tickets, or remove the plan. Listing tickets replaces an unticketed plan. |
 | `--run-report <skill\|activity> "<text>"` (repeat) | A short report on the run, with the current stage and server time. |
@@ -227,7 +227,7 @@ A change that touches several repositories needs several pull requests. A **chan
 
 | Command | Purpose |
 | --- | --- |
-| `jidoka group create "<title>" --spec <url\|path> [--run <id>]...` | Create a group, print its ID (`g1`, ...). The spec is a web link or a local file (stored as an absolute path). |
+| `jidoka group create "<title>" --spec <url\|path> [--run <id>]...` | Create a group, print its ID (`g1`, ...). The spec is a web link, also to one comment (see `--spec` above), or a local file (stored as an absolute path). |
 | `jidoka group list [--json]` | List the groups, across sessions and checkouts. |
 | `jidoka group inspect <group-id> [--json]` | Show spec, members (repository, pull request, stored state, last check) and a summary such as `2 of 3 attached PRs merged`. |
 | `jidoka group add <group-id> <run-id>` | Attach a run (a run is in at most one group). |

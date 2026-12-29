@@ -6,7 +6,7 @@ New to this? Start with [Getting started with several repositories](multi-repo-g
 
 ## The shared spec
 
-A group needs a title and a spec. For a team, use a tracker issue or a durable web link to a document in a platform repository. The spec is the team's index of the related pull requests and milestones. Jidoka stores groups on your machine only, so the spec is how teammates follow along; a teammate who wants a local group creates one against the same spec and attaches their own runs.
+A group needs a title and a spec. For a team, use a tracker issue or a durable web link to a document in a platform repository; a link to one issue or work item comment also works ([accepted forms](runs.md)). The spec is the team's index of the related pull requests and milestones. Jidoka stores groups on your machine only, so the spec is how teammates follow along; a teammate who wants a local group creates one against the same spec and attaches their own runs.
 
 Keeping it current is people's work, not Jidoka's:
 

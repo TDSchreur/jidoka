@@ -730,6 +730,58 @@ pub(crate) fn check_reference(name: &str, value: &str, limit: usize) -> Result<(
     Ok(())
 }
 
+/// A run's or group's spec: a reference that may also be a link to one issue or work item comment.
+///
+/// # Errors
+///
+/// Returns the reason when the spec is blank, longer than `limit` bytes or not an accepted reference.
+pub(crate) fn check_spec(value: &str, limit: usize) -> Result<(), String> {
+    if value.len() > limit {
+        return Err(format!("Spec must be nonblank and at most {limit} bytes"));
+    }
+    if let Some(issue) = commented_issue(value) {
+        return check_reference("Spec", issue, limit);
+    }
+    check_reference("Spec", value, limit).map_err(|error| {
+        let lower = value.to_ascii_lowercase();
+        let is_url = lower.starts_with("http://") || lower.starts_with("https://");
+        if is_url && value.contains(['?', '#']) {
+            format!(
+                "{error}; the only fragments accepted are <issue URL>#issuecomment-<number> and <work item URL>#<number>"
+            )
+        } else {
+            error
+        }
+    })
+}
+
+/// The issue or work item URL of a comment link, `None` for any other value.
+///
+/// Only a comment number is accepted as the fragment, because a number cannot carry a secret.
+fn commented_issue(value: &str) -> Option<&str> {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let (url, fragment) = value.split_once('#')?;
+    let (scheme, rest) = url.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    // The host is not part of the path, so a host named "issues" does not count.
+    let (_, path) = rest.split_once('/')?;
+    let accepted = if let Some(comment) = fragment.strip_prefix("issuecomment-") {
+        let mut segments = path.rsplit('/');
+        is_number(comment)
+            && segments.next().is_some_and(is_number)
+            && segments.next() == Some("issues")
+    } else {
+        let mut segments = path.strip_suffix('/').unwrap_or(path).rsplit('/');
+        is_number(fragment)
+            && segments.next().is_some_and(is_number)
+            && segments.next() == Some("edit")
+            && segments.next() == Some("_workitems")
+    };
+    accepted.then_some(url)
+}
+
 pub(crate) fn check_text(name: &str, value: &str, limit: usize) -> Result<(), String> {
     if value.trim().is_empty() || value.len() > limit {
         return Err(format!("{name} must be nonblank and at most {limit} bytes"));
@@ -878,7 +930,7 @@ impl UpdateRun {
             ));
         }
         if let FieldUpdate::Set(value) = &self.spec {
-            check_reference("Spec", value, MAX_PATH_BYTES)?;
+            check_spec(value, MAX_PATH_BYTES)?;
         }
         if let FieldUpdate::Set(value) = &self.pr {
             check_plain_url("Pull request", value)?;

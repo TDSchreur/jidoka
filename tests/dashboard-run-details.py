@@ -12,7 +12,7 @@ AT = 1794081806000  # 2026-11-07 20:03:26 UTC
 LANG = ["--lang=en-GB", "--accept-lang=en-GB"]
 ENV = {**os.environ, "TZ": "Europe/Amsterdam", "LANGUAGE": "en_GB:en", "LC_ALL": "en_GB.UTF-8"}
 PR = "https://github.com/acme/shop/pull/233"
-SPEC = "https://github.com/acme/shop/issues/230"
+SPEC = "https://github.com/acme/shop/issues/230#issuecomment-99"
 T1 = "https://github.com/acme/shop/issues/231"
 T2 = "https://github.com/acme/shop/issues/232"
 NOTE = "Skills and activity are reported by the agent and may be incomplete."
@@ -224,6 +224,7 @@ const snap = async (id) => {
     prBeforeRepository: order('.status-row a[href*="/pull/"]') < order('.ids'),
     prLink: text(dialog.querySelector('.status-row a[href*="/pull/"]')),
     specLink: text(dialog.querySelector('.status-row a[href*="/issues/"]')),
+    specTarget: [...dialog.querySelectorAll('.status-row a[href*="/issues/"]')].flatMap((a) => [a.href, a.title]),
     stops: [...dialog.querySelectorAll('.route > li')].map((li) => ({
       name: li.querySelector('h3').firstChild.textContent,
       state: text(li.querySelector('h3 .visually-hidden')),
@@ -358,6 +359,7 @@ return labels;
         self.assertEqual(s["prLink"], "PR #233")
         self.assertIn("PR #233 merged", s["statusRow"])
         self.assertEqual(s["specLink"], "Spec #230")
+        self.assertEqual(s["specTarget"], [SPEC, SPEC])
         self.assertTrue(s["statusBeforeRepository"] and s["prBeforeRepository"])
         self.assertIn("shop", s["sub"])
         self.assertIn("balanced", s["sub"])
