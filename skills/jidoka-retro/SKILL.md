@@ -67,7 +67,7 @@ First read what the project already has: its verification command (`[verify]` in
 | The agent could not reach information it needed | Read-only access, or a log written to a file |
 
 - **Every candidate names its moment**: a Finding, a failed gate, a request count or a place in a log. Without that, drop it.
-- **Weigh it.** Keep a candidate that cost something and is likely to return. A one-off that was cheap to fix is the process working.
+- **Weigh it.** Keep a candidate that cost something or is likely to return, such as a mechanical mistake that nothing catches. A one-off that was cheap to fix is the process working.
 - **Prefer a check over a rule.** A mechanical violation, such as a banned API or a file in the wrong place, gets a check that fails. Written rules are for judgement calls.
 - **Connect what exists.** When a check exists but is not run, or is broken, say so and propose to connect or repair it rather than build another.
 - **A new check must run**: put it in the command that `[verify]` starts, so the `verified` gate runs it, and in CI.
