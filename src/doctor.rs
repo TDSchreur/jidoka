@@ -215,7 +215,7 @@ pub(crate) fn diagnose(project: &Path, agent: Option<Agent>, machine: &Machine) 
         Some(_) => agents.iter().all(|a| a.usable),
         None => agents.iter().any(|a| a.usable),
     };
-    let model_routing = routing::checks(&root, machine, agent);
+    let model_routing = routing::checks(&root, project, machine, agent);
     let provider = provider::checks(project, machine);
     Report {
         ok: shared_ok && agents_ok && !model_routing.iter().any(Check::blocks),

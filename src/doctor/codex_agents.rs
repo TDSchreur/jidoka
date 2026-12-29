@@ -16,12 +16,19 @@ const BUILT_IN_AGENTS: [&str; 3] = ["default", "worker", "explorer"];
 /// The keys of an agent file that take precedence over the values passed to a spawn.
 const ROUTED_KEYS: [&str; 2] = ["model", "model_reasoning_effort"];
 
-/// Reads the custom agents of the user's and the project's Codex folder, without working out which wins.
-pub(super) fn overrides_check(root: &Path, machine: &Machine) -> Check {
-    let folders = [
-        Agent::Codex.home(&machine.home, machine.var),
-        root.join(".codex"),
-    ];
+/// Reads the custom agents of the Codex home and the project's Codex folders, without working out which wins.
+///
+/// The project's folders are `.codex` in every folder from `root` down to `start`.
+pub(super) fn overrides_check(root: &Path, start: &Path, machine: &Machine) -> Check {
+    let mut folders = vec![Agent::Codex.home(&machine.home, machine.var)];
+    folders.extend(
+        project_folders(root, start)
+            .iter()
+            .map(|folder| folder.join(".codex")),
+    );
+    // The Codex home can be one of the project's folders; it is read once.
+    let mut seen = HashSet::new();
+    folders.retain(|folder| seen.insert(canonical(folder)));
     let mut scan = Scan::default();
     // Declared files first, so that the search of the `agents` folders can leave them out, as Codex does.
     for folder in &folders {
@@ -31,6 +38,24 @@ pub(super) fn overrides_check(root: &Path, machine: &Machine) -> Check {
         scan.agents_folder(&folder.join("agents"));
     }
     scan.check()
+}
+
+/// The folders from `root` down to `start`, written as `root` is, so messages keep the readable path.
+///
+/// Only `root` and `start` are returned when `start` is not below `root`.
+fn project_folders(root: &Path, start: &Path) -> Vec<PathBuf> {
+    // Git can print the root in another form than the current folder, so both are resolved to compare them.
+    let resolved_start = canonical(start);
+    let Ok(below) = resolved_start.strip_prefix(canonical(root)) else {
+        return vec![root.to_path_buf(), start.to_path_buf()];
+    };
+    let mut folder = root.to_path_buf();
+    let mut folders = vec![folder.clone()];
+    for part in below.components() {
+        folder.push(part);
+        folders.push(folder.clone());
+    }
+    folders
 }
 
 #[derive(Default)]
