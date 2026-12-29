@@ -10,4 +10,4 @@ A piece of work starts with its first response: per turn in Codex, per coordinat
 
 ## Consequences
 
-An off-route subagent is reported only in the stage it started in, also when it keeps working through later stages without new work being given to it. Work handed to a running subagent mid-turn, or in any other way the log does not mark, is not judged again. Stored usage without the field keeps its old verdict until it is collected again, and warnings already saved are not removed.
+An off-route subagent is reported only in the stage it started in, also when it keeps working through later stages without new work being given to it. Work handed to a running subagent mid-turn, or in any other way the log does not mark, is not judged again. Stored usage without the field keeps its old verdict until it is collected again. Collecting a run again withdraws saved warnings its stored usage no longer supports; runs never collected again keep theirs.
