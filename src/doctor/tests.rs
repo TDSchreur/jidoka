@@ -1121,9 +1121,8 @@ fn codex_folders_of_a_linked_worktree_are_read() {
     let elsewhere = tempfile::tempdir().unwrap();
     let worktree = elsewhere.path().join("linked");
     git(dir, &["worktree", "add", "-q", worktree.to_str().unwrap()]);
-    write_file(&worktree.join(".codex/agents/linked.toml"), PINNED_DEFAULT);
     let start = worktree.join("sub");
-    fs::create_dir_all(&start).unwrap();
+    write_file(&start.join(".codex/agents/linked.toml"), PINNED_DEFAULT);
 
     let report = world.report_from(&start, None);
     let message = &routing_check(&report, "overrides").message;
