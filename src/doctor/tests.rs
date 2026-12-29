@@ -919,6 +919,45 @@ fn complex_choices_are_labelled_apart_from_the_stage() {
     assert!(!model.message.contains("build: gpt"), "{}", model.message);
 }
 
+#[test]
+fn the_default_codex_policy_passes_without_its_preferred_check_model() {
+    let world = World::ready().with_config_folder();
+    world.create_model_routing(&[Agent::Codex]).unwrap();
+    let catalog = r#"{"models":[
+        {"slug":"gpt-6.2-sol"},{"slug":"gpt-6.2-astra"},{"slug":"gpt-6-luna"}]}"#;
+    write_file(&world.home.path().join(".codex/models_cache.json"), catalog);
+    let report = world.report(None);
+    let model = routing_check(&report, "model");
+    assert_eq!(model.status, Status::Pass);
+    assert!(
+        model.message.contains("check: gpt-6.3-astra"),
+        "{}",
+        model.message
+    );
+    assert!(!model.message.contains("session"), "{}", model.message);
+}
+
+#[test]
+fn a_list_with_no_listed_model_warns_apart_from_one_that_can_fall_back() {
+    let policy = r#"{"agents":{"codex":{
+        "stages":{
+            "build":{"model":[{"model":"gpt-9","effort":"low"},{"model":"gpt-6.2-sol","effort":"low"}]},
+            "check":{"model":[{"model":"gpt-7","effort":"high"},{"model":"gpt-8","effort":"high"}]}},
+        "complex":{"build":{"model":"gpt-9","effort":"high"}}}}}"#;
+    let world = World::ready().with_policy(policy);
+    write_file(
+        &world.home.path().join(".codex/models_cache.json"),
+        CODEX_CATALOG,
+    );
+    let report = world.report(None);
+    let model = routing_check(&report, "model");
+    assert_eq!(model.status, Status::Warning);
+    let (unusable, covered) = model.message.split_once(". Also ").expect("two groups");
+    assert!(unusable.contains("check: gpt-7, gpt-8"), "{unusable}");
+    assert!(unusable.contains("build (complex): gpt-9"), "{unusable}");
+    assert!(covered.contains("build: gpt-9"), "{covered}");
+}
+
 fn write_file(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();

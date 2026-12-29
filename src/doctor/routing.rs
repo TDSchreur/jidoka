@@ -177,9 +177,10 @@ fn codex_catalog(machine: &Machine) -> CodexCatalog {
         .collect()
 }
 
-/// The routed choices, labelled by Stage name; a complex choice is "build (complex)". Every entry of an
-/// ordered list is checked, and the alternatives are labelled "check #2".
-fn routed_choices(selection: &ModelRouting) -> Vec<(String, &ModelChoice)> {
+/// The choice of each Stage and each complex choice, labelled "build" or "build (complex)".
+///
+/// Each choice heads an ordered list, which [`ModelChoice::entries`] walks.
+fn routed_lists(selection: &ModelRouting) -> Vec<(String, &ModelChoice)> {
     let stages = selection
         .stages
         .iter()
@@ -188,8 +189,13 @@ fn routed_choices(selection: &ModelRouting) -> Vec<(String, &ModelChoice)> {
         .complex
         .iter()
         .map(|(stage, choice)| (format!("{} (complex)", stage.name()), choice));
-    stages
-        .chain(complex)
+    stages.chain(complex).collect()
+}
+
+/// Every entry of every routed list, labelled by its list; the alternatives are labelled "check #2".
+fn routed_choices(selection: &ModelRouting) -> Vec<(String, &ModelChoice)> {
+    routed_lists(selection)
+        .into_iter()
         .flat_map(|(label, choice)| {
             choice
                 .entries()
@@ -203,6 +209,7 @@ fn routed_choices(selection: &ModelRouting) -> Vec<(String, &ModelChoice)> {
         .collect()
 }
 
+/// Judges each list as a whole: Codex refuses an unlisted model, and the next entry is used.
 fn codex_model_check(selection: &ModelRouting, catalog: &CodexCatalog) -> Check {
     let models = match catalog {
         Ok(models) => models,
@@ -210,23 +217,50 @@ fn codex_model_check(selection: &ModelRouting, catalog: &CodexCatalog) -> Check 
             return Check::skipped("model", format!("{reason}, so the models were not checked"));
         }
     };
-    let unknown: Vec<String> = routed_choices(selection)
-        .into_iter()
-        .filter(|(_, choice)| !models.iter().any(|model| model.slug == choice.model))
-        .map(|(label, choice)| format!("{label}: {}", choice.model))
-        .collect();
-    if unknown.is_empty() {
+    // Lists with no listed entry, and lists that still have one to fall back on.
+    let (mut unusable, mut covered) = (Vec::new(), Vec::new());
+    for (label, choice) in routed_lists(selection) {
+        let missing: Vec<&str> = choice
+            .entries()
+            .map(|entry| entry.model.as_str())
+            .filter(|name| !models.iter().any(|model| model.slug == *name))
+            .collect();
+        if missing.is_empty() {
+            continue;
+        }
+        let none_listed = missing.len() == choice.entries().count();
+        let line = format!("{label}: {}", missing.join(", "));
+        if none_listed {
+            unusable.push(line);
+        } else {
+            covered.push(line);
+        }
+    }
+    let fallback = (!covered.is_empty()).then(|| {
+        format!(
+            "not in the Codex model catalog (models_cache.json), so a listed entry of the same stage is used instead: {}",
+            covered.join("; ")
+        )
+    });
+    if unusable.is_empty() {
         return Check::pass(
             "model",
-            "every routed stage uses a model in the Codex model catalog",
+            fallback.unwrap_or_else(|| {
+                "every routed stage uses a model in the Codex model catalog".to_string()
+            }),
         );
+    }
+    let mut message = format!(
+        "not in the Codex model catalog (models_cache.json), so Codex may run them on the session's model: {}",
+        unusable.join("; ")
+    );
+    if let Some(fallback) = fallback {
+        message.push_str(". Also ");
+        message.push_str(&fallback);
     }
     Check::warning(
         "model",
-        format!(
-            "not in the Codex model catalog (models_cache.json), so Codex may run them on the session's model: {}",
-            unknown.join(", ")
-        ),
+        message,
         "Use a model Codex lists, or run Codex once so it refreshes its catalog.",
     )
 }
