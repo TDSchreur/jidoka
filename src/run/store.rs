@@ -688,7 +688,8 @@ impl RunStore {
     /// run is blocked for an unresumed pause; a run this method blocked takes the reason of the current
     /// pause, and is set running again once the log shows later activity or no pause at all. Only a state
     /// the dashboard itself set is changed: never a block or reason the agent set, a done run, or a run the
-    /// agent updated after the pause began, unless an explicit request remains unanswered.
+    /// agent updated after the pause began, unless an explicit request remains unanswered and the agent
+    /// has not resumed the run since that request.
     pub(crate) fn apply_pause(
         &self,
         id: &str,
@@ -698,6 +699,13 @@ impl RunStore {
         self.change(id, Stamp::Dashboard, |next, now| {
             let agent_at = next.agent_updated_at.or(next.updated_at);
             let automatic = next.automatically_blocked();
+            let resumed_since = |at: u64| {
+                next.events.iter().any(|event| {
+                    event.kind == super::RunEventKind::Resumed
+                        && event.source == Some(LifecycleSource::Agent)
+                        && event.at >= at
+                })
+            };
             match (next.status, latest) {
                 (
                     RunStatus::Running,
@@ -706,7 +714,7 @@ impl RunStore {
                             resumed_at: None, ..
                         },
                     ),
-                ) if requested || Some(pause.at) >= agent_at => {
+                ) if (requested && !resumed_since(pause.at)) || Some(pause.at) >= agent_at => {
                     next.block(pause.kind.reason(), LifecycleSource::Pause, pause.at)
                 }
                 (
