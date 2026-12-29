@@ -300,6 +300,7 @@ fn claude_usage_is_normalised_deduplicated_and_subagents_are_counted_once() {
             input: Some(15),
             cache_read: Some(160),
             cache_write: Some(20),
+            cache_write_1h: None,
             output: Some(15),
             reasoning: Some(2)
         }

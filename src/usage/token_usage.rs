@@ -18,6 +18,10 @@ pub(crate) struct Tokens {
     pub(crate) cache_read: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cache_write: Option<u64>,
+    /// Of which with a one-hour lifetime. Part of `cache_write`, never added to it. Absent when the log
+    /// does not report one-hour writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cache_write_1h: Option<u64>,
     /// Output, including reasoning where the agent counts it there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) output: Option<u64>,
@@ -38,6 +42,7 @@ impl Tokens {
         self.input = sum(self.input, other.input);
         self.cache_read = sum(self.cache_read, other.cache_read);
         self.cache_write = sum(self.cache_write, other.cache_write);
+        self.cache_write_1h = sum(self.cache_write_1h, other.cache_write_1h);
         self.output = sum(self.output, other.output);
         self.reasoning = sum(self.reasoning, other.reasoning);
     }
@@ -212,6 +217,7 @@ mod tests {
             input: Some(10),
             cache_read: Some(1000),
             cache_write: Some(20),
+            cache_write_1h: Some(15),
             output: Some(5),
             reasoning: Some(2),
         };

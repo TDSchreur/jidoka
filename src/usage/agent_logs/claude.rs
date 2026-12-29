@@ -173,6 +173,7 @@ fn parse_claude(text: &str, session: &str, subagent_file: bool, ids: &HashSet<&s
             input: count(usage.get("input_tokens")),
             cache_read: count(usage.get("cache_read_input_tokens")),
             cache_write: count(usage.get("cache_creation_input_tokens")),
+            cache_write_1h: count(usage.pointer("/cache_creation/ephemeral_1h_input_tokens")),
             output: count(usage.get("output_tokens")),
             reasoning: count(usage.pointer("/output_tokens_details/thinking_tokens")),
         };
