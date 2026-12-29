@@ -56,30 +56,79 @@ const fn openai(short: Rates, long: Option<Rates>) -> Price {
 /// Built-in prices by model id (dots written as dashes), USD per million tokens. This is a token-based
 /// estimate at API list prices, not what a ChatGPT/Codex or Claude subscription is charged.
 ///
-/// Claude source: Anthropic's published API prices, as given in the claude-api skill's pricing reference
-/// (model table, models guide and prompt-caching guide), read on 2026-11-21. Cache reads are listed
-/// explicitly for Fable 5.1 ($0.25), Fable 5.2 ($0.20), Opus 5.5 ($0.20) and Sonnet 5.5 ($0.10). The
-/// claude-opus-4-8 and claude-haiku-5-5 cache prices are derived from Anthropic's documented multipliers:
-/// 0.1x input for a cache read, 1.25x input for a 5-minute cache write. Other cache writes are the
-/// documented 1.25x input price. Haiku 5.5 is priced at its up-to-100K-token tier only ($0.10 in, $0.50
-/// out; $0.50 and $2.50 beyond 100K): the stored long-context split uses one threshold for every model, so
-/// its requests above 100K input tokens are underestimated (ADR-0022). Other Claude prices have no long tier.
+/// Claude source: https://platform.claude.com/docs/en/about-claude/pricing, read on 2026-12-29. Cache reads
+/// are listed explicitly for Fable 5.1 ($0.25), Fable 5.2 ($0.20), Opus 5.5 and 5.6 ($0.20) and Sonnet 5.5
+/// and 5.6 ($0.10). The claude-opus-4-8 and claude-haiku-5-5 cache prices are derived from Anthropic's
+/// documented multipliers: 0.1x input for a cache read, 1.25x input for a 5-minute cache write. Other cache
+/// writes are the documented 1.25x input price. Haiku 5.5 is priced at its up-to-100K-token tier only
+/// ($0.10 in, $0.50 out; $0.50 and $2.50 beyond 100K): the stored long-context split uses one threshold for
+/// every model, so its requests above 100K input tokens are underestimated (ADR-0022). Other Claude prices
+/// have no long tier.
 ///
 /// OpenAI source: the Standard tier of https://developers.openai.com/api/docs/pricing (input, cached input,
 /// output) and https://developers.openai.com/api/docs/guides/reasoning (reasoning tokens are billed as
-/// output), read on 2026-11-10. Assumptions: Codex `input_tokens` include the cached tokens, which Jidoka
-/// splits out; a request with more than `LONG_CONTEXT_INPUT_TOKENS` input tokens (cached included) is
-/// billed at the long-context rates of the models that list them; Codex does not say which cache retention
-/// a cache write used, so OpenAI models have no cache-write price and a row with cache writes is unknown;
-/// models the page does not list (such as codex-auto-review, gpt-5-codex, gpt-5.1-codex, gpt-5.2-codex and
-/// codex-mini-latest) are unknown; Priority, Flex, Batch and regional uplifts are not applied.
+/// output), read on 2026-12-29. The page no longer lists gpt-5; its last listed price is kept.
+/// Assumptions: Codex `input_tokens` include the cached tokens, which Jidoka splits out; a request with more
+/// than `LONG_CONTEXT_INPUT_TOKENS` input tokens (cached included) is billed at the long-context rates of the
+/// models that list them; Codex does not say which cache retention a cache write used, so OpenAI models have
+/// no cache-write price and a row with cache writes is unknown; other models the page does not list (such as
+/// codex-auto-review, gpt-5-codex, gpt-5.1-codex, gpt-5.2-codex and codex-mini-latest) are unknown; Priority,
+/// Flex, Batch and regional uplifts are not applied.
 pub(crate) const PRICES: &[(&str, Price)] = &[
     ("claude-fable-5-1", price(10.0, 50.0, 0.25, 12.5)),
     ("claude-fable-5-2", price(8.0, 40.0, 0.20, 10.0)),
+    ("claude-opus-5-6", price(4.0, 20.0, 0.20, 5.0)),
+    ("claude-sonnet-5-6", price(2.0, 10.0, 0.10, 2.5)),
+    ("claude-haiku-4-5", price(1.0, 5.0, 0.10, 1.25)),
     ("claude-opus-5-5", price(4.0, 20.0, 0.20, 5.0)),
     ("claude-sonnet-5-5", price(2.0, 10.0, 0.10, 2.5)),
     ("claude-haiku-5-5", price(0.10, 0.50, 0.01, 0.125)),
     ("claude-opus-4-8", price(5.0, 25.0, 0.50, 6.25)),
+    (
+        "gpt-6-3-astra",
+        openai(
+            Rates {
+                input: 8.0,
+                cache_read: 0.40,
+                output: 40.0,
+            },
+            Some(Rates {
+                input: 16.0,
+                cache_read: 0.80,
+                output: 60.0,
+            }),
+        ),
+    ),
+    (
+        "gpt-6-2-astra",
+        openai(
+            Rates {
+                input: 8.0,
+                cache_read: 0.40,
+                output: 40.0,
+            },
+            Some(Rates {
+                input: 16.0,
+                cache_read: 0.80,
+                output: 60.0,
+            }),
+        ),
+    ),
+    (
+        "gpt-6-2-sol",
+        openai(
+            Rates {
+                input: 2.0,
+                cache_read: 0.10,
+                output: 10.0,
+            },
+            Some(Rates {
+                input: 4.0,
+                cache_read: 0.20,
+                output: 15.0,
+            }),
+        ),
+    ),
     (
         "gpt-6-1-terra",
         openai(
@@ -159,14 +208,14 @@ pub(crate) const PRICES: &[(&str, Price)] = &[
         "gpt-5-6-sol",
         openai(
             Rates {
-                input: 4.0,
-                cache_read: 0.40,
-                output: 20.0,
+                input: 5.0,
+                cache_read: 0.50,
+                output: 30.0,
             },
             Some(Rates {
-                input: 8.0,
-                cache_read: 0.80,
-                output: 30.0,
+                input: 10.0,
+                cache_read: 1.0,
+                output: 45.0,
             }),
         ),
     ),
@@ -291,7 +340,7 @@ pub(crate) type Table<'a> = &'a [(&'a str, Price)];
 
 /// Claude Code logs `claude-sonnet-5-5` where Copilot logs `claude-sonnet-5.5`: the same model, so a dot
 /// and a dash match.
-fn lookup(table: Table, model: &str) -> Option<Price> {
+pub(crate) fn lookup(table: Table, model: &str) -> Option<Price> {
     let model = model.replace('.', "-");
     table.iter().find(|(id, _)| *id == model).map(|(_, p)| *p)
 }
@@ -492,8 +541,14 @@ mod tests {
     }
 
     #[test]
-    fn built_in_prices_cover_haiku_5_5_and_fable_5_2() {
-        for model in ["claude-haiku-5-5", "claude-fable-5-2"] {
+    fn built_in_prices_cover_named_models() {
+        for model in [
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "gpt-6.3-astra",
+        ] {
             assert!(lookup(PRICES, model).is_some(), "{model}");
         }
     }

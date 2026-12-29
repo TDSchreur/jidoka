@@ -20,7 +20,7 @@ The dashboard reads token counts from your agents' session logs and shows them p
 
 **Fresh tokens** (input excluding cache reads, plus cache writes and output) are the headline figure, with cache reads beside them. Reasoning is "of which", never added twice. Codex and Copilot report cached tokens inside input; the dashboard takes them out. An unreported count is `n/a`, never zero.
 
-**Estimated cost.** API list prices times the counts, not a subscription charge. Built-in prices (`src/usage/cost.rs`, with source and date) cover the listed Claude models and OpenAI models with a Standard-tier price (<https://developers.openai.com/api/docs/pricing>, read 2026-11-10).
+**Estimated cost.** API list prices times the counts, not a subscription charge. Built-in prices (`src/usage/cost.rs`, with source and date) cover the listed Claude models and OpenAI models with a Standard-tier price (<https://developers.openai.com/api/docs/pricing>, read 2026-12-29).
 
 - Cost is computed when you look, never stored.
 - Codex cached tokens use the cached-input rate; reasoning is billed as output.
