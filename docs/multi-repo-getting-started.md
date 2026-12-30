@@ -27,4 +27,4 @@ Agents record durable platform facts they discover in the knowledge repo: facts 
 
 ## Spec links
 
-`jidoka group create "<title>" --spec changes/<name>.md` turns a file of the knowledge repo into a web link from its `origin` and default branch (GitHub, and Azure DevOps including `visualstudio.com` and SSH remotes), so reviewers can open it. It refuses a file that is not committed and pushed. Any other `--spec` value (a URL or another local file) behaves as before.
+`jidoka group create "<title>" --spec changes/<name>.md` turns a file of the knowledge repo into a web link from its `origin` and default branch (GitHub, and Azure DevOps including `visualstudio.com` and SSH remotes), so reviewers can open it. A knowledge repo on Forgejo has no web links yet ([ADR-0055](adr/0055-forgejo-is-a-pull-request-host-with-basic-support-through-fj.md)), and its files are refused with a message that says so. It refuses a file that is not committed and pushed. Any other `--spec` value (a URL or another local file) behaves as before.

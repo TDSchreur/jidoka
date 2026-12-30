@@ -3,7 +3,7 @@ name: jidoka-compat-review
 description: "Review the changes since a fixed point (commit, branch, tag or merge-base) for breaking changes to public contracts: HTTP routes, schemas, CLI commands and flags, config keys, environment variables, file formats, events and exported APIs. Reports each removed, renamed or changed contract as breaking or not, and as approved or not by the spec's Compatibility section. Use when the user asks whether a branch, pull request or diff breaks callers, wants a compatibility or breaking-change review, or asks to \"check for breaking changes since X\"."
 ---
 
-Review the diff between `HEAD` and a fixed point for breaking changes to public contracts, and check each break against the spec.
+Review the changes since a fixed point for breaking changes to public contracts, and check each break against the spec.
 
 - **Public contract**: anything outside the changed repository relies on. [contract-kinds.md](references/contract-kinds.md) lists the kinds.
 - **Breaking change**: a change to a public contract after which an existing, correct caller fails or behaves differently: removing or renaming something, changing a type, a meaning or a default, making something optional required, or narrowing accepted input. Adding something optional is not breaking.
@@ -17,9 +17,14 @@ A spec given as a file path needs no tracker. When the spec is a tracker issue t
 
 Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, ask for it.
 
-Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`.
+Capture these two commands once and run them from the repository root, because `git ls-files` only lists files below the current folder:
 
-Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside the review sub-agent.
+- `git diff --merge-base <fixed-point>`: the committed, staged and unstaged changes since the merge-base.
+- `git ls-files --others --exclude-standard`: the new files Git does not track yet, without ignored files. They have no diff, so read them in full.
+
+If `--merge-base` fails (it needs Git 2.30, and a single merge-base), run `git merge-base <fixed-point> HEAD`, then `git diff <that commit>`. Also note the list of commits via `git log <fixed-point>..HEAD --oneline`, which is empty when nothing is committed, and whether anything is uncommitted or untracked (`git status --porcelain`).
+
+Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`). Stop early only when it does not, or when there is no diff and there are no untracked files. Fail here, not inside the review sub-agent.
 
 ### 2. Identify the spec source
 
@@ -41,7 +46,7 @@ If the caller gives you a model and an effort for the review agent, start the su
 
 The sub-agent prompt should include:
 
-- The full diff command and commit list.
+- Both commands from step 1, to run from the repository root, and the commit list. Tell the reviewer that the untracked files are part of the change and to read them in full, since they have no diff.
 - The path or fetched contents of the spec, or "no spec".
 - The three definitions above and the content of [contract-kinds.md](references/contract-kinds.md), pasted in full (the sub-agent has no other access to them).
 - The brief below, pasted in full.
@@ -56,7 +61,7 @@ The sub-agent prompt should include:
 > `<file>:<line> | <contract kind and name> | <what changed> | breaking: yes/no | approved: yes/no/no spec`
 > (`approved` is `-` when `breaking` is `no`). Put the breaking ones first, then the non-breaking changes, including added contracts, in a short separate list so the reader sees what was touched. When no public contract changed, report exactly "No public contract changed." Give each finding once, briefly, without preamble.
 
-When the caller gave no model and the diff is small, or the host cannot start a sub-agent, read [contract-kinds.md](references/contract-kinds.md) and run the brief yourself in this session; when the caller did give a model, report "model routing not applied: no sub-agent available".
+When the caller gave no model and the diff is small, or the host cannot start a sub-agent, read [contract-kinds.md](references/contract-kinds.md) and run the brief yourself in this session, on the output of the same two commands and with every untracked file read in full; when the caller did give a model, report "model routing not applied: no sub-agent available".
 
 ### 4. Report
 
@@ -68,4 +73,4 @@ Present the sub-agent's report under these headings:
 Internal code is not a contract: drop every line about a function, module or type that nothing outside the repository uses, even "for completeness", and leave out a heading with nothing under it. When nothing is left, report "No public contract changed."
 
 
-End with a one-line summary: the number of unapproved breaks, approved breaks and other contract changes, and whether a spec was used.
+End with a one-line summary: the number of unapproved breaks, approved breaks and other contract changes, and whether a spec was used. When uncommitted or untracked files were part of the review, say so and name them, also when no public contract changed.

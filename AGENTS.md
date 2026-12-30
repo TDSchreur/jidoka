@@ -69,6 +69,7 @@ Mirrored ([ADR-0033](docs/adr/0033-project-agent-configuration-lives-in-mirrored
 - Lint: `cargo clippy --all-targets -- -D warnings`
 - Test: `cargo test`
 - Dashboard browser tests: `python3 tests/dashboard-<name>.py` for each `tests/dashboard-*.py` (needs `python3` and Chromium or Chrome)
+- Try the built binary by hand without touching real run data: `scripts/try-local.sh sh -c 'jidoka run start demo --agent claude'` (temporary home, repository and dashboard)
 
 Run `scripts/verify.sh --quick` while iterating and when finishing a ticket; run `scripts/verify.sh` (same as CI) before opening a pull request. Install missing tools; only browser tests may be skipped (WSL2, `JIDOKA_SKIP_BROWSER_TESTS=1`), and the pull request must say so.
 

@@ -9,11 +9,11 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
-Before drafting, look for the repository's own pull request template on the base branch. Run `git fetch origin <base>`, then read it from the remote, not the working tree, since the local branch may be behind: `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/`, `docs/pull_request_template.md` or `pull_request_template.md` (Azure Repos: `.azuredevops/pull_request_template.md`). Use `git show origin/<base>:<path>` or `git ls-tree` to read it.
+Before drafting, look for the repository's own pull request template on the base branch. Run `git fetch origin <base>`, then read it from the remote, not the working tree, since the local branch may be behind: `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/`, `docs/pull_request_template.md` or `pull_request_template.md` (Azure Repos: `.azuredevops/pull_request_template.md`; Forgejo: also `.forgejo/pull_request_template.md` or `.gitea/pull_request_template.md`). Use `git show origin/<base>:<path>` or `git ls-tree` to read it.
 
 When the repository has a template, fill it in: keep its headings, order and checklist, and replace placeholders with real content. Add the visual, evidence, merge danger and review content below only where the template has no place for it, as extra sections at the end. Otherwise draft the PR body from the built-in template below. Return only the final description.
 
-When the pull request already exists, refresh its description instead of starting over (see "Refresh").
+When the pull request already exists, run `jidoka pr host --json` first: on `provider` `forgejo` follow "Forgejo"; otherwise refresh its description instead of starting over (see "Refresh").
 
 Built-in template for the PR body:
 
@@ -60,6 +60,10 @@ Read the current description from the host, not from memory, since people edit i
 - Review keeps the bullets of earlier rounds and adds one for each review that ran on the new commits.
 
 Return the whole updated description.
+
+## Forgejo
+
+On a Forgejo host (`provider` `forgejo`), do not read the current description: there is no `gh` or `az` call to make, and Jidoka cannot read or refresh a Forgejo description. Write a fresh, whole description from the repository's template or the built-in one, also for a pull request that is already open. Tell the user that `jidoka pr open` does not refresh the description of an open Forgejo pull request, so they paste it on the pull request themselves if they want it there.
 
 ## Title
 

@@ -1,6 +1,6 @@
 # Credits
 
-Adapted from `improve-codebase-architecture` in [mattpocock/skills](https://github.com/mattpocock/skills/tree/5863806dd4e15c63174bee4e7515a4256792ecfa/skills/engineering/improve-codebase-architecture), commit `5863806dd4e15c63174bee4e7515a4256792ecfa` (MIT; the license is installed with the skill).
+Adapted from `improve-codebase-architecture` in [mattpocock/skills](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581/skills/engineering/improve-codebase-architecture), commit `558baad362af1352fb24c7998d758ba15ed8d581` (MIT; the license is installed with the skill).
 
 What changed:
 

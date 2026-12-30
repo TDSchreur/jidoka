@@ -300,6 +300,7 @@ fn claude_usage_is_normalised_deduplicated_and_subagents_are_counted_once() {
             input: Some(15),
             cache_read: Some(160),
             cache_write: Some(20),
+            cache_write_1h: None,
             output: Some(15),
             reasoning: Some(2)
         }
@@ -427,6 +428,125 @@ fn copilot_cache_reads_and_writes_are_taken_out_of_input() {
     assert_eq!(row.tokens.cache_write, Some(100));
     assert_eq!(row.tokens.output, Some(45));
     assert_eq!(row.subagents.output, Some(5));
+}
+
+// --- work carried over into a later stage -----------------------------------------------------------
+
+/// The `(subagent output, carried-over output)` of `model` in `stage`.
+fn carried(usage: &Usage, stage: Stage, model: &str) -> (Option<u64>, Option<u64>) {
+    let row = rows_of(usage, stage)
+        .into_iter()
+        .find(|row| row.model == model)
+        .unwrap();
+    (row.subagents.output, row.carried_over.output)
+}
+
+#[test]
+fn claude_subagent_work_is_carried_over_until_the_coordinator_prompts_again() {
+    let world = World::new();
+    let target = full_run(RUN_A);
+    let line = |at: u64, id: &str, model: &str, output: u64| {
+        claude_line("S1", at, id, id, model, (1, 0, 0, output), 0, true)
+    };
+    let prompt = |at: u64| {
+        json!({"type": "user", "timestamp": iso(at), "isMeta": true, "isSidechain": true,
+            "origin": {"kind": "coordinator"}, "message": {"role": "user", "content": "SECRET"}})
+        .to_string()
+    };
+    world.write("claude/projects/-w/S1.jsonl", &[mention(RUN_A)]);
+    // Starts in Build and ends in Check.
+    world.write(
+        "claude/projects/-w/S1/subagents/agent-a.jsonl",
+        &[
+            line(390, "a1", "claude-sonnet-test", 1),
+            line(410, "a2", "claude-sonnet-test", 2),
+        ],
+    );
+    // Reused in Check.
+    world.write(
+        "claude/projects/-w/S1/subagents/agent-b.jsonl",
+        &[
+            line(380, "b1", "claude-opus-test", 4),
+            prompt(420),
+            line(430, "b2", "claude-opus-test", 8),
+        ],
+    );
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    assert_eq!(
+        carried(&usage, Stage::Build, "claude-sonnet-test"),
+        (Some(1), None)
+    );
+    assert_eq!(
+        carried(&usage, Stage::Check, "claude-sonnet-test"),
+        (Some(2), Some(2))
+    );
+    assert_eq!(
+        carried(&usage, Stage::Check, "claude-opus-test"),
+        (Some(8), None)
+    );
+    assert_eq!(usage.fresh(), Some(4 + 15), "totals are unchanged");
+}
+
+#[test]
+fn codex_subagent_work_is_carried_over_within_its_turn_only() {
+    let world = World::new();
+    let target = full_run(RUN_A);
+    let in_turn = |turn: &str, line: String| line.replace("turn-1", turn);
+    world.write(
+        "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-abc.jsonl",
+        &[codex_meta_line("root-1", None), codex_command(RUN_A)],
+    );
+    // A forked rollout opens with a copy of its parent's history, which has no token records.
+    world.write(
+        "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-30-def.jsonl",
+        &[
+            codex_meta_line("sub-1", Some("root-1")),
+            json!({"type": "event_msg", "timestamp": iso(10), "payload": {"type": "task_started", "turn_id": "turn-2"}})
+                .to_string(),
+            in_turn("turn-2", codex_context("gpt-sub")),
+            codex_usage(390, "resp-1", 1, 0, 0, 1, 0),
+            codex_usage(410, "resp-2", 1, 0, 0, 2, 0),
+            in_turn("turn-2", codex_context("gpt-sub")),
+            in_turn("turn-2", codex_usage(420, "resp-3", 1, 0, 0, 4, 0)),
+        ],
+    );
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    assert_eq!(carried(&usage, Stage::Build, "gpt-sub"), (Some(1), None));
+    assert_eq!(carried(&usage, Stage::Check, "gpt-sub"), (Some(6), Some(2)));
+}
+
+#[test]
+fn copilot_subagent_work_is_carried_over_until_its_next_user_message() {
+    let world = World::new();
+    let target = full_run(RUN_A);
+    let of_agent = |line: String| {
+        let mut value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        value["agentId"] = json!("agent-1");
+        value.to_string()
+    };
+    let message = |at: u64| {
+        of_agent(
+            json!({"type": "user.message", "timestamp": iso(at), "data": {"content": "SECRET"}})
+                .to_string(),
+        )
+    };
+    let record = |at: u64, call: &str, output: u64| {
+        of_agent(copilot_usage(at, call, "gpt-sub", 1, 0, 0, output, true))
+    };
+    world.write(
+        "copilot/session-state/cop-session-1/events.jsonl",
+        &[
+            copilot_mention(RUN_A),
+            message(380),
+            record(390, "c1", 1),
+            record(410, "c2", 2),
+            message(415),
+            record(420, "c3", 4),
+        ],
+    );
+    let usage = world.collect(&target, std::slice::from_ref(&target));
+    assert_eq!(carried(&usage, Stage::Build, "gpt-sub"), (Some(1), None));
+    assert_eq!(carried(&usage, Stage::Check, "gpt-sub"), (Some(6), Some(2)));
 }
 
 // --- attribution ------------------------------------------------------------------------------------
@@ -621,6 +741,26 @@ fn missing_unreadable_or_unrecognised_logs_are_not_tracked_with_a_reason_never_z
 }
 
 #[test]
+fn a_collection_that_runs_out_of_time_gives_that_as_its_reason() {
+    let world = World::new();
+    world.write("claude/projects/-w/S1.jsonl", &[mention(RUN_A)]);
+    let target = full_run(RUN_A);
+    let usage = collect(
+        &target,
+        std::slice::from_ref(&target),
+        &world.roots(),
+        T0 + 10_000_000,
+        Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .unwrap(),
+    );
+    assert_eq!(
+        usage.reason.as_deref(),
+        Some("reading the session logs took too long")
+    );
+}
+
+#[test]
 fn recorded_sessions_in_an_unscanned_folder_get_their_own_reason() {
     let world = World::new();
     let target = run(
@@ -788,6 +928,20 @@ fn activity_line(kind: &str, at: u64) -> String {
     json!({"type": kind, "timestamp": iso(at), "message": {"content": "SECRET text"}}).to_string()
 }
 
+/// The end of a Codex turn that failed with the given error.
+fn codex_limit_line(ts: &str, error: &str) -> String {
+    json!({"type":"event_msg", "timestamp":ts, "payload":{"type":"task_complete", "turn_id":"t",
+        "last_agent_message":null, "error":{"message":"SECRET", "codex_error_info":error}}})
+    .to_string()
+}
+
+/// A Copilot `session.error` of the given type.
+fn copilot_error_line(ts: &str, error_type: &str) -> String {
+    json!({"type":"session.error", "timestamp":ts,
+        "data":{"errorType":error_type, "errorCode":"SECRET", "message":"SECRET", "statusCode":402}})
+    .to_string()
+}
+
 /// A run from second 0 whose Claude session `S1` names it, with the given extra log lines.
 fn pause_world(lines: Vec<String>) -> (World, Run) {
     let world = World::new();
@@ -934,6 +1088,45 @@ fn copilot_compaction_is_a_pause_that_ends_at_the_next_message_of_the_session() 
 }
 
 #[test]
+fn copilot_quota_and_rate_limit_errors_are_usage_limit_pauses() {
+    let world = World::new();
+    let target = run(RUN_A, &[(0, "build", None, None)], None, &["c1"]);
+    let message = |seconds: u64| {
+        json!({"type":"user.message", "timestamp":iso(seconds), "data":{"content":"Continue"}})
+            .to_string()
+    };
+    let mut subagent: serde_json::Value =
+        serde_json::from_str(&copilot_error_line(&iso(6), "quota")).unwrap();
+    subagent["agentId"] = json!("sub");
+    let mut lines = vec![
+        copilot_error_line(&iso(5), "authentication"),
+        subagent.to_string(),
+        copilot_error_line(&iso(10), "quota"),
+        message(15),
+        copilot_error_line(&iso(20), "rate_limit"),
+    ];
+    let pauses = |lines: &[String]| {
+        world.write("copilot/session-state/c1/events.jsonl", lines);
+        world
+            .collect(&target, std::slice::from_ref(&target))
+            .pauses
+            .iter()
+            .map(|p| (p.kind, p.at, p.resumed_at))
+            .collect::<Vec<_>>()
+    };
+    let first = (PauseKind::UsageLimit, at(10), Some(at(15)));
+    assert_eq!(
+        pauses(&lines),
+        [first, (PauseKind::UsageLimit, at(20), None)]
+    );
+    lines.push(message(50));
+    assert_eq!(
+        pauses(&lines),
+        [first, (PauseKind::UsageLimit, at(20), Some(at(50)))]
+    );
+}
+
+#[test]
 fn an_unanswered_request_in_an_overtaken_session_does_not_need_attention() {
     let world = World::new();
     let target = run(RUN_A, &[(0, "build", None, None)], None, &["c1", "c2"]);
@@ -985,7 +1178,7 @@ fn codex_coordinator_response_needs_attention_until_the_next_turn() {
 }
 
 #[test]
-fn codex_compaction_and_a_full_rate_limit_are_pauses_that_end_at_the_next_message() {
+fn codex_compaction_and_a_usage_limit_error_are_pauses_that_end_at_the_next_message() {
     let world = World::new();
     let target = run(RUN_A, &[(0, "build", None, None)], None, &["s1"]);
     let token_count = |at: u64, used: f64| {
@@ -1006,7 +1199,8 @@ fn codex_compaction_and_a_full_rate_limit_are_pauses_that_end_at_the_next_messag
         message(20, "assistant"),
         json!({"type":"event_msg", "timestamp":iso(25), "payload":{"type":"context_compacted"}})
             .to_string(),
-        token_count(30, 100.0),
+        token_count(29, 100.0),
+        codex_limit_line(&iso(30), "usage_limit_exceeded"),
     ];
     let path = "codex/sessions/2026/11/05/rollout-fixture.jsonl";
     let sub = "codex/sessions/2026/11/05/rollout-sub.jsonl";
@@ -1242,6 +1436,33 @@ mod auto_block {
     }
 
     #[test]
+    fn an_explicit_resume_holds_until_a_newer_question() {
+        let mut f = Fixture::new();
+        let question = |ts: &str| {
+            json!({"type":"assistant", "timestamp":ts,
+                "message":{"content":[{"type":"tool_use","name":"AskUserQuestion","id":ts}]}})
+            .to_string()
+        };
+        assert_eq!(f.log(question, 1_000).status, RunStatus::Blocked);
+        let resume = crate::run::LifecycleRequest::Resume {
+            source: "agent".into(),
+        };
+        f.store.transition(&f.id, resume).unwrap();
+        let resumed_at = f.run().events.last().expect("a resume event").at;
+
+        collect_and_store(&f.store, &f.id, &f.settings).unwrap();
+        assert_eq!(f.run().status, RunStatus::Running);
+
+        // Collection ignores log moments in the future, so let the clock pass the newer question's.
+        let asked_at = resumed_at + 1;
+        while crate::run::updated_now().unwrap() < asked_at {
+            std::thread::yield_now();
+        }
+        let blocked_again = f.log(question, asked_at - f.began);
+        assert_eq!(blocked_again.status, RunStatus::Blocked);
+    }
+
+    #[test]
     fn finished_response_before_progress_does_not_alert() {
         let mut f = Fixture::new();
         f.lines.push(
@@ -1392,6 +1613,272 @@ mod auto_block {
         assert_eq!(
             resumed.usage.unwrap().pauses[0].resumed_at,
             Some(f.began + 3_600_000)
+        );
+    }
+
+    #[derive(Clone, Copy)]
+    enum Log {
+        Claude,
+        Codex,
+        Copilot,
+    }
+
+    /// One coordinator session of a run shared by two, in the given agent's log format.
+    struct Session {
+        log: Log,
+        path: String,
+        lines: Vec<String>,
+    }
+
+    impl Session {
+        fn new(f: &Fixture, log: Log, name: &str) -> Self {
+            let ts = timestamps::iso(f.began);
+            let command = format!("jidoka run update {}", f.id);
+            let (path, lines) = match log {
+                Log::Claude => (
+                    format!("claude/projects/-w/{name}.jsonl"),
+                    vec![mention(&f.id)],
+                ),
+                Log::Codex => (
+                    // Rollouts are filed by day, and days before the run are not read.
+                    format!(
+                        "codex/sessions/{}/rollout-{name}.jsonl",
+                        timestamps::day(f.began).replace('-', "/")
+                    ),
+                    vec![
+                        codex_meta_line(name, None),
+                        json!({"type":"response_item", "timestamp":ts, "payload":{"type":"function_call",
+                            "name":"exec_command", "call_id":"c",
+                            "arguments":json!({"cmd": command}).to_string()}})
+                        .to_string(),
+                    ],
+                ),
+                Log::Copilot => (
+                    format!("copilot/session-state/{name}/events.jsonl"),
+                    vec![
+                        json!({"type":"assistant.message", "timestamp":ts, "data":{"apiCallId":"m",
+                            "content":"", "toolRequests":[{"toolCallId":"t", "name":"bash",
+                            "arguments":{"command": command}}]}})
+                        .to_string(),
+                    ],
+                ),
+            };
+            Self { log, path, lines }
+        }
+
+        fn append(&mut self, f: &Fixture, new: &[String]) -> Run {
+            self.lines.extend_from_slice(new);
+            f.world.write(&self.path, &self.lines);
+            collect_and_store(&f.store, &f.id, &f.settings).unwrap();
+            f.run()
+        }
+
+        fn finish(&mut self, f: &Fixture, ms: u64) -> Run {
+            let ts = timestamps::iso(f.began + ms);
+            let lines = match self.log {
+                Log::Claude => vec![json!({"type":"assistant", "timestamp":ts,
+                    "message":{"content":"x", "stop_reason":"end_turn"}})],
+                Log::Codex => vec![json!({"type":"event_msg", "timestamp":ts,
+                    "payload":{"type":"task_complete"}})],
+                Log::Copilot => vec![
+                    json!({"type":"assistant.message", "timestamp":ts,
+                        "data":{"content":"Done", "toolRequests":[]}}),
+                    json!({"type":"assistant.turn_end", "timestamp":ts, "data":{}}),
+                ],
+            };
+            let lines: Vec<String> = lines.iter().map(ToString::to_string).collect();
+            self.append(f, &lines)
+        }
+
+        fn limit(&mut self, f: &Fixture, ms: u64) -> Run {
+            let ts = timestamps::iso(f.began + ms);
+            let line = match self.log {
+                Log::Claude => json!({"type":"assistant", "isApiErrorMessage":true,
+                    "error":"rate_limit", "timestamp":ts, "message":{"model":"<synthetic>"}})
+                .to_string(),
+                Log::Codex => codex_limit_line(&ts, "usage_limit_exceeded"),
+                Log::Copilot => copilot_error_line(&ts, "quota"),
+            };
+            self.append(f, &[line])
+        }
+
+        fn user_message(&mut self, f: &Fixture, ms: u64) -> Run {
+            let ts = timestamps::iso(f.began + ms);
+            let line = match self.log {
+                Log::Claude => json!({"type":"user", "timestamp":ts,
+                    "message":{"content":"Continue"}}),
+                Log::Codex => json!({"type":"response_item", "timestamp":ts,
+                    "payload":{"type":"message", "role":"user"}}),
+                Log::Copilot => json!({"type":"user.message", "timestamp":ts,
+                    "data":{"content":"Continue"}}),
+            };
+            self.append(f, &[line.to_string()])
+        }
+    }
+
+    fn a_later_limit_wins_over_another_sessions_finish(log: Log) {
+        let f = Fixture::new();
+        let mut first = Session::new(&f, log, "a");
+        let mut second = Session::new(&f, log, "b");
+        assert_eq!(
+            first.finish(&f, 1_000).blocking_reason.as_deref(),
+            Some("Agent stopped; it may need you")
+        );
+
+        let limited = second.limit(&f, 2_000);
+        assert_eq!(limited.status, RunStatus::Blocked);
+        assert_eq!(
+            limited.blocking_reason.as_deref(),
+            Some("Usage limit reached")
+        );
+
+        let resumed = second.user_message(&f, 3_000);
+        assert_eq!(resumed.status, RunStatus::Running);
+        assert_eq!(resumed.blocking_reason, None);
+    }
+
+    fn a_later_finish_wins_over_another_sessions_limit(log: Log) {
+        let f = Fixture::new();
+        let mut first = Session::new(&f, log, "a");
+        let mut second = Session::new(&f, log, "b");
+        assert_eq!(
+            second.limit(&f, 1_000).blocking_reason.as_deref(),
+            Some("Usage limit reached")
+        );
+
+        let stopped = first.finish(&f, 2_000);
+        assert_eq!(stopped.status, RunStatus::Blocked);
+        assert_eq!(
+            stopped.blocking_reason.as_deref(),
+            Some("Agent stopped; it may need you")
+        );
+    }
+
+    #[test]
+    fn a_later_claude_usage_limit_wins_over_another_sessions_finish() {
+        a_later_limit_wins_over_another_sessions_finish(Log::Claude);
+    }
+
+    #[test]
+    fn a_later_codex_usage_limit_wins_over_another_sessions_finish() {
+        a_later_limit_wins_over_another_sessions_finish(Log::Codex);
+    }
+
+    #[test]
+    fn a_later_copilot_usage_limit_wins_over_another_sessions_finish() {
+        a_later_limit_wins_over_another_sessions_finish(Log::Copilot);
+    }
+
+    #[test]
+    fn a_later_claude_finish_wins_over_another_sessions_usage_limit() {
+        a_later_finish_wins_over_another_sessions_limit(Log::Claude);
+    }
+
+    #[test]
+    fn a_later_codex_finish_wins_over_another_sessions_usage_limit() {
+        a_later_finish_wins_over_another_sessions_limit(Log::Codex);
+    }
+
+    #[test]
+    fn a_later_copilot_finish_wins_over_another_sessions_usage_limit() {
+        a_later_finish_wins_over_another_sessions_limit(Log::Copilot);
+    }
+
+    #[test]
+    fn a_copilot_usage_limit_replaces_the_stopped_reason_until_the_next_message() {
+        let f = Fixture::new();
+        let ts = |ms: u64| timestamps::iso(f.began + ms);
+        let claim = json!({"type":"assistant.message", "timestamp":ts(0), "data":{"apiCallId":"m",
+            "content":"", "toolRequests":[{"toolCallId":"t", "name":"bash",
+            "arguments":{"command": format!("jidoka run update {}", f.id)}}]}})
+        .to_string();
+        let mut lines = vec![claim];
+        let mut collect = |new: &[String]| {
+            lines.extend_from_slice(new);
+            f.world
+                .write("copilot/session-state/c1/events.jsonl", &lines);
+            collect_and_store(&f.store, &f.id, &f.settings).unwrap();
+            f.run()
+        };
+        let answer = |ms: u64| {
+            json!({"type":"assistant.message", "timestamp":ts(ms),
+                "data":{"content":"Partial answer", "toolRequests":[]}})
+            .to_string()
+        };
+        let turn_end = |ms: u64| {
+            json!({"type":"assistant.turn_end", "timestamp":ts(ms), "data":{}}).to_string()
+        };
+
+        let limited = collect(&[
+            answer(1_000),
+            turn_end(2_000),
+            copilot_error_line(&ts(3_000), "quota"),
+        ]);
+        assert_eq!(limited.status, RunStatus::Blocked);
+        assert_eq!(
+            limited.blocking_reason.as_deref(),
+            Some("Usage limit reached")
+        );
+
+        let message =
+            json!({"type":"user.message", "timestamp":ts(4_000), "data":{"content":"Continue"}})
+                .to_string();
+        let resumed = collect(&[message]);
+        assert_eq!(resumed.status, RunStatus::Running);
+        assert_eq!(
+            resumed.usage.unwrap().pauses[0].resumed_at,
+            Some(f.began + 4_000)
+        );
+    }
+
+    #[test]
+    fn a_codex_usage_limit_names_the_block_reason_and_later_activity_resumes_the_run() {
+        let f = Fixture::new();
+        let ts = |ms: u64| timestamps::iso(f.began + ms);
+        let claim =
+            json!({"type":"response_item", "timestamp":ts(0), "payload":{"type":"function_call",
+            "name":"exec_command", "call_id":"c",
+            "arguments":json!({"cmd": format!("jidoka run update {}", f.id)}).to_string()}})
+            .to_string();
+        let mut lines = vec![codex_meta_line("s1", None), claim];
+        // Rollouts are filed by day, and days before the run are not read.
+        let path = format!(
+            "codex/sessions/{}/rollout-fixture.jsonl",
+            timestamps::day(f.began).replace('-', "/")
+        );
+        let mut collect = |line: String| {
+            lines.push(line);
+            f.world.write(&path, &lines);
+            collect_and_store(&f.store, &f.id, &f.settings).unwrap();
+            f.run()
+        };
+
+        let other = collect(codex_limit_line(&ts(1_000), "other"));
+        assert_eq!(
+            other.blocking_reason.as_deref(),
+            Some("Agent stopped; it may need you")
+        );
+        let started = |ms: u64| {
+            json!({"type":"event_msg", "timestamp":ts(ms), "payload":{"type":"task_started"}})
+                .to_string()
+        };
+        assert_eq!(collect(started(2_000)).status, RunStatus::Running);
+
+        let limited = collect(codex_limit_line(&ts(3_000), "usage_limit_exceeded"));
+        assert_eq!(limited.status, RunStatus::Blocked);
+        assert_eq!(
+            limited.blocking_reason.as_deref(),
+            Some("Usage limit reached")
+        );
+
+        let message = json!({"type":"response_item", "timestamp":ts(4_000),
+            "payload":{"type":"message", "role":"user"}})
+        .to_string();
+        let resumed = collect(message);
+        assert_eq!(resumed.status, RunStatus::Running);
+        assert_eq!(
+            resumed.usage.unwrap().pauses[0].resumed_at,
+            Some(f.began + 4_000)
         );
     }
 
@@ -1552,6 +2039,52 @@ fn completed_routed_stage_with_only_coordinator_usage_adds_no_model_warning() {
         serde_json::to_value(&reopened.run_reports).unwrap(),
         serde_json::to_value(&advanced).unwrap()
     );
+}
+
+#[test]
+fn a_collection_without_logs_keeps_the_warning_the_kept_usage_supports() {
+    let world = World::new();
+    let path = world.dir.path().join("runs.json");
+    fs::write(&path, json!([{ "id": RUN_A, "title": "task", "gates": [], "project": "/p", "stage": "build", "status": "running",
+        "timeline": [{"at": T0, "stage": "build"}],
+        "model_routing": {"agent": "claude", "stages": {"build": {"model": "sonnet"}}} }]).to_string()).unwrap();
+    let store = crate::run::RunStore::open(&path).unwrap();
+    world.write("claude/projects/-w/S1.jsonl", &[mention(RUN_A)]);
+    world.write(
+        "claude/projects/-w/S1/subagents/agent-a.jsonl",
+        &[claude_line(
+            "S1",
+            10,
+            "m1",
+            "r1",
+            "claude-opus-5",
+            (10, 0, 0, 1),
+            0,
+            true,
+        )],
+    );
+    let settings = UsageSettings {
+        enabled: true,
+        roots: world.roots(),
+        budget: Duration::from_secs(10),
+        settle: Vec::new(),
+    };
+    crate::test_support::advance_to(&store, RUN_A, Stage::Check);
+    let warnings = || -> Vec<(String, u64)> {
+        let run = store.get(RUN_A).unwrap().unwrap();
+        run.run_reports
+            .into_iter()
+            .filter(|report| report.text.starts_with(crate::routing::WARNING_PREFIX))
+            .map(|report| (report.text, report.at))
+            .collect()
+    };
+    collect_and_store(&store, RUN_A, &settings).unwrap();
+    let first = warnings();
+    assert_eq!(first.len(), 1, "{first:?}");
+
+    fs::remove_dir_all(world.dir.path().join("claude")).unwrap();
+    collect_and_store(&store, RUN_A, &settings).unwrap();
+    assert_eq!(warnings(), first);
 }
 
 // --- skills ------------------------------------------------------------------------------------------

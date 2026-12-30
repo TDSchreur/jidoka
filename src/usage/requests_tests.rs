@@ -4,7 +4,11 @@
 use super::*;
 use crate::{
     run::Run,
-    usage::{agent_logs::Roots, request_logs::Category, session_attribution::RECORDED_NOT_FOUND},
+    usage::{
+        agent_logs::{ReadLimits, Roots},
+        request_logs::Category,
+        session_attribution::RECORDED_NOT_FOUND,
+    },
 };
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
@@ -60,12 +64,28 @@ impl World {
     }
 
     fn analyze(&self, target: &Run, runs: &[Run]) -> RunRequests {
+        self.analyze_within(
+            target,
+            runs,
+            Instant::now() + Duration::from_secs(30),
+            ReadLimits::default(),
+        )
+    }
+
+    fn analyze_within(
+        &self,
+        target: &Run,
+        runs: &[Run],
+        deadline: Instant,
+        limits: ReadLimits,
+    ) -> RunRequests {
         analyze(
             target,
             runs,
             &self.roots(),
             T0 + 10_000_000,
-            Instant::now() + Duration::from_secs(30),
+            deadline,
+            limits,
         )
     }
 }
@@ -209,6 +229,19 @@ fn each_command_lands_in_the_category_the_rules_give_it() {
             Category::ReadingEditingAnalysis,
         ),
         ("az repos pr show --id 7", Category::ReadingEditingAnalysis),
+        (
+            "fj -H codeberg.org pr create --base develop --head x --body-file b.md t",
+            Category::PrCreationAndPush,
+        ),
+        ("fj pr edit 7 body text", Category::PrCreationAndPush),
+        (
+            "fj -H codeberg.org pr view 7",
+            Category::ReadingEditingAnalysis,
+        ),
+        (
+            "fj --host=codeberg.org pr create --base develop --head x --body-file b.md t",
+            Category::PrCreationAndPush,
+        ),
         (
             "az devops invoke --resource pullRequests --query Statuses",
             Category::ReadingEditingAnalysis,
@@ -668,8 +701,87 @@ fn pooled(
         &world.roots(),
         T0 + 10_000_000,
         Instant::now() + Duration::from_secs(30),
+        ReadLimits::default(),
         options,
     )
+}
+
+/// A deadline that has already passed, so reading is out of time without waiting.
+fn expired() -> Instant {
+    Instant::now()
+        .checked_sub(Duration::from_millis(1))
+        .unwrap()
+}
+
+/// The limits and deadline that cut a reading short, each with the reason it must give.
+fn cut_short_readings() -> [(Instant, ReadLimits, &'static str); 2] {
+    [
+        (
+            expired(),
+            ReadLimits::default(),
+            "reading the session logs took too long",
+        ),
+        (
+            Instant::now() + Duration::from_secs(30),
+            ReadLimits { files: 0, bytes: 0 },
+            "reading the session logs stopped at its limit on their number and size",
+        ),
+    ]
+}
+
+#[test]
+fn a_pooled_run_whose_logs_were_not_read_says_the_reading_was_cut_short() {
+    let (world, runs) = pooled_world();
+    for (deadline, limits, reason) in cut_short_readings() {
+        let result = pool(
+            &runs,
+            &world.roots(),
+            T0 + 10_000_000,
+            deadline,
+            limits,
+            &PoolOptions::default(),
+        );
+        assert_eq!(result.left_out.len(), runs.len(), "{result:?}");
+        for run in &result.left_out {
+            assert_eq!(run.reason, reason);
+        }
+        assert!(
+            !result.notes.join("\n").contains("CLAUDE_CONFIG_DIR"),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_pooled_run_whose_recorded_logs_are_not_there_after_a_complete_reading_says_so() {
+    let world = World::new();
+    world.session("other", &[one(10, "m1", bash("ls"))]);
+    let result = pooled(
+        &world,
+        &[pooled_run(1, true, "tracked")],
+        &PoolOptions::default(),
+    );
+    assert_eq!(
+        result.left_out[0].reason,
+        "its recorded session logs were not found in the scanned folders (see CLAUDE_CONFIG_DIR)"
+    );
+}
+
+#[test]
+fn a_cut_short_reading_of_one_run_does_not_say_that_logs_were_not_found() {
+    let world = World::new();
+    world.session("s", &[one(10, "m1", bash("ls"))]);
+    for sessions in [&["s"][..], &[]] {
+        let target = run(RUN_A, 0, Some(100), sessions);
+        for (deadline, limits, reason) in cut_short_readings() {
+            let result =
+                world.analyze_within(&target, std::slice::from_ref(&target), deadline, limits);
+            assert_eq!(
+                result.notes,
+                [format!("{reason}; the counts may be incomplete")]
+            );
+        }
+    }
 }
 
 #[test]
@@ -789,6 +901,145 @@ fn codex_function_call(call: &str, name: &str) -> String {
     json!({"type": "response_item", "timestamp": iso(5), "payload": {
         "type": "function_call", "status": "completed", "call_id": call, "name": name, "arguments": "{}"}})
     .to_string()
+}
+
+/// A direct call of the tool `name`.
+fn codex_direct_call(call: &str, name: &str, arguments: &Value) -> String {
+    json!({"type": "response_item", "timestamp": iso(5), "payload": {"type": "function_call",
+        "call_id": call, "name": name, "arguments": arguments.to_string()}})
+    .to_string()
+}
+
+fn codex_local_shell_call(call: &str, command: &Value) -> String {
+    json!({"type": "response_item", "timestamp": iso(5), "payload": {"type": "local_shell_call",
+        "call_id": call, "action": {"type": "exec", "command": command}}})
+    .to_string()
+}
+
+#[test]
+fn codex_direct_shell_calls_get_the_category_of_their_command() {
+    let commit = "git commit -m x";
+    let exec = |arguments: Value| codex_direct_call("c", "exec_command", &arguments);
+    let shell = |arguments: Value| codex_direct_call("c", "shell", &arguments);
+    let other = Category::ReadingEditingAnalysis;
+    let cases = [
+        (exec(json!({"cmd": commit})), Category::Commit),
+        (
+            shell(json!({"command": ["bash", "-lc", commit]})),
+            Category::Commit,
+        ),
+        (
+            shell(json!({"command": ["bash", "-ic", commit]})),
+            Category::Commit,
+        ),
+        (
+            shell(json!({"command": ["git", "commit", "-m", "x"]})),
+            Category::Commit,
+        ),
+        (
+            shell(json!({"command": ["pwsh", "-NoProfile", "-Command", commit]})),
+            Category::Commit,
+        ),
+        (
+            codex_local_shell_call("c", &json!(["git", "commit", "-m", "x"])),
+            Category::Commit,
+        ),
+        (codex_function_call("c", "spawn_agent"), other),
+        (shell(json!({"command": []})), other),
+        (exec(json!({"cmd": "  "})), other),
+        (codex_local_shell_call("c", &json!([" "])), other),
+        (
+            codex_direct_call("c", "apply", &json!({"command": commit})),
+            other,
+        ),
+    ];
+    for (call, category) in cases {
+        let world = World::new();
+        world.file(
+            CODEX_FILE,
+            &[
+                codex_meta("abc", None),
+                codex_context(),
+                call.clone(),
+                codex_usage(10, "r1"),
+            ],
+        );
+        let target = run(RUN_A, 0, Some(100), &["abc"]);
+        let result = world.analyze(&target, std::slice::from_ref(&target));
+        assert_eq!(rows(&result), [(category, 1)], "{call}");
+    }
+}
+
+#[test]
+fn codex_local_shell_outputs_are_attributed_by_call_id() {
+    let world = World::new();
+    world.file(
+        CODEX_FILE,
+        &[
+            codex_meta("abc", None),
+            codex_context(),
+            codex_local_shell_call("immediate", &json!(["git", "commit", "-m", "x"])),
+            json!({"type": "response_item", "timestamp": iso(6), "payload": {
+                "type": "function_call_output", "call_id": "immediate", "output": "abc"}})
+            .to_string(),
+            codex_usage(10, "r1"),
+            codex_local_shell_call("delayed", &json!(["cargo", "test"])),
+            codex_usage(20, "r2"),
+            json!({"type": "response_item", "timestamp": iso(21), "payload": {
+                "type": "function_call_output", "call_id": "delayed", "output": "passed"}})
+            .to_string(),
+            // A legacy item id is not a call id and must not claim an unrelated output.
+            json!({"type": "response_item", "timestamp": iso(22), "payload": {
+                "type": "local_shell_call", "id": "legacy", "action": {
+                    "type": "exec", "command": ["cat", "file"]}}})
+            .to_string(),
+            codex_usage(30, "r3"),
+            json!({"type": "response_item", "timestamp": iso(31), "payload": {
+                "type": "function_call_output", "call_id": "legacy", "output": "unrelated"}})
+            .to_string(),
+        ],
+    );
+    let target = run(RUN_A, 0, Some(100), &["abc"]);
+    let result = world.analyze(&target, std::slice::from_ref(&target));
+    let sizes: Vec<_> = result
+        .categories
+        .iter()
+        .map(|row| (row.category, row.counts.tool_output_bytes))
+        .collect();
+    assert_eq!(
+        sizes,
+        [
+            (Category::Commit, Some(3)),
+            (Category::Verification, Some(6)),
+            (Category::ReadingEditingAnalysis, Some(0)),
+        ]
+    );
+    assert_eq!(result.total.tool_output_bytes, Some(9));
+}
+
+#[test]
+fn a_codex_direct_call_with_an_execution_item_counts_once_and_keeps_its_output_size() {
+    let world = World::new();
+    world.file(
+        CODEX_FILE,
+        &[
+            codex_meta("abc", None),
+            codex_context(),
+            codex_direct_call("a1", "exec_command", &json!({"cmd": "git commit -m x"})),
+            json!({"type": "event_msg", "timestamp": iso(6), "payload": {"type": "item_completed",
+                "item": {"type": "CommandExecution", "command": ["bash", "-lc", "git commit -m x"]}}})
+            .to_string(),
+            codex_usage(10, "r1"),
+            json!({"type": "response_item", "timestamp": iso(11), "payload": {
+                "type": "function_call_output", "call_id": "a1", "output": "done"}})
+            .to_string(),
+        ],
+    );
+    let target = run(RUN_A, 0, Some(100), &["abc"]);
+    let result = world.analyze(&target, std::slice::from_ref(&target));
+    assert_eq!(rows(&result), [(Category::Commit, 1)]);
+    assert_eq!(result.several_categories, 0);
+    assert_eq!(result.total.tool_output_bytes, Some(4));
 }
 
 #[test]
@@ -912,4 +1163,126 @@ fn recorded_sessions_get_their_note_even_when_no_log_folder_exists() {
     let result = world.analyze(&target, std::slice::from_ref(&target));
     let note = result.notes.join("\n");
     assert!(note.starts_with(RECORDED_NOT_FOUND), "{note}");
+}
+
+// --- PowerShell commands ----------------------------------------------------------------------------
+
+#[test]
+fn powershell_commands_get_the_category_of_their_bash_equivalents() {
+    let category = |name: &str, command: &str| {
+        let world = World::new();
+        let block =
+            json!({"type": "tool_use", "id": "t", "name": name, "input": {"command": command}});
+        world.session("s", &[one(10, "m1", block)]);
+        let target = run(RUN_A, 0, Some(100), &["s"]);
+        let result = world.analyze(&target, std::slice::from_ref(&target));
+        let row = &result.categories[0];
+        (row.category, result.total.requests)
+    };
+    for (bash, powershell) in [
+        (
+            "cd /p && git commit -m x",
+            "Set-Location C:\\p; git commit -m x",
+        ),
+        (
+            "git add . && git commit -m x",
+            "git add .; if ($?) { git commit -m x }",
+        ),
+        ("out=$(git push)", "$out = git push"),
+        (
+            "cargo test 2>&1 | tail -5",
+            "cargo test 2>&1 | Select-Object -Last 5",
+        ),
+        (
+            "jidoka run update 1",
+            "& 'C:\\t\\jidoka.exe' run update 1 | out-null",
+        ),
+        (
+            "jidoka run update 1; echo ok",
+            "jidoka run update 1; Write-Host ok",
+        ),
+        (
+            "jidoka run update 1 --activity \"$(date)\"",
+            "jidoka run update 1 --activity \"$(Get-Date)\"",
+        ),
+        (
+            "jidoka run update 1 --activity \"$(cat note.txt)\"",
+            "sl C:\\p; jidoka run update 1 --activity \"$(gc note.txt)\"",
+        ),
+        (
+            "jidoka run inspect 1 | jq .stage",
+            "jidoka run inspect 1 | ConvertFrom-Json | Select-Object stage",
+        ),
+    ] {
+        assert_eq!(
+            category("PowerShell", powershell),
+            category("Bash", bash),
+            "{powershell}"
+        );
+    }
+}
+
+#[test]
+fn codex_powershell_commands_get_the_category_of_their_bash_equivalents() {
+    let category = |shell: &str, command: &str| {
+        let world = World::new();
+        let state = json!({"type": "world_state", "timestamp": iso(0), "payload": {
+            "state": {"environments": {"environments": {"local": {"shell": shell}}}}}});
+        world.file(
+            CODEX_FILE,
+            &[
+                codex_meta("abc", None),
+                codex_context(),
+                state.to_string(),
+                codex_exec_commands("a1", &[command]),
+                codex_usage(10, "r1"),
+            ],
+        );
+        let target = run(RUN_A, 0, Some(100), &["abc"]);
+        let result = world.analyze(&target, std::slice::from_ref(&target));
+        rows(&result)
+    };
+    for (bash, powershell) in [
+        (
+            "id=1; jidoka run update $id",
+            "$id = '1'; jidoka run update $id",
+        ),
+        (
+            "jidoka run update 1",
+            "& 'C:\\Program Files\\jidoka\\jidoka.exe' run update 1",
+        ),
+        (
+            "git add . && git commit -m x",
+            "git add .; if ($?) { git commit -m x }",
+        ),
+    ] {
+        assert_eq!(
+            category("powershell", powershell),
+            category("bash", bash),
+            "{powershell}"
+        );
+    }
+}
+
+#[test]
+fn a_copilot_powershell_call_without_a_command_string_is_another_tool() {
+    let world = World::new();
+    world.file(
+        "copilot/session-state/c1/events.jsonl",
+        &[
+            copilot_message(
+                10,
+                "a1",
+                &[copilot_call(
+                    "t1",
+                    "powershell",
+                    json!({"command": ["git"]}),
+                )],
+            ),
+            copilot_usage(11, "a1", false),
+        ],
+    );
+    let target = run(RUN_A, 0, Some(100), &["c1"]);
+    let result = world.analyze(&target, std::slice::from_ref(&target));
+    assert_eq!(rows(&result), [(Category::ReadingEditingAnalysis, 1)]);
 }

@@ -13,7 +13,7 @@ Scaffold the per-repo configuration that the engineering skills assume:
 - **Domain docs**: where `GLOSSARY.md` and ADRs live, and the consumer rules for reading them
 - **Verification**: the project checks to run before merging, and the `.jidoka/jidoka.toml` that tells Jidoka which command its verification gates run and, when the project has a contract a tool can diff, which command its compatibility review runs
 
-The setup output is personal to the person who ran this skill: it goes into a `.jidoka/` folder at the repo root that is kept out of git through the clone's `.git/info/exclude`. Colleagues who do not use Jidoka see no Jidoka files in the repository. `GLOSSARY.md`, `docs/adr/` and the `## Commands` section stay in the repo as ordinary project documents.
+The setup configuration is personal to the person who ran this skill: it goes into a `.jidoka/` folder at the repo root that is kept out of git through the clone's `.git/info/exclude`. `GLOSSARY.md`, `GLOSSARY-MAP.md`, `docs/adr/` and the `## Commands` section are ordinary project documents.
 
 This is a prompt-driven skill, not a deterministic script. Explore, present what you found, confirm with the user, then write.
 
@@ -23,9 +23,9 @@ This is a prompt-driven skill, not a deterministic script. Explore, present what
 
 Look at the current repo to understand its starting state. Read whatever exists; don't assume:
 
-- `git remote -v` and `.git/config`: is this a GitHub repo? Which one? A remote on `dev.azure.com`, `ssh.dev.azure.com` or `*.visualstudio.com` is an Azure Repos repo.
+- `git remote -v` and `.git/config`: is this a GitHub repo? Which one? A remote on `dev.azure.com`, `ssh.dev.azure.com` or `*.visualstudio.com` is an Azure Repos repo. A remote on `codeberg.org`, or one for which `jidoka pr host --json` prints `provider` `forgejo`, is a Forgejo repo; ask whether a remote on an unrecognised host is a Forgejo server.
 - `AGENTS.md` and `CLAUDE.md` at the repo root: does either exist? Is there an `## Agent skills` section left by an earlier version of this skill in either?
-- `GLOSSARY.md` and `GLOSSARY-MAP.md` at the repo root, and the legacy `CONTEXT.md` / `CONTEXT-MAP.md`. If a legacy file exists, offer to `git mv` it to its `GLOSSARY` name and rewrite those names in `.jidoka/agents/domain.md`.
+- `GLOSSARY.md` and `GLOSSARY-MAP.md` at the repo root, and the legacy `CONTEXT.md` / `CONTEXT-MAP.md`. If a legacy file exists, read it first. Only when it is a glossary of domain terms (or, for `CONTEXT-MAP.md`, a map of such glossaries), offer to `git mv` it to its `GLOSSARY` name and rewrite those names in `.jidoka/agents/domain.md`. Skip the offer for a file used for something else, such as notes for agents that `CLAUDE.md` or `AGENTS.md` links to.
 - `docs/adr/` and any `src/*/docs/adr/` directories
 - `.jidoka/`: does this skill's output already exist (`.jidoka/agents/`, `.jidoka/jidoka.toml`)? Does `.git/info/exclude` already list it? Resolve the clone's file with `git rev-parse --path-format=absolute --git-path info/exclude`.
 - **An older layout** that committed its output: `docs/agents/*.md`, a `jidoka.toml` at the repo root, an `## Agent skills` section in `AGENTS.md` or `CLAUDE.md`, and `.jidoka/` or `.scratch/` lines in `.gitignore`. [migrate-older-layout.md](./migrate-older-layout.md) migrates it (step 4).
@@ -34,19 +34,19 @@ Look at the current repo to understand its starting state. Read whatever exists;
 - `.scratch/`: a sign that a local-markdown issue tracker convention is already in use
 - Is the `jidoka-triage` skill installed? (a `jidoka-triage` skill folder alongside this one, or `jidoka-triage` in your available skills.) This decides whether Section B runs at all.
 - Verification instructions in agent instructions, contributing docs, build files and CI: which commands check formatting, linting, tests and other required checks? Distinguish quick checks from the full pre-merge verification.
-- Monorepo signals: a `pnpm-workspace.yaml`, a `workspaces` field in `package.json`, or a populated `packages/*` with its own `src/`. These are present only in a genuinely large multi-package repo; their absence means single-context, which is almost every repo.
+- [Bounded contexts](https://martinfowler.com/bliki/BoundedContext.html): are there parts of the code with their own domain language, where the same word means different things? Look in top-level modules, the projects in a solution, workspace members and existing glossaries. Several packages or projects are not enough on their own, because they often share one language. Almost every repo has just one context; when in doubt, keep one.
 
 ### 2. Present findings and ask
 
 Summarise what's present and what's missing. Then take the sections in order. One section, one answer, then the next.
 
-Lead each section with the recommended answer so the user can accept it in a word. Give a one-line explainer only when the choice genuinely branches; skip the section entirely when exploration already settled it (Section B when `jidoka-triage` isn't installed, Section C when there's no monorepo).
+Lead each section with the recommended answer so the user can accept it in a word. Give a one-line explainer only when the choice genuinely branches; skip the section entirely when exploration already settled it (Section B when `jidoka-triage` isn't installed, Section C when exploration found only one bounded context).
 
 **Section A: Issue tracker.**
 
 > Explainer: The "issue tracker" is where issues live for this repo. Skills like `jidoka-to-tickets`, `jidoka-triage`, and `jidoka-to-spec` read from and write to it. They need to know whether to call `gh issue create`, or write a markdown file under `.scratch/`. Pick the place you actually track work for this repo.
 
-Default posture: these skills were designed for GitHub. If a `git remote` points at GitHub, propose that. If a `git remote` points at Azure Repos, propose Azure Boards. Otherwise (or if the user prefers), offer these three, the only supported trackers:
+Default posture: these skills were designed for GitHub. If a `git remote` points at GitHub, propose that. If a `git remote` points at Azure Repos, propose Azure Boards. If it points at Forgejo, propose local markdown: Forgejo is not an issue tracker Jidoka supports, only a pull request host. For a self-hosted Forgejo server (any host other than `codeberg.org`), tell the user to run `git config jidoka.prProvider forgejo` so Jidoka opens pull requests there with `fj` (forgejo-cli), and `git config jidoka.forgejoUrl <web address>` when the server's web address differs from origin's host. Otherwise (or if the user prefers), offer these three, the only supported trackers:
 
 - **GitHub**: issues live in the repo's GitHub Issues (uses the `gh` CLI)
 - **Azure Boards**: issues live as work items in an Azure DevOps project (uses the `az` CLI with the `azure-devops` extension). Available for any repository host, including GitHub repos.
@@ -54,7 +54,7 @@ Default posture: these skills were designed for GitHub. If a `git remote` points
 
 The tracker is independent of where the code is hosted: a GitHub repo can track its work in Azure Boards, and an Azure Repos repo can use any of the three.
 
-Record the choice in `.jidoka/agents/issue-tracker.md`. The GitHub template carries a "PRs as a request surface" flag, defaulted **off**. Leave it off and don't raise it: a user who wants external PRs in the triage queue can flip the flag in the file later. The Azure Boards template fixes this flag at **no**, because pull requests are not work items.
+Record the choice in `.jidoka/agents/issue-tracker.md`. The GitHub template carries a "PRs as a request surface" flag, defaulted **off**. Leave it off: a user who wants external PRs in the triage queue can flip the flag in the file later. The Azure Boards template fixes this flag at **no**, because pull requests are not work items.
 
 A GitHub tracker needs a reachable repo. When the user picks one and no `git remote` points at that host, get the repo URL from them and wire it up (`git init` if needed, `git remote add origin <url>`) before going further. Done when `gh repo view` prints the project from inside this directory; if it can't, stop and tell the user what's missing.
 
@@ -78,7 +78,9 @@ The defaults are the five canonical roles, each label string equal to its name: 
 
 **Section C: Domain docs.** Default to **single-context** (one `GLOSSARY.md` + `docs/adr/` at the repo root). This fits almost every repo; write it without asking.
 
-Offer **multi-context** (a root `GLOSSARY-MAP.md` pointing to per-context `GLOSSARY.md` files) only when exploration found monorepo signals. Then confirm which layout they want.
+Offer **multi-context** (a root `GLOSSARY-MAP.md` pointing to per-context `GLOSSARY.md` files) only when exploration found several bounded contexts. Name each one with the evidence (where it lives, and a word that means something different there), then let the user confirm the contexts and the layout.
+
+For a confirmed multi-context layout, draft a root `GLOSSARY-MAP.md` listing the contexts, their glossary paths and known relationships. If a map already exists or a legacy map will be renamed, preserve its contents and propose only the changes needed for the agreed layout.
 
 **Section D: Verification commands.**
 
@@ -107,6 +109,7 @@ Show the user a draft of:
 - The agreed `## Commands` section or changes to it, if any
 - The `.jidoka/jidoka.toml` `[verify]` table and, when offered, the `[compat]` table, or the changes to existing ones, if the user agreed to them
 - The contents of `.jidoka/agents/issue-tracker.md`, `.jidoka/agents/domain.md`, and `.jidoka/agents/triage-labels.md` (the last only when `jidoka-triage` is installed)
+- The new or updated `GLOSSARY-MAP.md` when a multi-context layout was confirmed
 - When step 4 applies, the list of moves and removals it will make
 
 Let them edit before writing.
@@ -124,6 +127,8 @@ When step 4 migrated an older layout, its moved files count as existing output: 
 - [issue-tracker-local.md](./issue-tracker-local.md): local-markdown issue tracker
 - [triage-labels.md](./triage-labels.md): label mapping (only if `jidoka-triage` is installed)
 - [domain.md](./domain.md): domain doc consumer rules + layout
+
+For a confirmed multi-context layout, write the agreed root `GLOSSARY-MAP.md` draft. If a map already exists, including one renamed from `CONTEXT-MAP.md`, apply only the agreed changes; do not replace it wholesale.
 
 Write `.jidoka/agents/triage-labels.md` only when `jidoka-triage` is installed and Section B ran. When Section B ran on GitHub, create each configured label the tracker lacks (`gh label create`). On Azure Boards the triage labels are work item tags, which are created the first time they are applied, so there is nothing to create.
 
@@ -148,4 +153,4 @@ This skill no longer writes an `## Agent skills` section: the engineering skills
 
 ### 6. Done
 
-Tell the user the setup is complete, that its output is in `.jidoka/` (kept out of git through `.git/info/exclude`, so there is nothing to commit), where the verification commands were recorded, and which engineering skills will now read from these files. If step 4 ran, list what it moved and removed and remind the user to commit those removals. If no commands were provided, mention that verification remains unconfigured. Mention they can edit `.jidoka/agents/*.md` directly later; re-running this skill is only necessary if they want to switch issue trackers or restart from scratch, and each clone that uses Jidoka runs it once.
+Tell the user the setup is complete, that its configuration is in `.jidoka/` (kept out of git through `.git/info/exclude`), where the verification commands were recorded, and which engineering skills will now read from these files. List the repository files setup created, changed, moved or removed, including the glossary map and the commands section when applicable, and remind the user to commit those changes. Say there is nothing to commit only when setup made no such changes. If no commands were provided, mention that verification remains unconfigured. Mention they can edit `.jidoka/agents/*.md` directly later; re-running this skill is only necessary if they want to switch issue trackers or restart from scratch, and each clone that uses Jidoka runs it once.

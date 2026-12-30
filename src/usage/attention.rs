@@ -1,5 +1,5 @@
 //! Input and response boundaries in coordinator session logs. Conversation text is never retained.
-use crate::usage::agent_logs::timestamp;
+use crate::usage::agent_logs::{codex_hit_usage_limit, copilot_hit_usage_limit, timestamp};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -11,6 +11,8 @@ pub(crate) enum Signal {
     Finished,
     /// The user or the same session resumed work.
     Resumed,
+    /// The turn ended at a usage limit; the pause names the reason, so no attention is raised.
+    UsageLimit,
 }
 
 #[derive(Default)]
@@ -112,7 +114,10 @@ impl Parser {
                 self.codex_sync.clear();
                 Some(Signal::Resumed)
             }
-            (Some("event_msg"), Some("task_complete")) if self.pending.is_empty() => {
+            // A turn that hit the usage limit is left to the pause, which names the reason.
+            (Some("event_msg"), Some("task_complete"))
+                if self.pending.is_empty() && !codex_hit_usage_limit(payload) =>
+            {
                 Some(Signal::Finished)
             }
             (Some("response_item"), Some("function_call"))
@@ -229,6 +234,12 @@ impl Parser {
             {
                 self.copilot_final = false;
                 Some(Signal::Finished)
+            }
+            // Copilot logs the error after the turn ended, so this replaces that turn's `Finished`. An
+            // open question stays requested.
+            Some("session.error") if self.pending.is_empty() && copilot_hit_usage_limit(record) => {
+                self.copilot_final = false;
+                Some(Signal::UsageLimit)
             }
             _ => None,
         }
@@ -448,6 +459,20 @@ mod tests {
                 Signal::Finished,
                 Signal::Resumed
             ]
+        );
+    }
+
+    #[test]
+    fn copilot_open_question_stays_requested_over_a_usage_limit_error() {
+        assert_eq!(
+            kinds(
+                copilot_signals,
+                &[
+                    json!({"type":"tool.execution_start","data":{"toolName":"ask_user","toolCallId":"q"}}),
+                    json!({"type":"session.error","data":{"errorType":"quota"}}),
+                ]
+            ),
+            [Signal::Requested]
         );
     }
 

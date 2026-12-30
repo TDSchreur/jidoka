@@ -87,6 +87,11 @@ impl World {
     }
 
     fn report(&self, agent: Option<Agent>) -> Report {
+        self.report_from(self.project.path(), agent)
+    }
+
+    /// The report of a doctor run started in `start`.
+    fn report_from(&self, start: &Path, agent: Option<Agent>) -> Report {
         let machine = Machine {
             home: self.home.path().to_path_buf(),
             path: self.bin.path().into(),
@@ -99,7 +104,7 @@ impl World {
             rustup_targets: &|_, _| self.rustup_targets.clone(),
             git: &TestGit::default(),
         };
-        diagnose(self.project.path(), agent, &machine)
+        diagnose(start, agent, &machine)
     }
 }
 
@@ -452,6 +457,32 @@ fn the_text_report_shows_status_and_fix_per_line() {
     assert!(text.contains("Ready"));
 }
 
+// The check does not run on Windows.
+#[cfg(not(windows))]
+#[test]
+fn windows_lint_asks_rustup_about_the_project_root() {
+    let world = World::ready();
+    let root = world.project.path();
+    fs::write(root.join("Cargo.toml"), "").unwrap();
+    let subfolder = root.join("src");
+    fs::create_dir(&subfolder).unwrap();
+    let asked = std::cell::RefCell::new(None);
+    let machine = Machine {
+        home: world.home.path().into(),
+        path: world.bin.path().into(),
+        var: &|_| None,
+        version: &|_| None,
+        rustup_targets: &|_, folder| {
+            asked.replace(Some(folder.to_path_buf()));
+            None
+        },
+        git: &TestGit::default(),
+    };
+    diagnose(&subfolder, None, &machine);
+    let asked = asked.into_inner().expect("rustup was not asked");
+    assert_eq!(asked.canonicalize().unwrap(), root.canonicalize().unwrap());
+}
+
 #[test]
 fn creating_the_policy_covers_every_agent_unless_one_is_named() {
     let error = |args: &[&str]| parse_args(args).unwrap_err();
@@ -789,7 +820,7 @@ fn a_codex_policy_reports_what_it_can_and_skips_the_rest() {
     assert_eq!(host.status, Status::Skipped);
     assert!(host.message.contains("0.99.1"), "{}", host.message);
     assert_eq!(routing_check(&report, "model").status, Status::Skipped);
-    assert_eq!(routing_check(&report, "overrides").status, Status::Skipped);
+    assert_eq!(routing_check(&report, "overrides").status, Status::Pass);
     assert!(
         report
             .model_routing
@@ -894,49 +925,269 @@ fn complex_choices_are_labelled_apart_from_the_stage() {
 }
 
 #[test]
-fn a_pinned_copilot_subagent_is_a_warning_and_inherit_is_not() {
-    let policy = r#"{"agents":{"copilot":{"stages":{"build":{"model":"claude-sonnet-5.5","effort":"high"}}}}}"#;
-    let world = || {
-        World::ready()
-            .with_agent(Agent::Copilot)
-            .with_version("copilot", "GitHub Copilot CLI 1.0.0")
-            .with_policy(policy)
-    };
-    let clean = world().report(None);
-    assert_eq!(routing_check(&clean, "overrides").status, Status::Pass);
+fn a_list_passes_when_a_fallback_covers_its_unlisted_first_model() {
+    let policy = r#"{"agents":{"codex":{"stages":{"check":{"model":[
+        {"model":"gpt-9","effort":"medium"},{"model":"gpt-6.2-sol","effort":"medium"}]}}}}}"#;
+    let world = World::ready().with_policy(policy);
+    write_file(
+        &world.home.path().join(".codex/models_cache.json"),
+        CODEX_CATALOG,
+    );
+    let report = world.report(None);
+    let model = routing_check(&report, "model");
+    assert_eq!(model.status, Status::Pass);
+    assert!(model.message.contains("check: gpt-9"), "{}", model.message);
+    assert!(!model.message.contains("session"), "{}", model.message);
+}
 
-    let pinned = world();
-    let dir = pinned.project.path().join(".github/copilot");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(
-        dir.join("settings.json"),
-        "// comment\n{\"subagents\":{\"agents\":{\"reviewer\":{\"model\":\"gpt-5\",\"effortLevel\":\"inherit\"}}}}",
-    )
-    .unwrap();
-    let report = pinned.report(None);
+#[test]
+fn a_list_with_no_listed_model_warns_apart_from_one_that_can_fall_back() {
+    let policy = r#"{"agents":{"codex":{
+        "stages":{
+            "build":{"model":[{"model":"gpt-9","effort":"low"},{"model":"gpt-6.2-sol","effort":"low"}]},
+            "check":{"model":[{"model":"gpt-7","effort":"high"},{"model":"gpt-8","effort":"high"}]}},
+        "complex":{"build":{"model":"gpt-9","effort":"high"}}}}}"#;
+    let world = World::ready().with_policy(policy);
+    write_file(
+        &world.home.path().join(".codex/models_cache.json"),
+        CODEX_CATALOG,
+    );
+    let report = world.report(None);
+    let model = routing_check(&report, "model");
+    assert_eq!(model.status, Status::Warning);
+    let (unusable, covered) = model.message.split_once(". Also ").expect("two groups");
+    assert!(unusable.contains("check: gpt-7, gpt-8"), "{unusable}");
+    assert!(unusable.contains("build (complex): gpt-9"), "{unusable}");
+    assert!(covered.contains("build: gpt-9"), "{covered}");
+}
+
+fn write_file(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+#[test]
+fn a_codex_agent_that_replaces_a_built_in_one_is_a_warning() {
+    type Files<'a> = &'a [(&'a str, &'a str)];
+    const PINNED: &str = "name = \"default\"\nmodel = \"gpt-6-luna\"\n";
+    let cases: [(&str, Files, [&str; 2]); 3] = [
+        (
+            "home",
+            &[(".codex/agents/any-name.toml", PINNED)],
+            ["model=gpt-6-luna", "any-name.toml"],
+        ),
+        (
+            "project",
+            &[(
+                ".codex/agents/team/a.toml",
+                "name = \"worker\"\nmodel_reasoning_effort = \"low\"\n",
+            )],
+            ["model_reasoning_effort=low", "a.toml"],
+        ),
+        (
+            "project",
+            &[
+                (
+                    ".codex/config.toml",
+                    "[agents.default]\nconfig_file = \"roles/d.toml\"\n",
+                ),
+                (".codex/roles/d.toml", "model = \"gpt-6-luna\"\n"),
+            ],
+            ["agent default sets model=gpt-6-luna", "d.toml"],
+        ),
+    ];
+    for (base, files, expected) in cases {
+        let world = codex_world(None);
+        let base = match base {
+            "home" => world.home.path(),
+            _ => world.project.path(),
+        };
+        for (file, text) in files {
+            write_file(&base.join(file), text);
+        }
+        let report = world.report(None);
+        assert!(report.ok, "{}", render(&report));
+        let check = routing_check(&report, "overrides");
+        assert_eq!(check.status, Status::Warning, "{}", check.message);
+        for part in expected {
+            assert!(check.message.contains(part), "{}", check.message);
+        }
+    }
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    write_file(&elsewhere.path().join("agents/x.toml"), PINNED);
+    let mut world = codex_world(None);
+    world
+        .vars
+        .insert("CODEX_HOME".into(), elsewhere.path().into());
+    let report = world.report(None);
+    assert_eq!(routing_check(&report, "overrides").status, Status::Warning);
+}
+
+#[test]
+fn other_codex_agents_pass_and_an_unreadable_one_is_skipped() {
+    let world = codex_world(None);
+    let agents = world.home.path().join(".codex/agents");
+    write_file(
+        &agents.join("reviewer.toml"),
+        "name = \"reviewer\"\nmodel = \"gpt-6-luna\"\n",
+    );
+    write_file(&agents.join("default.toml"), "name = \"default\"\n");
+    let report = world.report(None);
+    assert_eq!(routing_check(&report, "overrides").status, Status::Pass);
+
+    write_file(&agents.join("broken.toml"), "name = ");
+    let report = world.report(None);
+    assert!(report.ok, "{}", render(&report));
+    let check = routing_check(&report, "overrides");
+    assert_eq!(check.status, Status::Skipped);
+    assert!(check.message.contains("broken.toml"), "{}", check.message);
+}
+
+const PINNED_DEFAULT: &str = "name = \"default\"\nmodel = \"gpt-6-luna\"\n";
+
+#[test]
+fn codex_folders_from_the_root_down_to_the_start_folder_are_read() {
+    let cases: [(&[(&str, &str)], &str); 2] = [
+        (
+            &[("a/.codex/agents/nested.toml", PINNED_DEFAULT)],
+            "nested.toml",
+        ),
+        (
+            &[
+                (
+                    "a/b/.codex/config.toml",
+                    "[agents.default]\nconfig_file = \"declared.toml\"\n",
+                ),
+                ("a/b/.codex/declared.toml", PINNED_DEFAULT),
+            ],
+            "declared.toml",
+        ),
+    ];
+    for (files, named) in cases {
+        let world = codex_world(None);
+        let start = world.project.path().join("a/b");
+        fs::create_dir_all(&start).unwrap();
+        for (file, text) in files {
+            write_file(&world.project.path().join(file), text);
+        }
+
+        let report = world.report_from(&start, None);
+        let check = routing_check(&report, "overrides");
+        assert_eq!(check.status, Status::Warning, "{}", check.message);
+        assert!(check.message.contains(named), "{}", check.message);
+
+        let report = world.report(None);
+        assert_eq!(routing_check(&report, "overrides").status, Status::Pass);
+    }
+}
+
+#[test]
+fn a_codex_home_on_the_path_to_the_start_folder_is_read_once() {
+    let mut world = codex_world(None);
+    let start = world.project.path().join("a/b");
+    fs::create_dir_all(&start).unwrap();
+    let folder = world.project.path().join("a/.codex");
+    write_file(&folder.join("agents/once.toml"), PINNED_DEFAULT);
+    write_file(&folder.join("config.toml"), "agents = ");
+    // The same folder, spelled differently than the search of the project spells it.
+    world
+        .vars
+        .insert("CODEX_HOME".into(), start.join("../.codex").into());
+
+    let report = world.report_from(&start, None);
+    let message = &routing_check(&report, "overrides").message;
+    assert_eq!(message.matches("once.toml").count(), 1, "{message}");
+
+    fs::remove_file(folder.join("agents/once.toml")).unwrap();
+    let report = world.report_from(&start, None);
+    let check = routing_check(&report, "overrides");
+    assert_eq!(check.status, Status::Skipped);
+    assert_eq!(
+        check.message.matches("config.toml").count(),
+        1,
+        "{}",
+        check.message
+    );
+}
+
+#[test]
+fn codex_folders_of_a_linked_worktree_are_read() {
+    let world = codex_world(None);
+    let dir = world.project.path();
+    git(dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let worktree = elsewhere.path().join("linked");
+    git(dir, &["worktree", "add", "-q", worktree.to_str().unwrap()]);
+    let start = worktree.join("sub");
+    write_file(&start.join(".codex/agents/linked.toml"), PINNED_DEFAULT);
+
+    let report = world.report_from(&start, None);
+    let message = &routing_check(&report, "overrides").message;
+    assert!(message.contains("linked.toml"), "{message}");
+}
+
+// Unix only: creating a symbolic link on Windows needs a privilege that test machines may not have.
+#[cfg(unix)]
+#[test]
+fn codex_folders_are_found_from_a_start_folder_reached_through_a_symbolic_link() {
+    let world = codex_world(None);
+    let project = world.project.path();
+    fs::create_dir_all(project.join("a/b")).unwrap();
+    write_file(&project.join("a/.codex/agents/nested.toml"), PINNED_DEFAULT);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let link = elsewhere.path().join("link");
+    std::os::unix::fs::symlink(project, &link).unwrap();
+
+    let report = world.report_from(&link.join("a/b"), None);
+    let message = &routing_check(&report, "overrides").message;
+    assert!(message.contains("nested.toml"), "{message}");
+}
+
+#[test]
+fn outside_a_work_tree_the_codex_folder_of_the_current_folder_is_read() {
+    let world = codex_world(None);
+    let folder = tempfile::tempdir().unwrap();
+    write_file(
+        &folder.path().join(".codex/agents/loose.toml"),
+        PINNED_DEFAULT,
+    );
+
+    let report = world.report_from(folder.path(), None);
+    let message = &routing_check(&report, "overrides").message;
+    assert!(message.contains("loose.toml"), "{message}");
+}
+
+#[test]
+fn only_a_required_copilot_model_policy_is_a_warning() {
+    let policy = r#"{"agents":{"copilot":{"stages":{"build":{"model":"claude-sonnet-5.5","effort":"high"}}}}}"#;
+    let world = World::ready()
+        .with_agent(Agent::Copilot)
+        .with_version("copilot", "GitHub Copilot CLI 1.0.0")
+        .with_policy(policy);
+    let file = world.project.path().join(".github/copilot/settings.json");
+    write_file(
+        &file,
+        "// comment\n{\"subagents\":{\"agents\":{\"explore\":{\"model\":\"gpt-5\",\"effortLevel\":\"low\"}}}}",
+    );
+    let report = world.report(None);
+    assert_eq!(routing_check(&report, "overrides").status, Status::Pass);
+
+    write_file(
+        &file,
+        r#"{"subagents":{"agents":{"explore":{"model":"gpt-5","modelPolicy":"required"}}}}"#,
+    );
+    let report = world.report(None);
+    assert!(report.ok, "{}", render(&report));
     let check = routing_check(&report, "overrides");
     assert_eq!(check.status, Status::Warning);
     assert!(
         check
             .message
-            .contains("subagents.agents.reviewer.model=gpt-5")
+            .contains("subagents.agents.explore.modelPolicy=required")
             && check.message.contains("settings.json"),
         "{}",
         check.message
-    );
-    assert!(!check.message.contains("effortLevel"), "{}", check.message);
-
-    let inherit = world();
-    let dir = inherit.home.path().join(".copilot");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(
-        dir.join("settings.json"),
-        r#"{"subagents":{"agents":{"reviewer":{"model":"inherit"}}}}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        routing_check(&inherit.report(None), "overrides").status,
-        Status::Pass
     );
 }
 
@@ -1163,5 +1414,55 @@ fn a_personal_access_token_counts_as_signed_in_and_is_never_shown() {
         !serde_json::to_string(&report)
             .unwrap()
             .contains("tok3n-value")
+    );
+}
+
+const FORGEJO_ORIGIN: &str = "git@codeberg.org:me/repo.git";
+
+#[test]
+fn a_forgejo_origin_without_fj_links_the_install_guide() {
+    let world = with_origin(World::ready(), FORGEJO_ORIGIN);
+    let report = world.report(None);
+    let host = provider_check(&report, "host").unwrap();
+    assert_eq!(host.status, Status::Pass);
+    assert!(
+        host.message.contains("Forgejo (codeberg.org/me/repo)"),
+        "{}",
+        host.message
+    );
+    let fj = provider_check(&report, "fj").unwrap();
+    assert_eq!(fj.status, Status::Warning);
+    assert!(
+        fj.fix
+            .as_deref()
+            .unwrap()
+            .contains("https://codeberg.org/forgejo-contrib/forgejo-cli#installation")
+    );
+    assert!(provider_check(&report, "sign-in").is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_forgejo_origin_reports_whether_fj_is_signed_in_to_the_server() {
+    let signed_in = with_origin(World::ready(), FORGEJO_ORIGIN);
+    fake_tool(signed_in.bin.path(), "fj", &["--host=codeberg.org whoami"]);
+    let report = signed_in.report(None);
+    assert_eq!(provider_check(&report, "fj").unwrap().status, Status::Pass);
+    assert_eq!(
+        provider_check(&report, "sign-in").unwrap().status,
+        Status::Pass
+    );
+    assert!(!render(&report).contains("secret-output"));
+
+    let signed_out = with_origin(World::ready(), FORGEJO_ORIGIN);
+    fake_tool(signed_out.bin.path(), "fj", &[]);
+    let report = signed_out.report(None);
+    let sign_in = provider_check(&report, "sign-in").unwrap();
+    assert_eq!(sign_in.status, Status::Warning);
+    assert_eq!(
+        sign_in.fix.as_deref(),
+        Some(
+            "Run `fj -H codeberg.org auth login`; if fj does not support `login` for this server, create an access token under Settings → Applications on the server and run `fj -H codeberg.org auth add-key <username>`."
+        )
     );
 }

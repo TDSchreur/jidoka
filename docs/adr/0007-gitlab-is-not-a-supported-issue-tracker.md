@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> Amended by [ADR-0055](0055-forgejo-is-a-pull-request-host-with-basic-support-through-fj.md): Forgejo is a pull request host with deliberately smaller support.
+
 # GitLab is not a supported issue tracker
 
 Setup used to offer GitLab and an "other tracker" option next to GitHub, Azure Boards and local Markdown. We decided that setup offers only GitHub, Azure Boards and local Markdown files in `.scratch/` ([PR #246](https://github.com/TDSchreur/jidoka/pull/246)). We cannot support every tool, so we support what the maintainer and the users actually use: GitHub and Azure DevOps as hosts, and Claude, Codex and Copilot as agents, each group at the same level ([parity rules](../../AGENTS.md)). Nobody uses GitLab, so it went. The "other tracker" option went for the same reason, since it promised support for any tool.

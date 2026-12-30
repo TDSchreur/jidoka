@@ -413,12 +413,26 @@ impl crate::run::begin::RunApi for ServerApi {
         )
     }
 
-    fn runs_with_session(&self, session: &str) -> Result<Vec<(String, String)>, String> {
+    fn runs_with_session(
+        &self,
+        session: &str,
+    ) -> Result<Vec<crate::run::begin::SessionRun>, String> {
         let runs = fetch_runs(&address()?).map_err(|e| e.to_string())?;
         Ok(runs
             .into_iter()
             .filter(|run| run.sessions.iter().any(|known| known == session))
-            .map(|run| (run.id, run.title))
+            .map(|run| crate::run::begin::SessionRun {
+                finished: run.finished_at.is_some(),
+                stage: run.stage.name().to_string(),
+                status: match run.status {
+                    crate::run::RunStatus::Running => "running",
+                    crate::run::RunStatus::Blocked => "blocked",
+                    crate::run::RunStatus::Done => "done",
+                }
+                .to_string(),
+                id: run.id,
+                title: run.title,
+            })
             .collect())
     }
 }

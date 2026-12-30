@@ -69,8 +69,10 @@ pub(crate) struct SessionScan<'a> {
 }
 
 /// Why a scan found no session the Run claims.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Missing {
+    /// Reading was cut short, so the Run's sessions may be among the logs not read; holds the reason.
+    CutShort(&'static str),
     /// The Run recorded sessions, but no scanned log is one of them; the note names them and the folders.
     RecordedNotFound(String),
     /// None of the agents' log folders exist.
@@ -145,12 +147,19 @@ impl<'a> SessionScan<'a> {
             .collect()
     }
 
-    /// Why no session is claimed, or `None` when one is. Whether the reading was cut short is in `read`.
+    /// Why no session is claimed, or `None` when one is. A reading cut short comes before the other
+    /// reasons, because they hold only for a complete reading.
     pub(crate) fn missing(&self) -> Option<Missing> {
         if !self.claimed().is_empty() {
             return None;
         }
-        Some(if !self.target.sessions.is_empty() {
+        Some(if self.read.timed_out {
+            Missing::CutShort("reading the session logs took too long")
+        } else if self.read.truncated {
+            Missing::CutShort(
+                "reading the session logs stopped at its limit on their number and size",
+            )
+        } else if !self.target.sessions.is_empty() {
             Missing::RecordedNotFound(self.recorded_not_found_note())
         } else if self.read.roots_found == 0 {
             Missing::NoLogs

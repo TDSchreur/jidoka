@@ -1,0 +1,3 @@
+interface:
+  display_name: "Run Report"
+  short_description: "Investigate a Jidoka run and report issues"

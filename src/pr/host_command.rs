@@ -23,6 +23,12 @@ pub(crate) enum Described {
         repository: String,
         origin: String,
     },
+    Forgejo {
+        host: String,
+        owner: String,
+        repository: String,
+        origin: String,
+    },
 }
 
 /// Describes the host of the repository `git` answers for.
@@ -31,8 +37,8 @@ pub(crate) enum Described {
 ///
 /// # Errors
 ///
-/// Returns what to fix when origin is missing, its host is unknown (GitHub Enterprise Server needs
-/// `jidoka.prProvider`), or it does not name one GitHub repository.
+/// Returns what to fix when origin is missing, its host is unknown (GitHub Enterprise Server and Forgejo
+/// servers other than codeberg.org need `jidoka.prProvider`), or it does not name one repository.
 pub(crate) fn describe(git: &dyn Fn(&[&str]) -> Option<String>) -> Result<Described, String> {
     let origin = detect_host(git).map_err(|problem| problem.0)?;
     let shown = without_credentials(&origin.url);
@@ -41,6 +47,12 @@ pub(crate) fn describe(git: &dyn Fn(&[&str]) -> Option<String>) -> Result<Descri
         Host::Azure(repo) => Ok(Described::Azure {
             organization: repo.organization,
             project: repo.project,
+            repository: repo.repository,
+            origin: shown,
+        }),
+        Host::Forgejo(repo) => Ok(Described::Forgejo {
+            host: repo.host,
+            owner: repo.owner,
             repository: repo.repository,
             origin: shown,
         }),
@@ -91,6 +103,14 @@ fn render(described: &Described) -> String {
             origin,
         } => format!(
             "provider: azure\norganization: {organization}\nproject: {project}\nrepository: {repository}\norigin: {origin}\n"
+        ),
+        Described::Forgejo {
+            host,
+            owner,
+            repository,
+            origin,
+        } => format!(
+            "provider: forgejo\nhost: {host}\nowner: {owner}\nrepository: {repository}\norigin: {origin}\n"
         ),
     }
 }

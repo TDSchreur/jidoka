@@ -41,7 +41,7 @@ fn an_older_record_refreshes_the_skills_with_one_stderr_line_and_no_stdout() {
     );
     assert_eq!(
         routing["agents"]["codex"]["stages"]["check"]["model"],
-        "gpt-6.2-astra"
+        "gpt-6.2-sol"
     );
     assert!(routing["agents"]["claude"].is_object());
     assert!(routing["agents"]["copilot"].is_object());

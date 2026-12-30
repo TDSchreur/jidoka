@@ -2,6 +2,7 @@
 //! `--agent` option and the starter. Every test writes into its own temporary folder.
 
 use super::*;
+use crate::usage::cost::{PRICES, lookup};
 use std::fs;
 
 /// Both agents in one file, with settings that differ so a mix-up would show.
@@ -147,7 +148,7 @@ fn a_disabled_entry_routes_nothing_and_is_not_checked() {
 
 const COPILOT: &str = r#"{"agents":{"copilot":{"stages":{
     "check":{"model":"claude-opus-4.8","effort":"xhigh"},
-    "finish":{"model":"claude-haiku-4.5"}}}}}"#;
+    "finish":{"model":"claude-haiku-5.5"}}}}}"#;
 
 #[test]
 fn a_copilot_run_records_the_copilot_entry_and_not_another_agents() {
@@ -300,6 +301,23 @@ fn a_broken_policy_stops_a_run_in_any_agent() {
 // --- the starter ------------------------------------------------------------------------------------
 
 #[test]
+fn the_dashboard_help_shows_the_claude_code_starter() {
+    let help = include_str!("../../../dashboard/help.js");
+    let (_, rest) = help
+        .split_once(r#"<pre class="help-code"><code>"#)
+        .expect("the help has a code example");
+    let (example, _) = rest
+        .split_once("</code></pre>")
+        .expect("the code example ends");
+    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("valid JSON");
+    assert_eq!(
+        parse(example),
+        parse(&starter(&[Agent::Claude])),
+        "update the model routing example in dashboard/help.js to match the starter"
+    );
+}
+
+#[test]
 fn a_copilot_starter_reviews_on_another_model_and_offers_complex_choices() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("model-routing.json");
@@ -308,21 +326,59 @@ fn a_copilot_starter_reviews_on_another_model_and_offers_complex_choices() {
         .unwrap()
         .selection
         .expect("the starter routes");
-    assert_eq!(
-        recorded.choice_for(Stage::Check).unwrap().model,
-        "gpt-6.2-astra"
-    );
     assert_eq!(recorded.complex.len(), 2);
-    let models: Vec<&str> = recorded
-        .choice_for(Stage::Check)
-        .unwrap()
-        .entries()
-        .map(|entry| entry.model.as_str())
-        .collect();
+    // The text `jidoka run inspect` prints for the Stage.
     assert_eq!(
-        models,
-        ["gpt-6.2-astra", "gpt-6-astra", "claude-sonnet-5.5"]
+        crate::run::inspect::choice_text(recorded.choice_for(Stage::Check).unwrap()),
+        "gpt-6.2-sol, effort medium > claude-sonnet-5.5, effort medium"
     );
+}
+
+#[test]
+fn no_starter_entry_names_a_premium_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model-routing.json");
+    let agents = [Agent::Claude, Agent::Codex, Agent::Copilot];
+    assert!(create_starter(&path, &agents).unwrap());
+    for agent in agents {
+        let recorded = load(&path, Some(agent))
+            .unwrap()
+            .selection
+            .expect("the starter routes");
+        let choices = recorded.stages.values().chain(recorded.complex.values());
+        for entry in choices.flat_map(|choice| choice.entries()) {
+            let model = entry.model.as_str();
+            assert!(
+                !["astra", "fable", "opus"]
+                    .iter()
+                    .any(|premium| model.contains(premium)),
+                "{agent:?}: {model}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_exact_openai_and_claude_model_in_the_starter_has_a_price() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model-routing.json");
+    let agents = [Agent::Claude, Agent::Codex, Agent::Copilot];
+    assert!(create_starter(&path, &agents).unwrap());
+    for agent in agents {
+        let recorded = load(&path, Some(agent))
+            .unwrap()
+            .selection
+            .expect("the starter routes");
+        let choices = recorded.stages.values().chain(recorded.complex.values());
+        for entry in choices.flat_map(|choice| choice.entries()) {
+            let model = entry.model.as_str();
+            assert!(
+                crate::routing::CLAUDE_CODE_ALIASES.contains(&model)
+                    || lookup(PRICES, model).is_some(),
+                "{agent:?}: {model} has no price"
+            );
+        }
+    }
 }
 
 #[test]

@@ -1,0 +1,3 @@
+interface:
+  display_name: "Set Up Knowledge Repository"
+  short_description: "Set up shared knowledge for multiple repositories"

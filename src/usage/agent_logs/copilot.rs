@@ -30,7 +30,7 @@ impl AgentLogs for CopilotLogs {
 /// The tool calls of one `assistant.message`.
 #[derive(Default)]
 struct Calls {
-    commands: Vec<String>,
+    commands: Vec<ShellCommand>,
     other_tool: bool,
     ids: Vec<String>,
     /// The run ids its commands name, kept until the usage record says who made the call.
@@ -39,9 +39,13 @@ struct Calls {
     drives: HashSet<String>,
 }
 
+/// The only longer cache lifetime Anthropic offers, as Copilot's `cacheTtlSeconds` writes it.
+const ONE_HOUR_SECONDS: u64 = 3600;
+
 /// The tokens of a Copilot `usage` object, or `None` when it reports neither input nor output. Copilot
 /// counts cache reads and writes inside `inputTokens`; both are taken out of input. Reasoning tokens are part
-/// of output.
+/// of output. A Claude model's record with a one-hour `cacheTtlSeconds` wrote all its cache with that
+/// lifetime.
 fn copilot_tokens(usage: &Value) -> Option<Tokens> {
     let (input, read, write, output) = (
         count(usage.get("inputTokens")),
@@ -52,6 +56,8 @@ fn copilot_tokens(usage: &Value) -> Option<Tokens> {
     if input.is_none() && output.is_none() {
         return None;
     }
+    let one_hour = model_name(&usage["model"]).is_some_and(|model| model.starts_with("claude-"))
+        && count(usage.get("cacheTtlSeconds")) == Some(ONE_HOUR_SECONDS);
     Some(Tokens {
         input: input.map(|n| {
             n.saturating_sub(read.unwrap_or(0))
@@ -59,6 +65,7 @@ fn copilot_tokens(usage: &Value) -> Option<Tokens> {
         }),
         cache_read: read,
         cache_write: write,
+        cache_write_1h: write.filter(|_| one_hour),
         output,
         reasoning: count(usage.get("reasoningTokens")),
     })
@@ -89,14 +96,15 @@ fn copilot_skills(text: &str) -> Vec<(u64, String)> {
     skills
 }
 
-/// The compaction pauses and the moments of activity in a Copilot log; only timestamps are kept. A
-/// compaction is a `session.compaction_start` event; the session's own user and assistant messages are
-/// activity. Subagent events carry an `agentId` and do not count. Copilot writes no usage-limit event, so
-/// none is detected.
+/// The pauses and the moments of activity in a Copilot log; only kinds and timestamps are kept. A
+/// compaction is a `session.compaction_start` event, a usage limit a `session.error` for a quota or rate
+/// limit; the session's own user and assistant messages are activity. Subagent events carry an `agentId`
+/// and do not count.
 fn copilot_pauses(text: &str) -> (Vec<(PauseKind, u64)>, Vec<u64>) {
     let (mut pauses, mut activity) = (Vec::new(), Vec::new());
     for line in text.lines().filter(|line| {
         line.contains("\"session.compaction_start\"")
+            || line.contains("\"session.error\"")
             || line.contains("\"user.message\"")
             || line.contains("\"assistant.message\"")
     }) {
@@ -112,6 +120,7 @@ fn copilot_pauses(text: &str) -> (Vec<(PauseKind, u64)>, Vec<u64>) {
         match data["type"].as_str() {
             Some("session.compaction_start") => pauses.push((PauseKind::Compaction, ts)),
             Some("user.message" | "assistant.message") => activity.push(ts),
+            _ if copilot_hit_usage_limit(&data) => pauses.push((PauseKind::UsageLimit, ts)),
             _ => {}
         }
     }
@@ -123,7 +132,7 @@ fn copilot_pauses(text: &str) -> (Vec<(PauseKind, u64)>, Vec<u64>) {
 struct CopilotLog {
     /// The responses and their keys.
     responses: Vec<(String, Response)>,
-    /// The run ids that an executed Jidoka command of the session's own, not a subagent's, names. A bash
+    /// The run ids that an executed Jidoka command of the session's own, not a subagent's, names. A shell
     /// command can reach the id through a shell variable set to a literal (`id=<id> && jidoka run update $id`),
     /// with variables carried across the commands in order.
     claims: HashSet<String>,
@@ -139,6 +148,7 @@ struct Record {
     effort: Option<String>,
     tokens: Tokens,
     subagent: bool,
+    work_start: u64,
     /// The `agentId` of a sub-agent record.
     agent: Option<String>,
 }
@@ -170,6 +180,7 @@ fn join_calls(
                 effort: record.effort,
                 tokens: record.tokens,
                 subagent: record.subagent,
+                work_start: record.work_start,
                 commands: message.map(|m| m.commands.clone()).unwrap_or_default(),
                 other_tool: message.is_some_and(|m| m.other_tool),
                 any_tool: message.is_some_and(|m| !m.commands.is_empty() || m.other_tool),
@@ -223,6 +234,55 @@ fn settle_subagents(
     }
 }
 
+/// Keeps the tool calls of one `assistant.message` under its call id, for the usage record to claim. Without
+/// an id the run ids its commands name are claimed at once.
+fn add_message(
+    body: &Value,
+    ids: &HashSet<&str>,
+    variables: &mut Variables,
+    calls: &mut HashMap<String, Calls>,
+    claims: &mut HashSet<String>,
+) {
+    let mut message = Calls::default();
+    let call = body["apiCallId"].as_str();
+    for request in body["toolRequests"].as_array().into_iter().flatten() {
+        if let Some(id) = request["toolCallId"].as_str() {
+            message.ids.push(id.to_string());
+        }
+        let shell = match request["name"].as_str() {
+            Some("bash") => Some(Shell::Posix),
+            Some("powershell") => Some(Shell::PowerShell),
+            _ => None,
+        };
+        let command = shell.and_then(|shell| {
+            let text = request["arguments"]["command"].as_str()?;
+            Some(ShellCommand::new(shell, text))
+        });
+        match command {
+            Some(command) => {
+                let named = named_runs(&command, ids, variables);
+                match call {
+                    Some(_) => {
+                        message.claims.extend(named.claimed);
+                        message.drives.extend(named.driven);
+                    }
+                    None => claims.extend(named.claimed),
+                }
+                message.commands.push(command);
+            }
+            None => message.other_tool = true,
+        }
+    }
+    if let Some(call) = call {
+        let entry = calls.entry(call.to_string()).or_default();
+        entry.commands.extend(message.commands);
+        entry.other_tool |= message.other_tool;
+        entry.ids.extend(message.ids);
+        entry.claims.extend(message.claims);
+        entry.drives.extend(message.drives);
+    }
+}
+
 /// The responses and claims of one log. A response is a `session.usage_record`; the `assistant.message`
 /// with the same `apiCallId` (or `accounting.usageId`) holds its tool calls, and each call's `tool.execution_complete` holds its
 /// result. Each record also names the effort of its call as `reasoningEffort`.
@@ -232,10 +292,14 @@ fn parse_copilot(text: &str, session: &str, ids: &HashSet<&str>) -> CopilotLog {
     let mut calls: HashMap<String, Calls> = HashMap::new();
     let mut results: HashMap<String, u64> = HashMap::new();
     let mut records: Vec<Record> = Vec::new();
+    // The first response of each subagent since it was last given work. Reuse of an `agentId` for new work
+    // was never observed in real logs.
+    let mut work_starts: HashMap<String, u64> = HashMap::new();
     for (number, line) in text.lines().enumerate().filter(|(_, line)| {
         line.contains("\"session.usage_record\"")
             || line.contains("\"assistant.message\"")
             || line.contains("\"tool.execution_complete\"")
+            || line.contains("\"user.message\"")
     }) {
         let Ok(data) = serde_json::from_str::<Value>(line) else {
             log.skipped.malformed += 1;
@@ -243,40 +307,13 @@ fn parse_copilot(text: &str, session: &str, ids: &HashSet<&str>) -> CopilotLog {
         };
         let body = &data["data"];
         match data["type"].as_str() {
+            Some("user.message") => {
+                if let Some(agent) = data["agentId"].as_str() {
+                    work_starts.remove(agent);
+                }
+            }
             Some("assistant.message") => {
-                let mut message = Calls::default();
-                let call = body["apiCallId"].as_str();
-                for request in body["toolRequests"].as_array().into_iter().flatten() {
-                    if let Some(id) = request["toolCallId"].as_str() {
-                        message.ids.push(id.to_string());
-                    }
-                    match (request["name"] == "bash")
-                        .then(|| request["arguments"]["command"].as_str())
-                        .flatten()
-                    {
-                        Some(command) => {
-                            let command = truncate(command);
-                            let named = named_runs(command, ids, &mut variables);
-                            match call {
-                                Some(_) => {
-                                    message.claims.extend(named.claimed);
-                                    message.drives.extend(named.driven);
-                                }
-                                None => log.claims.extend(named.claimed),
-                            }
-                            message.commands.push(command.to_string());
-                        }
-                        None => message.other_tool = true,
-                    }
-                }
-                if let Some(call) = call {
-                    let entry = calls.entry(call.to_string()).or_default();
-                    entry.commands.extend(message.commands);
-                    entry.other_tool |= message.other_tool;
-                    entry.ids.extend(message.ids);
-                    entry.claims.extend(message.claims);
-                    entry.drives.extend(message.drives);
-                }
+                add_message(body, ids, &mut variables, &mut calls, &mut log.claims);
             }
             Some("tool.execution_complete") => {
                 if let (Some(id), content) =
@@ -309,15 +346,21 @@ fn parse_copilot(text: &str, session: &str, ids: &HashSet<&str>) -> CopilotLog {
                         format!("copilot|line|{session}|{number}")
                     }
                 };
+                let agent = data["agentId"].as_str().map(str::to_string);
+                let work_start = match &agent {
+                    Some(agent) => *work_starts.entry(agent.clone()).or_insert(ts),
+                    None => ts,
+                };
                 records.push(Record {
                     key,
+                    work_start,
                     call: call.map(str::to_string),
                     ts,
                     model,
                     effort: effort_name(&usage["reasoningEffort"]),
                     tokens,
                     subagent: usage["initiator"] == "sub-agent",
-                    agent: data["agentId"].as_str().map(str::to_string),
+                    agent,
                 });
             }
             _ => {}
@@ -395,7 +438,7 @@ fn read_copilot(root: &Path, window: &RunWindow, deadline: Instant, limits: Read
         );
         for (key, response) in parsed.responses {
             match seen.get_mut(&key) {
-                Some(existing) => merge_largest(&mut existing.tokens, &response.tokens),
+                Some(existing) => merge_repeat(existing, &response),
                 None => {
                     seen.insert(key, response);
                 }

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Upstream skill scan"
+  short_description: "Find mattpocock/skills changes worth taking over and file issues"
+policy:
+  allow_implicit_invocation: false

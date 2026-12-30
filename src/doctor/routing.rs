@@ -3,7 +3,7 @@
 //! Everything else is a warning or skipped: model routing is optional, and without it a stage uses the
 //! session's model. Nothing here changes a file or calls a model; at most it asks an agent for its `--version`.
 
-use super::{Check, Machine, read_doc};
+use super::{Check, Machine, codex_agents, read_doc};
 use crate::agent::Agent;
 use crate::program::find_program;
 use crate::routing::{
@@ -20,7 +20,12 @@ const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// The routing checks for `agent` (all agents when `None`), as `--agent` on `jidoka doctor` selects. What
 /// the policy does for each agent comes from `Policy::coverage`, the same rule `jidoka run start` follows;
 /// this only adds what the machine needs.
-pub(super) fn checks(root: &Path, machine: &Machine, agent: Option<Agent>) -> Vec<Check> {
+pub(super) fn checks(
+    root: &Path,
+    start: &Path,
+    machine: &Machine,
+    agent: Option<Agent>,
+) -> Vec<Check> {
     let Some(path) = policy_path_in(|name| (machine.var)(name)) else {
         return Vec::new();
     };
@@ -55,7 +60,11 @@ pub(super) fn checks(root: &Path, machine: &Machine, agent: Option<Agent>) -> Ve
         match policy.coverage(agent) {
             None => {}
             Some(Coverage::Routed(selection)) => {
-                checks.extend(agent_checks(&selection, root, machine).into_iter().map(tag));
+                checks.extend(
+                    agent_checks(&selection, root, start, machine)
+                        .into_iter()
+                        .map(tag),
+                );
             }
             Some(Coverage::NotRouted(why)) => {
                 checks.push(tag(Check::skipped("policy", why.text(agent))));
@@ -65,10 +74,15 @@ pub(super) fn checks(root: &Path, machine: &Machine, agent: Option<Agent>) -> Ve
     checks
 }
 
-fn agent_checks(selection: &ModelRouting, root: &Path, machine: &Machine) -> Vec<Check> {
+fn agent_checks(
+    selection: &ModelRouting,
+    root: &Path,
+    start: &Path,
+    machine: &Machine,
+) -> Vec<Check> {
     match selection.agent {
         Agent::Claude => claude_checks(selection, root, machine),
-        Agent::Codex => codex_checks(selection, machine),
+        Agent::Codex => codex_checks(selection, root, start, machine),
         Agent::Copilot => copilot_checks(selection, root, machine),
     }
 }
@@ -127,16 +141,18 @@ fn host_check(agent: &'static str, machine: &Machine, minimum: Option<(u32, u32,
     }
 }
 
-fn codex_checks(selection: &ModelRouting, machine: &Machine) -> Vec<Check> {
+fn codex_checks(
+    selection: &ModelRouting,
+    root: &Path,
+    start: &Path,
+    machine: &Machine,
+) -> Vec<Check> {
     let catalog = codex_catalog(machine);
     vec![
         host_check("codex", machine, None),
         codex_model_check(selection, &catalog),
         codex_effort_check(selection, &catalog),
-        Check::skipped(
-            "overrides",
-            "Codex has no known setting that replaces the model or effort passed to a subagent, so there is nothing to check",
-        ),
+        codex_agents::overrides_check(root, start, machine),
     ]
 }
 
@@ -180,9 +196,10 @@ fn codex_catalog(machine: &Machine) -> CodexCatalog {
         .collect()
 }
 
-/// The routed choices, labelled by Stage name; a complex choice is "build (complex)". Every entry of an
-/// ordered list is checked, and the alternatives are labelled "check #2".
-fn routed_choices(selection: &ModelRouting) -> Vec<(String, &ModelChoice)> {
+/// The choice of each Stage and each complex choice, labelled "build" or "build (complex)".
+///
+/// Each choice heads an ordered list, which [`ModelChoice::entries`] walks.
+fn routed_lists(selection: &ModelRouting) -> Vec<(String, &ModelChoice)> {
     let stages = selection
         .stages
         .iter()
@@ -191,8 +208,13 @@ fn routed_choices(selection: &ModelRouting) -> Vec<(String, &ModelChoice)> {
         .complex
         .iter()
         .map(|(stage, choice)| (format!("{} (complex)", stage.name()), choice));
-    stages
-        .chain(complex)
+    stages.chain(complex).collect()
+}
+
+/// Every entry of every routed list, labelled by its list; the alternatives are labelled "check #2".
+fn routed_choices(selection: &ModelRouting) -> Vec<(String, &ModelChoice)> {
+    routed_lists(selection)
+        .into_iter()
         .flat_map(|(label, choice)| {
             choice
                 .entries()
@@ -206,6 +228,7 @@ fn routed_choices(selection: &ModelRouting) -> Vec<(String, &ModelChoice)> {
         .collect()
 }
 
+/// Judges each list as a whole: Codex refuses an unlisted model, and the next entry is used.
 fn codex_model_check(selection: &ModelRouting, catalog: &CodexCatalog) -> Check {
     let models = match catalog {
         Ok(models) => models,
@@ -213,23 +236,50 @@ fn codex_model_check(selection: &ModelRouting, catalog: &CodexCatalog) -> Check 
             return Check::skipped("model", format!("{reason}, so the models were not checked"));
         }
     };
-    let unknown: Vec<String> = routed_choices(selection)
-        .into_iter()
-        .filter(|(_, choice)| !models.iter().any(|model| model.slug == choice.model))
-        .map(|(label, choice)| format!("{label}: {}", choice.model))
-        .collect();
-    if unknown.is_empty() {
+    // Lists with no listed entry, and lists that still have one to fall back on.
+    let (mut unusable, mut covered) = (Vec::new(), Vec::new());
+    for (label, choice) in routed_lists(selection) {
+        let missing: Vec<&str> = choice
+            .entries()
+            .map(|entry| entry.model.as_str())
+            .filter(|name| !models.iter().any(|model| model.slug == *name))
+            .collect();
+        if missing.is_empty() {
+            continue;
+        }
+        let none_listed = missing.len() == choice.entries().count();
+        let line = format!("{label}: {}", missing.join(", "));
+        if none_listed {
+            unusable.push(line);
+        } else {
+            covered.push(line);
+        }
+    }
+    let fallback = (!covered.is_empty()).then(|| {
+        format!(
+            "not in the Codex model catalog (models_cache.json), so a listed entry of the same stage is used instead: {}",
+            covered.join("; ")
+        )
+    });
+    if unusable.is_empty() {
         return Check::pass(
             "model",
-            "every routed stage uses a model in the Codex model catalog",
+            fallback.unwrap_or_else(|| {
+                "every routed stage uses a model in the Codex model catalog".to_string()
+            }),
         );
+    }
+    let mut message = format!(
+        "not in the Codex model catalog (models_cache.json), so Codex may run them on the session's model: {}",
+        unusable.join("; ")
+    );
+    if let Some(fallback) = fallback {
+        message.push_str(". Also ");
+        message.push_str(&fallback);
     }
     Check::warning(
         "model",
-        format!(
-            "not in the Codex model catalog (models_cache.json), so Codex may run them on the session's model: {}",
-            unknown.join(", ")
-        ),
+        message,
         "Use a model Codex lists, or run Codex once so it refreshes its catalog.",
     )
 }
@@ -404,8 +454,8 @@ fn settings_files(root: &Path, machine: &Machine) -> Vec<(String, std::path::Pat
     ]
 }
 
-/// Copilot CLI settings can pin a subagent's model and effort: `subagents.agents.<name>.model` and `.effortLevel`.
-/// Whether a pin beats what the `task` tool passes is not verified, so a pin is a warning that it can.
+/// A Copilot CLI setting can require a subagent's model: `subagents.agents.<name>.modelPolicy` set to `required`.
+/// A `model` or `effortLevel` without it gives way to what the `task` tool passes, so it is not reported.
 fn copilot_overrides_check(root: &Path, machine: &Machine) -> Check {
     let files = [
         Agent::Copilot
@@ -414,7 +464,7 @@ fn copilot_overrides_check(root: &Path, machine: &Machine) -> Check {
         root.join(".github/copilot/settings.json"),
         root.join(".github/copilot/settings.local.json"),
     ];
-    let (mut pins, mut unreadable) = (Vec::new(), Vec::new());
+    let (mut required, mut unreadable) = (Vec::new(), Vec::new());
     for path in files {
         let text = match read_doc(&path) {
             Ok(text) => text,
@@ -438,27 +488,22 @@ fn copilot_overrides_check(root: &Path, machine: &Machine) -> Check {
             continue;
         };
         for (name, agent) in agents {
-            for key in ["model", "effortLevel"] {
-                if let Some(value) = agent[key]
-                    .as_str()
-                    .filter(|v| !v.is_empty() && *v != "inherit")
-                {
-                    pins.push(format!(
-                        "subagents.agents.{name}.{key}={value} in {}",
-                        path.display()
-                    ));
-                }
+            if agent["modelPolicy"].as_str() == Some("required") {
+                required.push(format!(
+                    "subagents.agents.{name}.modelPolicy=required in {}",
+                    path.display()
+                ));
             }
         }
     }
-    if !pins.is_empty() {
+    if !required.is_empty() {
         return Check::warning(
             "overrides",
             format!(
-                "{} can replace the model or effort the policy routes for that subagent",
-                pins.join("; ")
+                "{}: Copilot can refuse or replace the model the policy routes for that subagent",
+                required.join("; ")
             ),
-            "Set these to \"inherit\", or remove them, while you use model routing.",
+            "Set modelPolicy to \"preferred\" while you use model routing.",
         );
     }
     if !unreadable.is_empty() {
@@ -472,7 +517,7 @@ fn copilot_overrides_check(root: &Path, machine: &Machine) -> Check {
     }
     Check::pass(
         "overrides",
-        "no Copilot CLI settings file pins a subagent's model or effort",
+        "no Copilot CLI settings file requires a subagent's model",
     )
 }
 

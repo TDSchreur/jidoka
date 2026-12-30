@@ -1,0 +1,3 @@
+interface:
+  display_name: "Jidoka Balanced"
+  short_description: "Run the standard Jidoka workflow"

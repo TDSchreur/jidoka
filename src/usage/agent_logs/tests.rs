@@ -6,6 +6,7 @@ use crate::{
     run::Run,
     usage::{self, requests},
 };
+use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 use serde_json::json;
 use std::time::Duration;
 
@@ -110,7 +111,8 @@ fn usage_and_requests_count_the_same_responses_and_tokens_for_every_agent() {
         let (now, deadline) = (T0 + 1_000_000, Instant::now() + Duration::from_secs(30));
 
         let usage = usage::collection::collect(&target, runs, &roots, now, deadline);
-        let requests = requests::analyze(&target, runs, &roots, now, deadline);
+        let requests =
+            requests::analyze(&target, runs, &roots, now, deadline, ReadLimits::default());
 
         let mut used = Tokens::default();
         for row in &usage.rows {
@@ -126,6 +128,74 @@ fn usage_and_requests_count_the_same_responses_and_tokens_for_every_agent() {
         assert_eq!(requests.sessions.len(), 1, "{agent}: sessions in requests");
         assert_eq!(usage.sessions, requests.sessions, "{agent}: same session");
     }
+}
+
+#[test]
+fn claude_and_copilot_report_the_one_hour_part_of_cache_writes() {
+    let home = tempfile::tempdir().unwrap();
+    let roots = Roots::from_homes(|agent| home.path().join(agent.name()));
+    // One response written twice, with growing counts.
+    let claude = |written: u64| {
+        json!({"type": "assistant", "timestamp": iso(10), "requestId": "req", "isSidechain": false,
+            "message": {"id": "m1", "model": "claude-test", "role": "assistant", "content": [],
+                "usage": {"input_tokens": 1, "output_tokens": 1, "cache_creation_input_tokens": written + 5,
+                    "cache_creation": {"ephemeral_5m_input_tokens": 5, "ephemeral_1h_input_tokens": written}}}})
+        .to_string()
+    };
+    let copilot = |at: u64, model: &str, ttl: Option<u64>| {
+        json!({"type": "session.usage_record", "timestamp": iso(at), "data": {"usage": {"model": model,
+            "apiCallId": format!("a{at}"), "inputTokens": 100, "outputTokens": 1, "cacheWriteTokens": 40,
+            "cacheTtlSeconds": ttl}}})
+        .to_string()
+    };
+    for (file, lines) in [
+        (
+            roots.get(Agent::Claude).join("slug/s1.jsonl"),
+            vec![claude(10), claude(30)],
+        ),
+        (
+            roots.get(Agent::Copilot).join("cop1/events.jsonl"),
+            vec![
+                copilot(20, "claude-test", Some(3600)),
+                copilot(21, "claude-test", Some(300)),
+                copilot(22, "claude-test", None),
+                copilot(23, "gpt-test", Some(3600)),
+            ],
+        ),
+    ] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, lines.join("\n")).unwrap();
+    }
+    let target: Run = serde_json::from_value(json!({
+        "id": RUN, "title": "t", "gates": [], "project": "/p", "stage": "build", "status": "running",
+        "timeline": [{"at": T0, "stage": "build", "rework": null, "ticket": null}],
+        "finished_at": T0 + 100_000, "sessions": ["s1", "cop1"],
+    }))
+    .unwrap();
+    let window = RunWindow::new(&target, std::slice::from_ref(&target), T0);
+    let read = read_sessions(
+        &roots,
+        &window,
+        Instant::now() + Duration::from_secs(30),
+        ReadLimits::default(),
+    );
+    let mut writes: Vec<_> = read
+        .sessions
+        .iter()
+        .flat_map(|session| &session.responses)
+        .map(|r| (r.ts - T0, r.tokens.cache_write, r.tokens.cache_write_1h))
+        .collect();
+    writes.sort_unstable();
+    assert_eq!(
+        writes,
+        [
+            (10_000, Some(35), Some(30)),
+            (20_000, Some(40), Some(40)),
+            (21_000, Some(40), None),
+            (22_000, Some(40), None),
+            (23_000, Some(40), None),
+        ]
+    );
 }
 
 #[test]
@@ -316,19 +386,28 @@ fn a_codex_subagent_rollout_driving_the_run_is_not_subagent_usage_but_one_readin
             json!({"type": "turn_context", "timestamp": iso(0), "payload": {"model": "gpt-test", "turn_id": "turn-1"}}).to_string(),
         ];
         if let Some(command) = with_command {
-            lines.push(json!({"type": "response_item", "timestamp": iso(at - 1), "payload": {"type": "custom_tool_call",
-                "name": "exec", "call_id": "c1", "input": format!("tools.exec_command({{cmd: \"{command}\"}})")}}).to_string());
+            lines.push(command);
         }
         lines.push(json!({"type": "token_usage_record", "timestamp": iso(at), "payload": {"response_id": format!("r-{id}"),
             "turn_id": "turn-1", "usage": {"input_tokens": 10, "cached_input_tokens": 0, "output_tokens": 5}}}).to_string());
         lines
     };
-    for (command, coordinator) in [(command(), true), (read_command(), false)] {
+    let snippet = |command: String| {
+        json!({"type": "response_item", "timestamp": iso(9), "payload": {"type": "custom_tool_call",
+            "name": "exec", "call_id": "c1", "input": format!("tools.exec_command({{cmd: \"{command}\"}})")}})
+        .to_string()
+    };
+    let advance = format!("jidoka run advance {RUN}");
+    for (call, coordinator) in [
+        (snippet(command()), true),
+        (snippet(read_command()), false),
+        (codex_call(json!({"cmd": advance})), true),
+    ] {
         let (claims, subagent) = read_recorded(
             &[
                 (
                     "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-sub-a.jsonl",
-                    rollout("sub-a", 10, Some(command)),
+                    rollout("sub-a", 10, Some(call)),
                 ),
                 (
                     "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-sub-b.jsonl",
@@ -437,6 +516,122 @@ fn a_recorded_absolute_agent_home_wins_and_relative_or_unknown_ones_are_ignored(
     );
 }
 
+const ROLLOUT: &str = "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-cdx1.jsonl";
+
+fn zstd(lines: &[String]) -> Vec<u8> {
+    let text = lines.join("\n") + "\n";
+    compress_to_vec(text.as_bytes(), CompressionLevel::Fastest)
+}
+
+/// A small frame that decompresses to `len` spaces: RLE blocks of at most 128 KiB.
+fn zstd_of_spaces(len: usize) -> Vec<u8> {
+    const BLOCK: usize = 128 * 1024;
+    // Magic number, a descriptor without size or checksum, and a 128 KiB window.
+    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38];
+    let mut left = len;
+    while left > 0 {
+        let size = left.min(BLOCK);
+        left -= size;
+        let header = (size << 3) | (1 << 1) | usize::from(left == 0);
+        frame.extend_from_slice(&header.to_le_bytes()[..3]);
+        frame.push(b' ');
+    }
+    frame
+}
+
+/// Everything read from a Codex home holding these files, with `recorded` as the run's sessions.
+fn read_codex_files(files: &[(String, Vec<u8>)], recorded: &[&str]) -> ReadResult {
+    let home = tempfile::tempdir().unwrap();
+    for (file, content) in files {
+        let path = home.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    let roots = Roots::from_homes(|agent| home.path().join(agent.name()));
+    let target: Run = serde_json::from_value(json!({
+        "id": RUN, "title": "t", "gates": [], "project": "/p", "stage": "build", "status": "running",
+        "timeline": [{"at": T0, "stage": "build", "rework": null, "ticket": null}],
+        "finished_at": T0 + 100_000, "sessions": recorded,
+    }))
+    .unwrap();
+    let window = RunWindow::new(&target, std::slice::from_ref(&target), T0);
+    read_sessions(
+        &roots,
+        &window,
+        Instant::now() + Duration::from_secs(30),
+        ReadLimits::default(),
+    )
+}
+
+#[test]
+fn a_compressed_codex_rollout_reads_like_the_plain_one_and_the_plain_one_wins() {
+    let mut lines = codex_log();
+    lines.push(
+        json!({"type": "response_item", "timestamp": iso(25), "payload": {"type": "function_call",
+            "call_id": "c2", "arguments": "{\"cmd\":\"cat skills/rust/SKILL.md\"}"}})
+        .to_string(),
+    );
+    lines.push(json!({"type": "compacted", "timestamp": iso(30), "payload": {}}).to_string());
+    let plain = (ROLLOUT.to_string(), (lines.join("\n") + "\n").into_bytes());
+    let compressed = (format!("{ROLLOUT}.zst"), zstd(&lines));
+    // A stale twin with less in it: reading it instead of the plain file would show.
+    let older = (format!("{ROLLOUT}.zst"), zstd(&lines[..4]));
+    let sessions = |files: &[(String, Vec<u8>)]| {
+        let read = read_codex_files(files, &[]);
+        assert!(read.notes.is_empty(), "{:?}", read.notes);
+        format!("{:?}", read.sessions)
+    };
+
+    let expected = sessions(std::slice::from_ref(&plain));
+    assert!(expected.contains("rust") && expected.contains("Compaction"));
+    assert_eq!(sessions(&[compressed]), expected);
+    assert_eq!(sessions(&[plain, older]), expected);
+}
+
+#[test]
+fn an_unusable_compressed_rollout_is_noted_for_the_session_its_name_records() {
+    let whole = zstd(&codex_log());
+    let mut followed = whole.clone();
+    followed.extend_from_slice(b"more");
+    let over_limit = usize::try_from(MAX_FILE_BYTES).unwrap() + 1;
+    // A complete, empty frame declaring a 128 MiB window: only the window makes it unusable.
+    let wide_window = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x88, 0x01, 0x00, 0x00];
+    let name = |id: &str| format!("{}.zst", ROLLOUT.replace("cdx1", id));
+    let read = read_codex_files(
+        &[
+            (name("cdx1"), whole.clone()),
+            (name("cut"), whole[..whole.len() - 1].to_vec()),
+            (name("followed"), followed),
+            (name("huge"), zstd_of_spaces(over_limit)),
+            (name("limit"), zstd_of_spaces(over_limit - 1)),
+            (name("window"), wide_window),
+        ],
+        &["cut", "followed", "huge", "limit", "window"],
+    );
+
+    let ids: Vec<&str> = read.sessions.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["cdx1"]);
+    let notes: Vec<(&str, &str)> = read
+        .notes
+        .iter()
+        .map(|n| (n.session.as_deref().unwrap_or_default(), n.text.as_str()))
+        .collect();
+    assert_eq!(notes.len(), 4, "{notes:?}");
+    for (session, expected) in [
+        ("cut", "could not be read"),
+        ("followed", "could not be read"),
+        ("huge", "larger than 64 MiB"),
+        ("window", "window_size is too big"),
+    ] {
+        assert!(
+            notes
+                .iter()
+                .any(|(s, t)| *s == session && t.contains(expected)),
+            "{session}: {notes:?}"
+        );
+    }
+}
+
 #[test]
 fn every_agent_has_exactly_one_log_reader() {
     for agent in Agent::ALL {
@@ -445,5 +640,190 @@ fn every_agent_has_exactly_one_log_reader() {
             .filter(|reader| reader.agent() == agent)
             .count();
         assert_eq!(readers, 1, "{} needs exactly one log reader", agent.name());
+    }
+}
+
+#[test]
+fn powershell_calls_claim_and_attribute_like_bash_calls() {
+    let claude = |sidechain: bool, command: &str| {
+        json!({"type": "assistant", "timestamp": iso(10), "requestId": "req-1", "isSidechain": sidechain,
+            "message": {"id": "m1", "model": "claude-test", "role": "assistant",
+                "content": [{"type": "tool_use", "id": "t1", "name": "PowerShell", "input": {"command": command}}],
+                "usage": {"input_tokens": 10, "output_tokens": 5}}})
+        .to_string()
+    };
+    let call = format!("$id = '{RUN}'; & \"C:\\Program Files\\jidoka\\jidoka.exe\" run update $id");
+    let claimed = HashSet::from([RUN.to_string()]);
+
+    let (claims, _) = read_recorded(
+        &[("claude/projects/slug/s1.jsonl", vec![claude(false, &call)])],
+        "s1",
+    );
+    assert_eq!(claims, claimed);
+    let (claims, subagent) = read_recorded(
+        &[
+            ("claude/projects/slug/s1.jsonl", Vec::new()),
+            (
+                "claude/projects/slug/s1/subagents/agent-a.jsonl",
+                vec![claude(true, &call)],
+            ),
+        ],
+        "s1",
+    );
+    assert_eq!(subagent, [false], "a driving subagent is the coordinator");
+    assert!(claims.is_empty());
+
+    let copilot = json!({"type": "assistant.message", "timestamp": iso(1), "data": {"apiCallId": "c1", "content": "",
+        "toolRequests": [{"toolCallId": "t1", "name": "powershell", "arguments": {"command": call}}]}})
+    .to_string();
+    assert_eq!(
+        copilot::copilot_claims(&copilot, &HashSet::from([RUN])),
+        claimed
+    );
+}
+
+// Rollout lines for the shell tests.
+
+fn codex_world(environments: serde_json::Value) -> String {
+    json!({"type": "world_state", "payload": {"state": {"environments": {"environments": environments}}}})
+        .to_string()
+}
+
+fn codex_session(shell: &str) -> String {
+    codex_world(json!({"local": {"shell": shell}}))
+}
+
+fn codex_message(role: &str, text: &str) -> String {
+    json!({"type": "response_item", "payload": {"type": "message", "role": role,
+        "content": [{"type": "input_text", "text": text}]}})
+    .to_string()
+}
+
+fn codex_environment(shell: &str) -> String {
+    let text = format!("<environment_context>\n  <shell>{shell}</shell>\n</environment_context>");
+    codex_message("user", &text)
+}
+
+fn codex_snippet(input: String) -> String {
+    json!({"type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec",
+        "call_id": "c1", "input": input}})
+    .to_string()
+}
+
+fn codex_call(arguments: serde_json::Value) -> String {
+    json!({"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+        "call_id": "c1", "arguments": arguments.to_string()}})
+    .to_string()
+}
+
+fn codex_local_shell(argv: &[&str]) -> String {
+    json!({"type": "response_item", "payload": {"type": "local_shell_call", "call_id": "c1",
+        "action": {"type": "exec", "command": argv}}})
+    .to_string()
+}
+
+fn codex_execution(program: &str, script: &str) -> String {
+    json!({"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "CommandExecution",
+        "command": [program, "-NoProfile", "-Command", script]}}})
+    .to_string()
+}
+
+#[test]
+fn codex_commands_claim_when_read_with_the_shell_the_log_names() {
+    // PowerShell only: a Bash reading claims nothing with either form.
+    let variable = format!("$id = '{RUN}'; jidoka run update $id");
+    let quoted = format!("& 'C:\\Program Files\\jidoka\\jidoka.exe' run update {RUN}");
+    let prefixed = format!(
+        "try {{ [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 }} catch {{}}\n{variable}"
+    );
+    let literal = |text: &str| serde_json::to_string(text).unwrap();
+    let update = format!("jidoka run update {RUN}");
+    let call = || {
+        codex_snippet(format!(
+            "tools.exec_command({{cmd: {}}})",
+            literal(&variable)
+        ))
+    };
+    let shell_first = |shell: &str| {
+        codex_snippet(format!(
+            "tools.exec_command({{shell: {}, cmd: {}}})",
+            literal(shell),
+            literal(&variable)
+        ))
+    };
+    let shell_last = |shell: &str| {
+        codex_snippet(format!(
+            "tools.exec_command({{cmd: {}, shell: {}}})",
+            literal(&variable),
+            literal(shell)
+        ))
+    };
+    let pwsh = r"C:\Program Files\PowerShell\7\pwsh.exe";
+    let windows = r"C:\Windows\System32\WindowsPowerShell\v1.0\PowerShell.EXE";
+
+    let claiming = [
+        vec![codex_session("powershell"), call()],
+        vec![
+            codex_environment("powershell"),
+            codex_snippet(format!("tools.exec_command({{cmd: {}}})", literal(&quoted))),
+        ],
+        vec![
+            codex_session("powershell"),
+            codex_call(json!({"cmd": quoted})),
+        ],
+        vec![codex_execution(pwsh, &prefixed)],
+        vec![codex_execution(windows, &prefixed)],
+        vec![codex_call(json!({"command": [pwsh, "-Command", variable]}))],
+        vec![codex_session("bash"), shell_first("pwsh")],
+        vec![codex_session("bash"), shell_last(windows)],
+        vec![codex_call(json!({"cmd": variable, "shell": "pwsh"}))],
+        vec![codex_call(
+            json!({"command": ["bash", "-lc", format!("jidoka run update {RUN}")]}),
+        )],
+        vec![codex_call(
+            json!({"command": ["cmd.exe", "/C", format!("jidoka run update {RUN}")]}),
+        )],
+        vec![codex_local_shell(&["bash", "-ic", &update])],
+        vec![codex_local_shell(&["dash", "-c", &update])],
+        vec![
+            codex_session("powershell"),
+            codex_world(json!({"local": {"cwd": "/p"}})),
+            json!({"type": "world_state", "payload": {"state": {}}}).to_string(),
+            call(),
+        ],
+    ];
+    let not_claiming = [
+        vec![call()],
+        vec![codex_call(json!({"cmd": quoted}))],
+        vec![codex_session("bash"), call()],
+        vec![codex_environment("cmd"), call()],
+        vec![codex_session("powershell"), codex_session("bash"), call()],
+        vec![
+            codex_world(json!({"a": {"shell": "powershell"}, "b": {"shell": "bash"}})),
+            call(),
+        ],
+        vec![codex_session("powershell"), shell_first("/bin/bash")],
+        vec![codex_session("powershell"), shell_last("bash")],
+        vec![
+            codex_session("powershell"),
+            codex_call(json!({"cmd": variable, "shell": "bash"})),
+        ],
+        vec![codex_session("powershell"), codex_execution("/bin/bash", &variable)],
+        vec![
+            codex_message("user", "what is <shell>powershell</shell>?"),
+            json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c0",
+                "output": "<environment_context><shell>powershell</shell></environment_context>"}})
+            .to_string(),
+            call(),
+        ],
+    ];
+    let ids = HashSet::from([RUN]);
+    for (lines, claims) in claiming
+        .iter()
+        .map(|lines| (lines, true))
+        .chain(not_claiming.iter().map(|lines| (lines, false)))
+    {
+        let log = lines.join("\n");
+        assert_eq!(!codex::codex_claims(&log, &ids).is_empty(), claims, "{log}");
     }
 }

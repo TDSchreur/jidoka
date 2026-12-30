@@ -219,7 +219,12 @@ fn a_scan_cut_short_by_its_limit_says_so_and_finds_no_session() {
 
     let scan = scan_limited(&target, runs, home.path(), limits);
     assert!(scan.read.truncated);
-    assert_eq!(scan.missing(), Some(Missing::Unclaimed));
+    assert_eq!(
+        scan.missing(),
+        Some(Missing::CutShort(
+            "reading the session logs stopped at its limit on their number and size"
+        ))
+    );
 }
 
 #[test]

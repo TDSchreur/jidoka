@@ -103,6 +103,7 @@ fn token_rows(target: &Run, attribution: &Attribution) -> (Vec<UsageRow>, Tokens
                 rework,
                 tokens: Tokens::default(),
                 subagents: Tokens::default(),
+                carried_over: Tokens::default(),
                 long_context: Tokens::default(),
                 efforts: BTreeSet::new(),
             });
@@ -114,6 +115,9 @@ fn token_rows(target: &Run, attribution: &Attribution) -> (Vec<UsageRow>, Tokens
         row.tokens.add(&entry.tokens);
         if entry.subagent {
             row.subagents.add(&entry.tokens);
+            if mark_at(target, entry.work_start).is_some_and(|start| start.stage != mark.stage) {
+                row.carried_over.add(&entry.tokens);
+            }
         }
         let request_input = [
             entry.tokens.input,
@@ -167,10 +171,7 @@ pub(crate) fn collect(
     if let Some(missing) = scan.missing() {
         let reason = match missing {
             Missing::NoLogs => session_attribution::NO_LOGS.to_string(),
-            _ if read.timed_out => "reading the session logs took too long".to_string(),
-            _ if read.truncated => {
-                "reading the session logs stopped at its limit on their number and size".to_string()
-            }
+            Missing::CutShort(reason) => reason.to_string(),
             Missing::RecordedNotFound(note) => note,
             Missing::Unclaimed => "no session log names this run and none was recorded for it; its agent may not write logs this tool reads, or its session id was never recorded".to_string(),
         };
@@ -241,7 +242,15 @@ pub(crate) fn collect(
                 _ => None,
             }
         })
-        .max_by_key(|(pause, requested)| (*requested, pause.at));
+        .max_by_key(|(pause, requested)| (*requested, pause.at))
+        // A usage limit hit after a finish, in any session, is the newer fact. A resumed limit counts
+        // too, or the old finish would block the run again once the limited session goes on.
+        .filter(|(finish, requested)| {
+            *requested
+                || !pauses
+                    .iter()
+                    .any(|pause| pause.kind == PauseKind::UsageLimit && pause.at > finish.at)
+        });
     let (attention, attention_requested) = match attention {
         Some((pause, requested)) => (Some(pause), requested),
         None => (None, false),

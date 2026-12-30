@@ -463,7 +463,8 @@ mod tests {
     }
     /// Names that belong to this repository, not to the projects the skills are installed in.
     /// Concrete commands and branches go in AGENTS.md, README or .github/instructions instead.
-    const PROJECT_SPECIFIC: [&str; 3] = ["verify.sh", "TDSchreur/jidoka", "for this project"];
+    /// Terms must be lowercase: the text is lowercased before the search.
+    const PROJECT_SPECIFIC: [&str; 3] = ["verify.sh", "tdschreur/jidoka", "for this project"];
     /// The one skill that files issues in this repository and so names it.
     const REPORTS_TO_THIS_REPOSITORY: &str = "jidoka-run-report";
     /// Workflow skills must also not assume this repository's branch name.
@@ -706,7 +707,7 @@ mod tests {
             let lowercase = text.to_lowercase();
             for term in PROJECT_SPECIFIC {
                 // The run report skill files issues in this repository, so it must name it.
-                if skill == REPORTS_TO_THIS_REPOSITORY && term == "TDSchreur/jidoka" {
+                if skill == REPORTS_TO_THIS_REPOSITORY && term == "tdschreur/jidoka" {
                     continue;
                 }
                 if lowercase.contains(term) {
@@ -815,10 +816,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::cognitive_complexity,
-        reason = "one scenario checks install, replacement, stale removal and user skills"
-    )]
     fn installs_bundled_skills_and_replaces_existing_ones() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
@@ -849,66 +846,68 @@ mod tests {
             fs::read_to_string(root.join("my-skill/SKILL.md")).unwrap(),
             "user skill"
         );
-        assert!(
-            root.join("jidoka-security-review/references/language-patterns.md")
-                .is_file()
-        );
-        assert!(root.join("jidoka-security-review/LICENSE").is_file());
-        assert!(root.join("jidoka-setup/SKILL.md").is_file());
-        assert!(root.join("jidoka-setup/issue-tracker-github.md").is_file());
-        assert!(
-            root.join("jidoka-setup/issue-tracker-azure-boards.md")
-                .is_file()
-        );
-        assert!(root.join("jidoka-setup/LICENSE").is_file());
-        assert!(root.join("jidoka-to-spec/SKILL.md").is_file());
-        assert!(root.join("jidoka-full/SKILL.md").is_file());
-        assert!(!root.join("jidoka-full/LICENSE").exists());
-        assert!(root.join("jidoka-fast/SKILL.md").is_file());
-        assert!(root.join("jidoka-implement-fast/SKILL.md").is_file());
-        assert!(root.join("jidoka-tdd/mocking.md").is_file());
-        assert!(!root.join("jidoka-fast/LICENSE").exists());
-        assert!(root.join("jidoka-balanced/SKILL.md").is_file());
-        assert!(root.join("jidoka-implement-balanced/SKILL.md").is_file());
-        assert!(!root.join("jidoka-balanced/LICENSE").exists());
-        assert!(root.join("jidoka-procedures/SKILL.md").is_file());
-        assert!(
-            root.join("jidoka-procedures/chunks/model-routing.md")
-                .is_file()
-        );
-        assert!(
-            root.join("jidoka-procedures/chunks/pull-request-and-ci.md")
-                .is_file()
-        );
-        assert!(!root.join("jidoka-procedures/LICENSE").exists());
-        assert!(!root.join("jidoka-implement-balanced/LICENSE").exists());
-        assert!(!root.join("jidoka-implement-fast/LICENSE").exists());
-        assert!(root.join("jidoka-triage/AGENT-BRIEF.md").is_file());
-        assert!(root.join("jidoka-triage/LICENSE").is_file());
-        assert!(root.join("jidoka-run-report/SKILL.md").is_file());
-        assert!(!root.join("jidoka-run-report/LICENSE").exists());
-        assert!(
-            root.join("jidoka-awesome-copilot/references/target-layout.md")
-                .is_file()
-        );
-        assert!(!root.join("jidoka-awesome-copilot/LICENSE").exists());
-        assert!(!root.join("jidoka-setup-knowledge-repo/LICENSE").exists());
-        assert!(!root.join("jidoka-cross-repo-change/LICENSE").exists());
-        assert!(root.join("jidoka-work-through-plan/SKILL.md").is_file());
-        assert!(!root.join("jidoka-work-through-plan/LICENSE").exists());
-        assert!(root.join("jidoka-pr-watch/SKILL.md").is_file());
-        assert!(
-            root.join("jidoka-pr-watch/references/azure-devops.md")
-                .is_file()
-        );
-        assert!(!root.join("jidoka-pr-watch/LICENSE").exists());
-        assert!(root.join("jidoka-pr-review/SKILL.md").is_file());
-        assert!(root.join("jidoka-pr-review/references/github.md").is_file());
-        assert!(
-            root.join("jidoka-pr-review/references/azure-devops.md")
-                .is_file()
-        );
-        assert!(!root.join("jidoka-pr-review/LICENSE").exists());
+        for name in &installed {
+            let path = format!("{name}/agents/openai.yaml");
+            let metadata = fs::read_to_string(root.join(&path))
+                .unwrap_or_else(|error| panic!("missing installed metadata {path}: {error}"));
+            assert!(
+                metadata.contains("display_name:"),
+                "missing display name: {path}"
+            );
+            assert!(
+                metadata.contains("short_description:"),
+                "missing description: {path}"
+            );
+        }
+        for path in [
+            "jidoka-security-review/references/language-patterns.md",
+            "jidoka-security-review/LICENSE",
+            "jidoka-setup/SKILL.md",
+            "jidoka-setup/issue-tracker-github.md",
+            "jidoka-setup/issue-tracker-azure-boards.md",
+            "jidoka-setup/LICENSE",
+            "jidoka-to-spec/SKILL.md",
+            "jidoka-full/SKILL.md",
+            "jidoka-fast/SKILL.md",
+            "jidoka-implement-fast/SKILL.md",
+            "jidoka-tdd/mocking.md",
+            "jidoka-balanced/SKILL.md",
+            "jidoka-implement-balanced/SKILL.md",
+            "jidoka-procedures/SKILL.md",
+            "jidoka-procedures/chunks/model-routing.md",
+            "jidoka-procedures/chunks/pull-request-and-ci.md",
+            "jidoka-triage/AGENT-BRIEF.md",
+            "jidoka-triage/LICENSE",
+            "jidoka-run-report/SKILL.md",
+            "jidoka-retro/SKILL.md",
+            "jidoka-retro/LICENSE",
+            "jidoka-awesome-copilot/references/target-layout.md",
+            "jidoka-work-through-plan/SKILL.md",
+            "jidoka-pr-watch/SKILL.md",
+            "jidoka-pr-watch/references/azure-devops.md",
+            "jidoka-pr-review/SKILL.md",
+            "jidoka-pr-review/references/github.md",
+            "jidoka-pr-review/references/azure-devops.md",
+        ] {
+            assert!(root.join(path).is_file(), "missing bundled file: {path}");
+        }
+        for path in [
+            "jidoka-full/LICENSE",
+            "jidoka-fast/LICENSE",
+            "jidoka-balanced/LICENSE",
+            "jidoka-procedures/LICENSE",
+            "jidoka-implement-balanced/LICENSE",
+            "jidoka-implement-fast/LICENSE",
+            "jidoka-run-report/LICENSE",
+            "jidoka-awesome-copilot/LICENSE",
+            "jidoka-setup-knowledge-repo/LICENSE",
+            "jidoka-cross-repo-change/LICENSE",
+            "jidoka-work-through-plan/LICENSE",
+            "jidoka-pr-watch/LICENSE",
+            "jidoka-pr-review/LICENSE",
+        ] {
+            assert!(!root.join(path).exists(), "unexpected file: {path}");
+        }
         install_to(root).unwrap();
         let leftovers: Vec<_> = fs::read_dir(root)
             .unwrap()

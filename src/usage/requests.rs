@@ -56,6 +56,9 @@ pub(crate) struct RunRequests {
     pub(crate) several_categories: u64,
     pub(crate) sessions: Vec<String>,
     pub(crate) notes: Vec<String>,
+    /// Why no session of the run was found, for pooling; the notes say it to the user.
+    #[serde(skip)]
+    pub(crate) missing: Option<Missing>,
 }
 
 impl Counts {
@@ -123,6 +126,7 @@ pub(crate) fn analyze(
     roots: &Roots,
     now: u64,
     deadline: Instant,
+    limits: ReadLimits,
 ) -> RunRequests {
     let mut result = RunRequests {
         run: target.id.clone(),
@@ -136,9 +140,9 @@ pub(crate) fn analyze(
         several_categories: 0,
         sessions: Vec::new(),
         notes: Vec::new(),
+        missing: None,
     };
-    let scan = match session_attribution::scan(target, runs, roots, deadline, ReadLimits::default())
-    {
+    let scan = match session_attribution::scan(target, runs, roots, deadline, limits) {
         Ok(scan) => scan,
         Err(reason) => {
             result.notes.push(reason.to_string());
@@ -160,14 +164,18 @@ pub(crate) fn analyze(
         );
     }
     if let Some(missing) = scan.missing() {
-        result.notes.push(match missing {
-            Missing::RecordedNotFound(note) => note,
-            Missing::NoLogs => session_attribution::NO_LOGS.to_string(),
-            Missing::Unclaimed => {
+        let note = match &missing {
+            // The note on the cut-short reading above already says it.
+            Missing::CutShort(_) => None,
+            Missing::RecordedNotFound(note) => Some(note.clone()),
+            Missing::NoLogs => Some(session_attribution::NO_LOGS.to_string()),
+            Missing::Unclaimed => Some(
                 "no session log executed a jidoka run update for this run and none was recorded for it"
-                    .to_string()
-            }
-        });
+                    .to_string(),
+            ),
+        };
+        result.notes.extend(note);
+        result.missing = Some(missing);
         return result;
     }
     let attribution = scan.attribute(now, Some(WORKSPACE_LEAD_IN));
@@ -271,7 +279,7 @@ fn plural(count: u64) -> &'static str {
     if count == 1 { "request" } else { "requests" }
 }
 
-const EXPLANATION: &str = "A model request is one response of the model, counted once. Each has one category from its Bash commands. Tokens are separate columns; n/a means the log did not report it, and it is never zero. Tool output is the bytes of text the tool calls returned.";
+const EXPLANATION: &str = "A model request is one response of the model, counted once. Each has one category from its shell commands. Tokens are separate columns; n/a means the log did not report it, and it is never zero. Tool output is the bytes of text the tool calls returned.";
 
 pub(crate) fn render_run(result: &RunRequests) -> String {
     let mut out = format!(
@@ -366,6 +374,7 @@ impl crate::cli::Command for RequestsCommand {
             &roots,
             crate::run::updated_now()?,
             Instant::now() + RUN_REQUESTS_DEADLINE,
+            ReadLimits::default(),
         ))
     }
 

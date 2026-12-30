@@ -1,6 +1,6 @@
 //! Readers for the session logs of Claude Code, Codex and Copilot, for Token usage and for the request
 //! analysis alike. A response keeps only its model, reasoning effort (Claude Code and Codex record it), token
-//! counts, timestamp and the Bash commands of its tool calls, which the request analysis classifies and
+//! counts, timestamp and the shell commands of its tool calls, which the request analysis classifies and
 //! drops; a session keeps the names and times of the skills the agent used and which run ids its executed
 //! Jidoka commands name (the Session claim in the glossary). No conversation text, prompt, tool output or
 //! credential leaves this module. Claude Code logs also give the moments of pause markers (usage limit,
@@ -20,20 +20,26 @@ use crate::{
     timestamps,
     usage::{
         pauses::PauseKind,
-        shell_commands::{MAX_COMMAND_BYTES, Variables, named_runs, run_claims, truncate},
+        shell_commands::{
+            MAX_COMMAND_BYTES, Shell, ShellCommand, Variables, named_runs, run_claims,
+        },
         token_usage::Tokens,
     },
 };
+use ruzstd::decoding::StreamingDecoder;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     time::{Instant, UNIX_EPOCH},
 };
 
-/// The largest log read: real session logs are a few megabytes, so a bigger one is skipped.
+/// The largest log read, measured decompressed.
+///
+/// Real session logs are a few megabytes, so a bigger one is skipped.
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// A day. Codex keeps its rollouts in one folder per day, and a run may start late in the previous one.
 pub(crate) const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -200,6 +206,20 @@ pub(crate) fn timestamp(value: Option<&Value>) -> Option<u64> {
     timestamps::parse(value?.as_str()?)
 }
 
+/// Whether a Codex `task_complete` payload says its turn ended at the account's usage limit.
+pub(crate) fn codex_hit_usage_limit(payload: &Value) -> bool {
+    payload["error"]["codex_error_info"] == "usage_limit_exceeded"
+}
+
+/// Whether a Copilot record is a `session.error` for a quota or rate limit.
+pub(crate) fn copilot_hit_usage_limit(record: &Value) -> bool {
+    record["type"] == "session.error"
+        && matches!(
+            record["data"]["errorType"].as_str(),
+            Some("quota" | "rate_limit")
+        )
+}
+
 pub(crate) fn modified_ms(path: &Path) -> Option<u64> {
     let modified = fs::symlink_metadata(path).ok()?.modified().ok()?;
     u64::try_from(modified.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
@@ -212,7 +232,9 @@ pub(crate) enum LogFile {
     TooBig,
 }
 
-/// The text of a regular log file; a link or special file is not followed.
+/// The text of a regular log file, decompressed when its name ends in `.zst`.
+///
+/// A link or special file is not followed.
 pub(crate) fn read_text(path: &Path) -> io::Result<LogFile> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() {
@@ -221,9 +243,45 @@ pub(crate) fn read_text(path: &Path) -> io::Result<LogFile> {
     if meta.len() > MAX_FILE_BYTES {
         return Ok(LogFile::TooBig);
     }
+    let bytes = if path.extension().is_some_and(|extension| extension == "zst") {
+        read_zstd(path)?
+    } else {
+        fs::read(path)?
+    };
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Ok(LogFile::TooBig);
+    }
     Ok(LogFile::Content(
-        String::from_utf8_lossy(&fs::read(path)?).into_owned(),
+        String::from_utf8_lossy(&bytes).into_owned(),
     ))
+}
+
+/// The content of a zstd log, decompressed in memory and cut off one byte past [`MAX_FILE_BYTES`].
+///
+/// # Errors
+///
+/// When the file cannot be read, or is not exactly one complete zstd frame.
+fn read_zstd(path: &Path) -> io::Result<Vec<u8>> {
+    let damaged = |error: &dyn std::fmt::Display| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the zstd data is damaged or incomplete: {error}"),
+        )
+    };
+    // The decoder buffers a whole window before any output, so the window needs the same limit.
+    let mut decoder =
+        StreamingDecoder::new_with_max_window_size(fs::File::open(path)?, MAX_FILE_BYTES)
+            .map_err(|error| damaged(&error))?;
+    let mut bytes = Vec::new();
+    (&mut decoder)
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| damaged(&error))?;
+    // The decoder stops after one frame, so anything left would be silently missing from the log.
+    if bytes.len() as u64 <= MAX_FILE_BYTES && decoder.get_mut().read(&mut [0])? != 0 {
+        return Err(damaged(&"data follows the first frame"));
+    }
+    Ok(bytes)
 }
 
 fn sorted_dir(path: &Path) -> Vec<fs::DirEntry> {
@@ -257,8 +315,15 @@ pub(crate) fn merge_largest(into: &mut Tokens, other: &Tokens) {
     into.input = max(into.input, other.input);
     into.cache_read = max(into.cache_read, other.cache_read);
     into.cache_write = max(into.cache_write, other.cache_write);
+    into.cache_write_1h = max(into.cache_write_1h, other.cache_write_1h);
     into.output = max(into.output, other.output);
     into.reasoning = max(into.reasoning, other.reasoning);
+}
+
+/// Merges a repeat of a response into the one already held: the largest counts and the earliest work start.
+pub(crate) fn merge_repeat(into: &mut Response, repeat: &Response) {
+    merge_largest(&mut into.tokens, &repeat.tokens);
+    into.work_start = into.work_start.min(repeat.work_start);
 }
 
 /// The pause markers, moments of activity, attention signals and skills one session's logs gave: all but the
@@ -352,10 +417,12 @@ pub(crate) struct Response {
     pub(crate) tokens: Tokens,
     /// Whether a subagent made the call.
     pub(crate) subagent: bool,
-    /// The Bash commands of its tool calls, for the request analysis to classify. Nothing else of a tool
+    /// The time of the first response of the piece of work this one belongs to, such as one subagent task.
+    pub(crate) work_start: u64,
+    /// The shell commands of its tool calls, for the request analysis to classify. Nothing else of a tool
     /// call is kept.
-    pub(crate) commands: Vec<String>,
-    /// It called a tool that is not Bash.
+    pub(crate) commands: Vec<ShellCommand>,
+    /// It called a tool that is not a shell.
     pub(crate) other_tool: bool,
     pub(crate) any_tool: bool,
     /// Whether the log says which tool calls it made. A Copilot usage record whose message is missing does not.

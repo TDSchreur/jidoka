@@ -696,3 +696,28 @@ fn groups_stored_before_dependencies_still_load() {
     let groups = GroupStore::open(&runs_path).unwrap().list().unwrap();
     assert!(groups[0].milestones.is_empty() && groups[0].dependencies.is_empty());
 }
+
+#[test]
+fn a_spec_may_link_one_comment_but_evidence_may_not() {
+    let fx = fixture();
+    let link = "https://dev.azure.com/org/project/_workitems/edit/12#345";
+    let new = |spec: &str| NewGroup {
+        title: "t".into(),
+        spec: spec.into(),
+        runs: vec![],
+    };
+    let group = fx.groups.create(&fx.runs, new(link)).unwrap();
+    assert_eq!(fx.stored()[0].spec, link);
+    let refused = fx
+        .groups
+        .create(&fx.runs, new("https://example.com/spec#token=abc"));
+    assert!(matches!(refused, Err(GroupError::Invalid(m)) if m.contains("#issuecomment-<number>")));
+    let milestone = fx
+        .groups
+        .add_milestone(&fx.runs, &group.id, "published")
+        .unwrap();
+    let evidence = fx
+        .groups
+        .confirm(&fx.runs, &group.id, &milestone, Some(link), 42);
+    assert!(matches!(evidence, Err(GroupError::Invalid(_))));
+}

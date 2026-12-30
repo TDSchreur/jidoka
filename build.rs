@@ -115,6 +115,7 @@ fn main() {
         "jidoka-compat-review",
         "jidoka-pr",
         "jidoka-run-report",
+        "jidoka-retro",
         "jidoka-setup",
         "jidoka-awesome-copilot",
         "jidoka-setup-knowledge-repo",

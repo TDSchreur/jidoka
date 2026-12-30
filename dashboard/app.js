@@ -933,7 +933,7 @@ function Detail({ run, runs, now, onClose, onDelete, onSynced, onOpenRun, group 
         <${CompletionLabel} run=${run} />
         <${PrLink} run=${run} />
         <${CheckPrButton} run=${run} onSynced=${onSynced} />
-        ${spec ? html`<span class="status-item"><a href=${spec.href} target="_blank" rel="noopener noreferrer">Spec ${shortRef(spec)}</a></span>` : null}
+        ${spec ? html`<span class="status-item"><a href=${spec.href} title=${spec.href} target="_blank" rel="noopener noreferrer">Spec ${shortRef(spec)}</a></span>` : null}
         ${localSpec ? html`<span class="status-item">Spec ${isReadable(localSpec) ? html`<${ReaderLink} run=${run} reference=${localSpec}>View</${ReaderLink}>` : localSpec}</span>` : null}
         ${rework !== null ? html`<span class="status-item">Rework${' '}${reworkLabel(rework)}</span>` : null}
         ${ts !== null ? html`<span class="status-item status-updated">Updated${' '}<${SheetTime} at=${ts} now=${now} /></span>` : null}

@@ -3,7 +3,7 @@
 //! None of these checks blocks readiness: a missing tool or sign-in is a warning.
 
 use super::{Check, Machine, git_output};
-use crate::pr::host::{Host, detect_host};
+use crate::pr::host::{ForgejoRepo, Host, detect_host};
 use crate::program::find_program;
 use std::{
     path::Path,
@@ -49,11 +49,21 @@ pub(super) fn checks(project: &Path, machine: &Machine) -> Vec<Check> {
             ),
             azure_checks(machine),
         ),
+        Host::Forgejo(repo) => (
+            Check::pass(
+                "host",
+                format!(
+                    "pull requests go to Forgejo ({}/{}/{})",
+                    repo.host, repo.owner, repo.repository
+                ),
+            ),
+            forgejo_checks(machine, &repo),
+        ),
         Host::Unknown => {
             return vec![Check::warning(
                 "host",
-                "origin is not on a host Jidoka opens pull requests on (GitHub or Azure Repos)",
-                "Open pull requests and watch CI with the host's own tooling, and record the pull request with `jidoka run update <id> --pr <url>`. For GitHub Enterprise, run `git config jidoka.prProvider github`.",
+                "origin is not on a host Jidoka opens pull requests on (GitHub, Azure Repos or Forgejo)",
+                "Open pull requests and watch CI with the host's own tooling, and record the pull request with `jidoka run update <id> --pr <url>`. For GitHub Enterprise, run `git config jidoka.prProvider github`; for a Forgejo server, `git config jidoka.prProvider forgejo`.",
             )];
         }
     };
@@ -125,6 +135,38 @@ fn azure_checks(machine: &Machine) -> Vec<Check> {
     vec![
         Check::pass("az", format!("`az` found at {}", az.display())),
         extension,
+        sign_in,
+    ]
+}
+
+/// Whether `fj` is installed and signed in to the server; its version is not checked (ADR-0055).
+fn forgejo_checks(machine: &Machine, repo: &ForgejoRepo) -> Vec<Check> {
+    let Some(fj) = find_program("fj", &machine.path) else {
+        return vec![Check::warning(
+            "fj",
+            "`fj` is not on PATH",
+            "Install forgejo-cli (https://codeberg.org/forgejo-contrib/forgejo-cli#installation) and make sure `fj` is on PATH.",
+        )];
+    };
+    let server = &repo.server;
+    // `--host=` keeps the server one value, never an option of its own.
+    let host = format!("--host={server}");
+    let sign_in = if succeeds(&fj, &[&host, "whoami"]) {
+        Check::pass(
+            "sign-in",
+            format!("`fj {host} whoami` reports a signed-in account"),
+        )
+    } else {
+        Check::warning(
+            "sign-in",
+            format!("`fj {host} whoami` reports no signed-in account"),
+            format!(
+                "Run `fj -H {server} auth login`; if fj does not support `login` for this server, create an access token under Settings → Applications on the server and run `fj -H {server} auth add-key <username>`."
+            ),
+        )
+    };
+    vec![
+        Check::pass("fj", format!("`fj` found at {}", fj.display())),
         sign_in,
     ]
 }

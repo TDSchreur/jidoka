@@ -6,7 +6,7 @@ New to this? Start with [Getting started with several repositories](multi-repo-g
 
 ## The shared spec
 
-A group needs a title and a spec. For a team, use a tracker issue or a durable web link to a document in a platform repository. The spec is the team's index of the related pull requests and milestones. Jidoka stores groups on your machine only, so the spec is how teammates follow along; a teammate who wants a local group creates one against the same spec and attaches their own runs.
+A group needs a title and a spec. For a team, use a tracker issue or a durable web link to a document in a platform repository; a link to one issue or work item comment also works ([accepted forms](runs.md#run-context)). The spec is the team's index of the related pull requests and milestones. Jidoka stores groups on your machine only, so the spec is how teammates follow along; a teammate who wants a local group creates one against the same spec and attaches their own runs.
 
 Keeping it current is people's work, not Jidoka's:
 
@@ -81,7 +81,7 @@ Group inspection and Finish only read what the dashboard server stored; they nev
 - **In the background.** While the dashboard runs, it reads each run's pull request state about once a minute until the pull request is merged. Keep `jidoka dashboard` running to see states change.
 - **On demand.** `jidoka run sync <run-id>` (and `jidoka pr wait` when a pull request is no longer open) reads the host now, and the dashboard's Check PR button does the same. Use it right after you merge, when a dependency still reads `open`.
 
-Without the host's tool signed in (`gh`, or `az` with its `azure-devops` extension) the state stays `unknown`. See [Pull requests and CI](pull-requests.md).
+Without the host's tool signed in (`gh`, `az` with its `azure-devops` extension, or `fj` on Forgejo) the state stays `unknown`. See [Pull requests and CI](pull-requests.md).
 
 ## Cleanup and detached members
 

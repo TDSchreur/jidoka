@@ -43,15 +43,15 @@ struct ClaudeLog {
 
 /// The tool calls of one Claude Code line.
 struct ToolCalls {
-    /// The Bash commands, truncated.
-    commands: Vec<String>,
+    /// The shell commands.
+    commands: Vec<ShellCommand>,
     /// The ids of the calls, to match their results.
     ids: Vec<String>,
     any_tool: bool,
     other_tool: bool,
 }
 
-/// The tool calls in a line's content blocks. When `claiming`, the run ids their Bash commands name are
+/// The tool calls in a line's content blocks. When `claiming`, the run ids their shell commands name are
 /// added to `claims`, and those they drive to `drives`.
 fn tool_calls(
     blocks: &[Value],
@@ -72,18 +72,23 @@ fn tool_calls(
         if let Some(id) = block["id"].as_str() {
             calls.ids.push(id.to_string());
         }
-        let command = (block["name"] == "Bash")
-            .then(|| block["input"]["command"].as_str())
-            .flatten();
+        let shell = match block["name"].as_str() {
+            Some("Bash") => Some(Shell::Posix),
+            Some("PowerShell") => Some(Shell::PowerShell),
+            _ => None,
+        };
+        let command = shell.and_then(|shell| {
+            let text = block["input"]["command"].as_str()?;
+            Some(ShellCommand::new(shell, text))
+        });
         match command {
             Some(command) => {
-                let command = truncate(command);
                 if claiming {
-                    let named = named_runs(command, ids, variables);
+                    let named = named_runs(&command, ids, variables);
                     claims.extend(named.claimed);
                     drives.extend(named.driven);
                 }
-                calls.commands.push(command.to_string());
+                calls.commands.push(command);
             }
             None => calls.other_tool = true,
         }
@@ -91,41 +96,56 @@ fn tool_calls(
     calls
 }
 
+/// Adds the size of each tool result to the response that made the call, which `owners` names.
+fn add_result_bytes(
+    blocks: &[Value],
+    owners: &mut HashMap<String, String>,
+    responses: &mut BTreeMap<String, Response>,
+) {
+    for block in blocks.iter().filter(|b| b["type"] == "tool_result") {
+        if let Some(key) = block["tool_use_id"]
+            .as_str()
+            .and_then(|id| owners.remove(id))
+            && let Some(response) = responses.get_mut(&key)
+        {
+            response.tool_output_bytes = Some(
+                response
+                    .tool_output_bytes
+                    .unwrap_or(0)
+                    .saturating_add(result_bytes(&block["content"])),
+            );
+        }
+    }
+}
+
 /// The responses and claims of one Claude Code log file. `input_tokens` excludes the cache; thinking tokens
 /// are inside `output_tokens`. A usage-limit message and a virtual line (a tool called from inside a script
-/// tool) carry zero usage under a made-up model: they are not responses. A virtual line's Bash command was
+/// tool) carry zero usage under a made-up model: they are not responses. A virtual line's shell command was
 /// still executed, so it can claim a run.
 fn parse_claude(text: &str, session: &str, subagent_file: bool, ids: &HashSet<&str>) -> ClaudeLog {
     let mut parsed = ClaudeLog::default();
     let mut variables = Variables::new();
+    // In a subagent transcript: the first response since the coordinator last gave the subagent work.
+    let mut work_start = None;
     // Which response made the call a result answers; each call's result counts once.
     let mut owners: HashMap<String, String> = HashMap::new();
-    for (number, line) in text
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| line.contains("\"usage\"") || line.contains("\"tool_result\""))
-    {
+    for (number, line) in text.lines().enumerate().filter(|(_, line)| {
+        line.contains("\"usage\"")
+            || line.contains("\"tool_result\"")
+            || line.contains("\"coordinator\"")
+    }) {
         let Ok(data) = serde_json::from_str::<Value>(line) else {
             parsed.skipped.malformed += 1;
             continue;
         };
+        // A prompt from the coordinator to a running or finished subagent starts new work.
+        if subagent_file && data["type"] == "user" && data["origin"]["kind"] == "coordinator" {
+            work_start = None;
+        }
         let subagent = subagent_file || data["isSidechain"].as_bool() == Some(true);
         let message = &data["message"];
         let blocks = message["content"].as_array().map_or(&[][..], Vec::as_slice);
-        for block in blocks.iter().filter(|b| b["type"] == "tool_result") {
-            if let Some(key) = block["tool_use_id"]
-                .as_str()
-                .and_then(|id| owners.remove(id))
-                && let Some(response) = parsed.responses.get_mut(&key)
-            {
-                response.tool_output_bytes = Some(
-                    response
-                        .tool_output_bytes
-                        .unwrap_or(0)
-                        .saturating_add(result_bytes(&block["content"])),
-                );
-            }
-        }
+        add_result_bytes(blocks, &mut owners, &mut parsed.responses);
         let not_a_response = data["isApiErrorMessage"].as_bool() == Some(true)
             || data["isVirtual"].as_bool() == Some(true);
         // A subagent file's own commands are collected too; `read_claude` does not add them to the session.
@@ -153,6 +173,7 @@ fn parse_claude(text: &str, session: &str, subagent_file: bool, ids: &HashSet<&s
             input: count(usage.get("input_tokens")),
             cache_read: count(usage.get("cache_read_input_tokens")),
             cache_write: count(usage.get("cache_creation_input_tokens")),
+            cache_write_1h: count(usage.pointer("/cache_creation/ephemeral_1h_input_tokens")),
             output: count(usage.get("output_tokens")),
             reasoning: count(usage.pointer("/output_tokens_details/thinking_tokens")),
         };
@@ -177,6 +198,12 @@ fn parse_claude(text: &str, session: &str, subagent_file: bool, ids: &HashSet<&s
                 effort: effort_name(&data["effort"]),
                 tokens: Tokens::default(),
                 subagent,
+                // A subagent's line in the main transcript does not say which work it belongs to.
+                work_start: if subagent_file {
+                    *work_start.get_or_insert(ts)
+                } else {
+                    ts
+                },
                 commands: Vec::new(),
                 other_tool: false,
                 any_tool: false,
@@ -323,7 +350,14 @@ fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadL
                         let own_run = !more.drives.is_empty();
                         for (key, mut response) in more.responses {
                             response.subagent &= !own_run;
-                            parsed.responses.entry(key).or_insert(response);
+                            parsed
+                                .responses
+                                .entry(key)
+                                // The main transcript may hold the line too, without its work.
+                                .and_modify(|held| {
+                                    held.work_start = held.work_start.min(response.work_start);
+                                })
+                                .or_insert(response);
                         }
                         let mut sub_markers = Markers::default();
                         claude_pauses(&sub_text, &mut sub_markers);
@@ -345,7 +379,7 @@ fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadL
             for (key, response) in parsed.responses {
                 match seen.get_mut(&key) {
                     Some(existing) => {
-                        merge_largest(&mut existing.tokens, &response.tokens);
+                        merge_repeat(existing, &response);
                         existing.commands.extend(response.commands);
                         existing.other_tool |= response.other_tool;
                         existing.any_tool |= response.any_tool;

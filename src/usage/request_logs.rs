@@ -1,12 +1,14 @@
 //! Categories of model requests for `jidoka run requests`, read from the shell commands of their tool calls.
 //!
-//! Of each request it keeps the token counts and a category taken from the Bash commands of its
+//! Of each request it keeps the token counts and a category taken from the shell commands of its
 //! tool calls. The command text is dropped as soon as it is classified: nothing but categories, flags and
 //! counts leaves this module.
 
 use crate::usage::{
     agent_logs::Response,
-    shell_commands::{command_words, program_name, segments, skip_git_options},
+    shell_commands::{
+        Segment, Shell, ShellCommand, command_words, program_name, segments, skip_git_options,
+    },
     token_usage::Tokens,
 };
 use serde::Serialize;
@@ -91,6 +93,62 @@ pub(crate) fn request_of(response: &Response) -> Request {
 
 // --- categories -------------------------------------------------------------------------------------
 
+/// The PowerShell counterparts of the read-only helpers, with the aliases agents use.
+const HELPER_CMDLETS: [&str; 27] = [
+    "Get-Content",
+    "gc",
+    "type",
+    "Select-Object",
+    "select",
+    "Select-String",
+    "sls",
+    "Where-Object",
+    "where",
+    "?",
+    "Sort-Object",
+    "Measure-Object",
+    "measure",
+    "Out-String",
+    "Out-Null",
+    "ConvertFrom-Json",
+    "ConvertTo-Json",
+    "Get-Date",
+    "Get-Location",
+    "gl",
+    "Split-Path",
+    "Resolve-Path",
+    "Format-Table",
+    "ft",
+    "Format-List",
+    "fl",
+    "Get-Unique",
+];
+
+/// The PowerShell counterparts of `cd` and `echo`, with their aliases.
+const NEUTRAL_CMDLETS: [&str; 8] = [
+    "Set-Location",
+    "sl",
+    "chdir",
+    "Push-Location",
+    "Pop-Location",
+    "Write-Output",
+    "write",
+    "Write-Host",
+];
+
+/// Whether a PowerShell command is a cmdlet that does no work of its own, as `cd` or a helper in a pipe.
+fn is_supporting_cmdlet(segment: &Segment) -> bool {
+    // PowerShell ignores the case of cmdlets.
+    let is_one_of = |cmdlets: &[&str]| {
+        command_words(&segment.text).first().is_some_and(|program| {
+            cmdlets
+                .iter()
+                .any(|name| program.eq_ignore_ascii_case(name))
+        })
+    };
+    is_one_of(&NEUTRAL_CMDLETS) || (segment.plumbing && is_one_of(&HELPER_CMDLETS))
+}
+
 /// Programs that only read or reformat text. In a substitution or after a pipe they support the command they
 /// belong to; any other program there (`git apply`, `xargs`, `tee`, a script) does work of its own.
 fn is_read_only_helper(segment: &str) -> bool {
@@ -102,8 +160,10 @@ fn is_read_only_helper(segment: &str) -> bool {
     let program = words
         .first()
         .map(|word| word.rsplit('/').next().unwrap_or(word));
-    if program == Some("git") {
-        skip_git_options(&mut words);
+    match program {
+        Some("git") => skip_git_options(&mut words),
+        Some("fj") => skip_fj_options(&mut words),
+        _ => {}
     }
     let word = |index: usize| words.get(index).copied().unwrap_or("");
     // `git diff --output=<file>` writes a file.
@@ -118,8 +178,24 @@ fn is_read_only_helper(segment: &str) -> bool {
                 "rev-parse" | "log" | "status" | "diff" | "show",
                 _
             ) | (Some("git"), "branch", "--show-current")
-                | (Some("gh"), "pr" | "issue" | "repo", "view")
+                | (Some("gh" | "fj"), "pr" | "issue" | "repo", "view")
         )
+}
+
+/// Removes the options that come before the subcommand of an `fj` command: `fj -H <host> pr create`, also
+/// spelled `fj --host=<host> pr create`.
+fn skip_fj_options(words: &mut Vec<&str>) {
+    let mut at = 1;
+    while let Some(word) = words.get(at) {
+        if matches!(*word, "-H" | "--host" | "--style") {
+            at += 2;
+        } else if word.starts_with("--host=") || word.starts_with("--style=") {
+            at += 1;
+        } else {
+            break;
+        }
+    }
+    words.drain(1..at.min(words.len()));
 }
 
 /// What one command of a shell line stands for.
@@ -138,9 +214,13 @@ pub(crate) struct Classification {
     pub(crate) several_categories: bool,
 }
 
-/// The category of a request from its Bash commands, whether it called any other tool, and whether it
+/// The category of a request from its shell commands, whether it called any other tool, and whether it
 /// called any tool at all.
-pub(crate) fn classify(commands: &[String], other_tool: bool, any_tool: bool) -> Classification {
+pub(crate) fn classify(
+    commands: &[ShellCommand],
+    other_tool: bool,
+    any_tool: bool,
+) -> Classification {
     if !any_tool {
         return Classification {
             category: Category::TextOnly,
@@ -152,6 +232,9 @@ pub(crate) fn classify(commands: &[String], other_tool: bool, any_tool: bool) ->
     let (mut reporting, mut other) = (false, other_tool);
     for command in commands {
         for segment in segments(command) {
+            if command.shell == Shell::PowerShell && is_supporting_cmdlet(&segment) {
+                continue;
+            }
             match hit(&segment.text) {
                 Hit::Category(category) => {
                     categories.insert(category);
@@ -184,8 +267,10 @@ fn hit(segment: &str) -> Hit {
     let Some(program) = words.first().map(|word| program_name(word)) else {
         return Hit::Neutral;
     };
-    if program == "git" {
-        skip_git_options(&mut words);
+    match program {
+        "git" => skip_git_options(&mut words),
+        "fj" => skip_fj_options(&mut words),
+        _ => {}
     }
     let word = |index: usize| words.get(index).copied().unwrap_or("");
     let has = |text: &str| words.iter().any(|w| w.contains(text));
@@ -199,7 +284,7 @@ fn hit(segment: &str) -> Hit {
         ("git", "push", _) => Category::PrCreationAndPush,
         ("git", "fetch" | "merge" | "merge-base" | "pull", _) => Category::PrSynchronization,
         ("git", "rev-parse", _) if has("--git-common-dir") => Category::ContinuationCheck,
-        ("gh", "pr", "create" | "edit") => Category::PrCreationAndPush,
+        ("gh" | "fj", "pr", "create" | "edit") => Category::PrCreationAndPush,
         ("gh", "pr", "checks") | ("gh", "run", "watch" | "view" | "list") => Category::CiWatch,
         ("gh", "pr", "view") if has("mergeStateStatus") => Category::PrSynchronization,
         ("gh", "api", _) if has("actions/runs") || has("check-runs") => Category::CiWatch,

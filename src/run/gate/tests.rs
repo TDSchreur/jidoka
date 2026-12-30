@@ -1160,6 +1160,37 @@ fn skipping_ci_still_checks_the_pull_request_state_and_head() {
 }
 
 #[test]
+fn a_forgejo_run_leaves_finish_without_ci_but_with_the_head_check() {
+    const FORGEJO: &str = "https://codeberg.org/o/r/pulls/7";
+    let git = FakeGit(RefCell::new("abc1234".into()));
+    let forgejo_run = |stage| {
+        let mut run = run(stage);
+        run.pr = Some(FORGEJO.into());
+        run
+    };
+    // CI is red, so only a skip that never reads it can pass.
+    let open = host().with_ci(Outcome::Failed);
+    let mut run = forgejo_run(Stage::Finish);
+    advance_on(&mut run, &git, &open).unwrap();
+    assert_eq!(run.status, RunStatus::Done);
+    assert_eq!(
+        run.completion,
+        Some(Completion::CiSkipped {
+            head: "abc1234".into(),
+            reason: "CI is not supported on Forgejo".into()
+        })
+    );
+    assert_eq!(open.calls(), [format!("head {FORGEJO}")]);
+
+    let moved = host_at(pr::state::PrState::Open, "def5678");
+    let error = advance_on(&mut forgejo_run(Stage::Finish), &git, &moved).unwrap_err();
+    assert!(
+        error.contains("does not match the worktree HEAD"),
+        "{error}"
+    );
+}
+
+#[test]
 fn failed_external_checks_report_the_cause_and_remedy() {
     let git = FakeGit(RefCell::new("abc1234".into()));
     let mut build = run(Stage::Build);
