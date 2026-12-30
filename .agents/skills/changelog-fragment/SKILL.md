@@ -9,7 +9,7 @@ argument-hint: "[issue-number]"
 
 Write a `changelog.d/` fragment for the change in the current worktree. Skip it for internal refactors and test-only changes; say so instead of writing one.
 
-1. Read the diff against the base branch (`git diff <base>...HEAD`) and decide whether a user would notice the change: commands, flags, dashboard behavior, installers or bundled skills. Project-only skills and agents that `jidoka install` does not bundle are not user-visible.
+1. Read the full worktree change against the base branch: use `git diff --merge-base <base>` for committed, staged and unstaged changes, and `git ls-files --others --exclude-standard` to find untracked files and read their contents. Decide whether a user would notice the change: commands, flags, dashboard behavior, installers or bundled skills. Project-only skills and agents that `jidoka install` does not bundle are not user-visible.
 
 2. Look at two or three recent fragments in `changelog.d/` and match their tone: one bullet per change, written for the user, in the present tense, with no run IDs or file paths unless the user must act on them.
 
