@@ -994,6 +994,22 @@ fn pooled_runs_read_each_log_once_and_get_the_requests_they_get_alone() {
     // Per agent: the subagent is the later run's own coordinator, but only a subagent for the earlier run.
     assert_eq!(results, [(2, 0, 0), (6, 0, 0), (6, 3, 3), (0, 0, 3)]);
 
+    // A reused log still counts for the limits of each run's own reading.
+    for limits in [
+        ReadLimits { files: 2, ..limits },
+        ReadLimits { bytes: 1, ..limits },
+    ] {
+        let mut shared_logs = ParsedLogs::shared_by(&runs);
+        for run in &runs[1..] {
+            let alone = requests::analyze(run, &runs, &roots, now, deadline, limits);
+            let logs = Some(&mut shared_logs);
+            let scan = session_attribution::scan(run, &runs, &roots, logs, deadline, limits);
+            assert_eq!(requests::analyze_scan(run, scan, now), alone);
+            let cut_short = |note: &String| note.contains("stopped at its limit");
+            assert!(alone.notes.iter().any(cut_short), "{alone:?}");
+        }
+    }
+
     FILES_READ.take();
     let options = usage::requests_pool::PoolOptions::default();
     let pooled = usage::requests_pool::pool(&runs, &roots, now, deadline, limits, &options);
