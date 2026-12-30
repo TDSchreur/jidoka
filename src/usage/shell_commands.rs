@@ -77,9 +77,9 @@ pub(crate) const MAX_VARIABLES: usize = 256;
 /// The runs a command line names, in two sets.
 #[derive(Default)]
 pub(crate) struct RunNames {
-    /// The runs it claims: `run update`, `run sync`, `run check`, `run stats`, `pr open`, `pr sync` or
-    /// `pr wait` followed by the id. `run inspect` and a `run update` that only records `review` Findings
-    /// claim nothing: they come from observers such as a pull request watch (#753, ADR-0047).
+    /// The runs it claims: `run update`, `run sync`, `pr open`, `pr sync` or `pr wait` followed by the id.
+    /// `run inspect`, `run check`, `run stats` and a `run update` that only records `review` Findings claim
+    /// nothing: they come from observers such as a pull request watch or a run analysis (ADR-0047, ADR-0064).
     pub(crate) claimed: HashSet<String>,
     /// The runs it drives: `run update`, `run sync`, `run advance`, `run block`, `run resume`,
     /// `run rework`, `pr open`, `pr sync` or `pr wait` followed by the id. Only commands that change the
@@ -144,7 +144,7 @@ pub(crate) fn named_runs(
         let claims = !observer
             && matches!(
                 subcommand,
-                (Some(&"run"), Some(&("update" | "sync" | "check" | "stats")))
+                (Some(&"run"), Some(&("update" | "sync")))
                     | (Some(&"pr"), Some(&("open" | "sync" | "wait")))
             );
         if let (Some("jidoka"), true, Some(id)) = (program, claims || drives, words.get(3)) {
@@ -646,11 +646,16 @@ mod tests {
         for command in [
             "jidoka run inspect 1",
             "jidoka run inspect 1 --json",
+            "jidoka run check 1",
+            "jidoka run check 1 --json",
+            "jidoka run stats 1",
             "jidoka run update 1 --finding review - 'Rename it'",
             r#"jidoka run update 1 --finding review - "Rename it" --review-comment https://github.com/o/r/pull/7#discussion_r11"#,
             with_agent_home.as_str(),
         ] {
-            assert!(claimed(command).is_empty(), "{command}");
+            let named = named_runs(command, &ids, &mut Variables::new());
+            assert!(named.claimed.is_empty(), "{command}");
+            assert!(named.driven.is_empty(), "{command}");
         }
         for command in [
             "jidoka run update 1 --activity x",
@@ -659,15 +664,12 @@ mod tests {
             "jidoka run update 1 --finding review - 'Rename it' --activity x",
             "jidoka run update 1 --finding review",
             "jidoka run update 1 --no-such-option",
+            "jidoka run sync 1",
+            "jidoka pr open 1 --title t --body-file b.md",
+            "jidoka pr sync 1",
+            "jidoka pr wait 1",
         ] {
             assert!(claimed(command).contains("1"), "{command}");
         }
-        let driven = named_runs(
-            "jidoka run update 1 --finding review - Rename",
-            &ids,
-            &mut Variables::new(),
-        )
-        .driven;
-        assert!(driven.is_empty());
     }
 }

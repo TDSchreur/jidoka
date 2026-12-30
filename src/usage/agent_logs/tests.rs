@@ -273,7 +273,7 @@ fn copilot_claims_a_run_through_the_coordinator_but_not_through_a_subagent() {
     let message = |call: &str| {
         json!({"type": "assistant.message", "timestamp": iso(1), "data": {"apiCallId": call, "content": "",
             "toolRequests": [{"toolCallId": format!("t-{call}"), "name": "bash",
-                "arguments": {"command": format!("jidoka run stats {RUN}")}}]}})
+                "arguments": {"command": format!("jidoka run update {RUN} --activity x")}}]}})
         .to_string()
     };
     let record = |call: &str, initiator: &str| {
@@ -295,7 +295,7 @@ fn copilot_matches_a_usage_record_to_its_message_through_the_usage_id() {
     let ids = HashSet::from([RUN]);
     let message = json!({"type": "assistant.message", "timestamp": iso(1), "data": {"apiCallId": "u1", "content": "",
         "toolRequests": [{"toolCallId": "t1", "name": "bash",
-            "arguments": {"command": format!("jidoka run stats {RUN}")}}]}})
+            "arguments": {"command": format!("jidoka run update {RUN} --activity x")}}]}})
     .to_string();
     let record = json!({"type": "session.usage_record", "timestamp": iso(2), "data": {"apiCallIdFromUsageId": true,
         "usage": {"accounting": {"usageId": "u1"}, "model": "gpt-5", "inputTokens": 10, "outputTokens": 1,

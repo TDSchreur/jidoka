@@ -296,20 +296,16 @@ fn a_session_claims_a_run_only_through_an_executed_update_command() {
                 {"type": "tool_result", "content": format!("jidoka run update {RUN_A} build running")}]}})
             .to_string(),
             json!({"type": "user", "timestamp": iso(6), "message": {"content": format!("jidoka run update {RUN_A}")}}).to_string(),
-            one(10, "n1", bash(&format!("echo jidoka run inspect {RUN_A}"))),
-            one(20, "n2", bash(&format!("cat notes.md # jidoka run stats {RUN_A}"))),
+            one(10, "n1", bash(&format!("echo jidoka run update {RUN_A}"))),
+            one(20, "n2", bash(&format!("cat notes.md # jidoka run update {RUN_A}"))),
         ],
     );
-    // Any executed command that changes or checks the run claims it, not only an update.
+    // Another executed command that changes the run claims it too, not only an update.
     world.session(
-        "checker",
-        &[one(
-            30,
-            "i1",
-            bash(&format!("jidoka run check {RUN_A} --json")),
-        )],
+        "syncer",
+        &[one(30, "i1", bash(&format!("jidoka run sync {RUN_A}")))],
     );
-    // An observer only reads the run (`run inspect`) or hands it review Findings: no claim.
+    // An observer only reads the run or hands it review Findings: no claim.
     world.session(
         "observer",
         &[
@@ -318,6 +314,8 @@ fn a_session_claims_a_run_only_through_an_executed_update_command() {
                 "o1",
                 bash(&format!("jidoka run inspect {RUN_A} --json")),
             ),
+            one(45, "o3", bash(&format!("jidoka run check {RUN_A} --json"))),
+            one(46, "o4", bash(&format!("jidoka run stats {RUN_A}"))),
             one(
                 50,
                 "o2",
@@ -329,7 +327,7 @@ fn a_session_claims_a_run_only_through_an_executed_update_command() {
     );
     let target = run(RUN_A, 0, Some(100), &[]);
     let result = world.analyze(&target, std::slice::from_ref(&target));
-    assert_eq!(result.sessions, ["checker", "executed"]);
+    assert_eq!(result.sessions, ["executed", "syncer"]);
     assert_eq!(result.total.requests, 3);
 }
 
