@@ -719,7 +719,7 @@ fn create_model_routing(agents: &[Agent], machine: &Machine) -> Result<String, S
         )),
         Ok(false) => Ok(format!("{shown} already exists and was left unchanged.")),
         Err(error) => Err(format!(
-            "cannot create {shown}: {error}. Check that the folder can be written, or create the file yourself with the example in the README (Model routing)."
+            "cannot create {shown}: {error}. Check that the folder can be written, or create the file yourself with the example at https://github.com/TDSchreur/jidoka/blob/develop/docs/model-routing.md."
         )),
     }
 }

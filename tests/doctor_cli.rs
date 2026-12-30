@@ -104,6 +104,26 @@ fn doctor_creates_the_model_routing_policy_once_and_keeps_json_output_valid() {
 }
 
 #[test]
+fn doctor_reports_where_to_find_the_example_when_policy_creation_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join(".config"), "not a directory").unwrap();
+
+    let output = jidoka(
+        &["doctor", "--create-model-routing"],
+        dir.path(),
+        home.path(),
+    );
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(error.contains("model-routing.json"), "{error}");
+    assert!(
+        error.contains("https://github.com/TDSchreur/jidoka/blob/develop/docs/model-routing.md"),
+        "{error}"
+    );
+}
+
+#[test]
 fn doctor_creates_one_file_for_every_agent_and_checks_each_of_them() {
     let dir = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
