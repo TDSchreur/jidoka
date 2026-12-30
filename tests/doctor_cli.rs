@@ -115,7 +115,11 @@ fn doctor_reports_where_to_find_the_example_when_policy_creation_fails() {
         home.path(),
     );
     let error = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success());
+    assert!(
+        !output.status.success(),
+        "Expected model routing policy creation to fail, but doctor exited with {}. Stderr: {error}",
+        output.status,
+    );
     assert!(error.contains("model-routing.json"), "{error}");
     assert!(
         error.contains("https://github.com/TDSchreur/jidoka/blob/develop/docs/model-routing.md"),
