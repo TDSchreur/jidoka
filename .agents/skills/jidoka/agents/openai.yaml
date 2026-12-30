@@ -1,0 +1,3 @@
+interface:
+  display_name: "Jidoka"
+  short_description: "Choose and start a workflow for a software change"

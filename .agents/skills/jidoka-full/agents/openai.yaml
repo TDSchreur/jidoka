@@ -1,0 +1,3 @@
+interface:
+  display_name: "Jidoka Full"
+  short_description: "Run the detailed Jidoka workflow"

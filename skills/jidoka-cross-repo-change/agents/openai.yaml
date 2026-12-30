@@ -1,0 +1,3 @@
+interface:
+  display_name: "Cross-Repository Change"
+  short_description: "Coordinate a change across repositories"

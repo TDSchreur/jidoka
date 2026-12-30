@@ -846,6 +846,19 @@ mod tests {
             fs::read_to_string(root.join("my-skill/SKILL.md")).unwrap(),
             "user skill"
         );
+        for name in &installed {
+            let path = format!("{name}/agents/openai.yaml");
+            let metadata = fs::read_to_string(root.join(&path))
+                .unwrap_or_else(|error| panic!("missing installed metadata {path}: {error}"));
+            assert!(
+                metadata.contains("display_name:"),
+                "missing display name: {path}"
+            );
+            assert!(
+                metadata.contains("short_description:"),
+                "missing description: {path}"
+            );
+        }
         for path in [
             "jidoka-security-review/references/language-patterns.md",
             "jidoka-security-review/LICENSE",

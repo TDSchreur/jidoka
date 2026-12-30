@@ -1,0 +1,3 @@
+interface:
+  display_name: "Watch Pull Requests"
+  short_description: "Monitor and maintain your open pull requests"
