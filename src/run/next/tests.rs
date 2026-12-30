@@ -320,6 +320,22 @@ fn build_instructions_are_focused_and_full_explains_each_ticket_gate() {
 }
 
 #[test]
+fn only_codex_routing_names_the_spawn_settings() {
+    for agent in [Agent::Claude, Agent::Codex, Agent::Copilot] {
+        let routes = ModelRouting { agent, ..routing() };
+        let next = build(&run(Mode::Balanced, Stage::Build, Some(routes))).unwrap();
+        let text = next.instructions;
+        if agent == Agent::Codex {
+            for setting in ["`model`", "`reasoning_effort`", "`fork_turns: \"none\"`"] {
+                assert!(text.contains(setting), "{setting} is missing");
+            }
+        } else {
+            assert!(!text.contains("fork_turns"));
+        }
+    }
+}
+
+#[test]
 fn codex_approvals_are_shown_only_to_codex_or_an_unknown_agent() {
     let shown = |routing: Option<ModelRouting>| {
         build(&run(Mode::Balanced, Stage::Finish, routing))

@@ -390,6 +390,7 @@ impl crate::run::begin::RunApi for ServerApi {
         Ok(crate::run::begin::RunSummary {
             title: run.title,
             finished: matches!(run.status, crate::run::RunStatus::Done),
+            blocked: matches!(run.status, crate::run::RunStatus::Blocked),
             worktree: run.worktree,
         })
     }
@@ -408,6 +409,15 @@ impl crate::run::begin::RunApi for ServerApi {
         send_lifecycle(
             id,
             &LifecycleRequest::WorkspaceBlocked {
+                reason: reason.into(),
+            },
+        )
+    }
+
+    fn block(&self, id: &str, reason: &str) -> Result<(), String> {
+        send_lifecycle(
+            id,
+            &LifecycleRequest::Block {
                 reason: reason.into(),
             },
         )

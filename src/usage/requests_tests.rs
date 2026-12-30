@@ -296,20 +296,16 @@ fn a_session_claims_a_run_only_through_an_executed_update_command() {
                 {"type": "tool_result", "content": format!("jidoka run update {RUN_A} build running")}]}})
             .to_string(),
             json!({"type": "user", "timestamp": iso(6), "message": {"content": format!("jidoka run update {RUN_A}")}}).to_string(),
-            one(10, "n1", bash(&format!("echo jidoka run inspect {RUN_A}"))),
-            one(20, "n2", bash(&format!("cat notes.md # jidoka run stats {RUN_A}"))),
+            one(10, "n1", bash(&format!("echo jidoka run update {RUN_A}"))),
+            one(20, "n2", bash(&format!("cat notes.md # jidoka run update {RUN_A}"))),
         ],
     );
-    // Any executed command that changes or checks the run claims it, not only an update.
+    // Another executed command that changes the run claims it too, not only an update.
     world.session(
-        "checker",
-        &[one(
-            30,
-            "i1",
-            bash(&format!("jidoka run check {RUN_A} --json")),
-        )],
+        "syncer",
+        &[one(30, "i1", bash(&format!("jidoka run sync {RUN_A}")))],
     );
-    // An observer only reads the run (`run inspect`) or hands it review Findings: no claim.
+    // An observer only reads the run or hands it review Findings: no claim.
     world.session(
         "observer",
         &[
@@ -318,6 +314,8 @@ fn a_session_claims_a_run_only_through_an_executed_update_command() {
                 "o1",
                 bash(&format!("jidoka run inspect {RUN_A} --json")),
             ),
+            one(45, "o3", bash(&format!("jidoka run check {RUN_A} --json"))),
+            one(46, "o4", bash(&format!("jidoka run stats {RUN_A}"))),
             one(
                 50,
                 "o2",
@@ -329,7 +327,7 @@ fn a_session_claims_a_run_only_through_an_executed_update_command() {
     );
     let target = run(RUN_A, 0, Some(100), &[]);
     let result = world.analyze(&target, std::slice::from_ref(&target));
-    assert_eq!(result.sessions, ["checker", "executed"]);
+    assert_eq!(result.sessions, ["executed", "syncer"]);
     assert_eq!(result.total.requests, 3);
 }
 
@@ -345,6 +343,135 @@ fn a_command_run_from_inside_a_script_tool_claims_the_run_without_being_a_reques
     let result = world.analyze(&target, std::slice::from_ref(&target));
     assert_eq!(result.sessions, ["scripted"]);
     assert_eq!(result.total.requests, 1);
+}
+
+fn call(id: &str, name: &str, input: Value) -> Value {
+    json!({"type": "tool_use", "id": id, "name": name, "input": input})
+}
+
+/// A virtual line: a tool a script called.
+fn scripted(at: u64, name: &str, input: Value) -> String {
+    json!({"type": "assistant", "isVirtual": true, "timestamp": iso(at),
+        "message": {"model": "<synthetic>", "content": [call(&format!("v{at}"), name, input)],
+            "usage": {"input_tokens": 0, "output_tokens": 0}}})
+    .to_string()
+}
+
+fn scripted_bash(at: u64, command: &str) -> String {
+    scripted(at, "Bash", json!({"command": command}))
+}
+
+fn result_of(at: u64, id: &str, content: &Value) -> String {
+    json!({"type": "user", "timestamp": iso(at),
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": content}]}})
+    .to_string()
+}
+
+/// The header of a detached script's outcome.
+fn outcome(number: u64) -> String {
+    format!(
+        r#"<event nonce="e-1" kind="repl-eval" at="{}" eval="{number}" ms="73" status="settled">"#,
+        iso(0)
+    )
+}
+
+#[test]
+fn the_commands_of_a_script_count_for_the_response_that_called_it() {
+    let world = World::new();
+    world.session(
+        "s",
+        &[
+            one(10, "m1", call("r1", "REPL", json!({}))),
+            result_of(11, "r1", &json!("done")),
+            scripted_bash(11, "git commit -m x"),
+            one(20, "m2", call("r2", "REPL", json!({}))),
+            result_of(21, "r2", &json!("done")),
+            scripted(21, "PowerShell", json!({"command": "cargo test"})),
+            // A script that calls another tool besides reporting is not standalone reporting.
+            one(30, "m3", call("r3", "REPL", json!({}))),
+            result_of(31, "r3", &json!("done")),
+            scripted_bash(31, &format!("jidoka run update {RUN_A} build running")),
+            scripted(31, "Edit", json!({})),
+        ],
+    );
+    let target = run(RUN_A, 0, Some(100), &["s"]);
+    let result = world.analyze(&target, std::slice::from_ref(&target));
+
+    assert_eq!(
+        rows(&result),
+        [
+            (Category::Commit, 1),
+            (Category::Verification, 1),
+            (Category::ReadingEditingAnalysis, 1)
+        ]
+    );
+    assert_eq!(result.total.requests, 3);
+}
+
+#[test]
+fn a_detached_scripts_commands_count_for_its_caller_not_the_latest_script() {
+    let world = World::new();
+    world.session(
+        "s",
+        &[
+            one(10, "m1", call("r1", "REPL", json!({}))),
+            result_of(11, "r1", &json!("(dispatched #1)")),
+            one(20, "m2", call("r2", "REPL", json!({}))),
+            result_of(
+                21,
+                "r2",
+                &json!([{"type": "text", "text": "(dispatched #2)"}]),
+            ),
+            one(30, "m3", call("p1", "Poll", json!({}))),
+            result_of(31, "p1", &json!(outcome(1))),
+            scripted_bash(31, "git commit -m x"),
+            json!({"type": "attachment", "timestamp": iso(32),
+                "attachment": {"type": "poll_events", "envelopes": [outcome(2)]}})
+            .to_string(),
+            scripted_bash(32, "cargo test"),
+            // Reporting from a script stays standalone with a `Poll` in the same response.
+            one(40, "m4", call("r3", "REPL", json!({}))),
+            one(40, "m4", call("p2", "Poll", json!({}))),
+            result_of(41, "r3", &json!("(dispatched #3)")),
+            result_of(42, "p2", &json!(outcome(3))),
+            scripted_bash(42, &format!("jidoka run update {RUN_A} build running")),
+        ],
+    );
+    let target = run(RUN_A, 0, Some(100), &["s"]);
+    let result = world.analyze(&target, std::slice::from_ref(&target));
+
+    // m3 only waited.
+    assert_eq!(
+        rows(&result),
+        [
+            (Category::Commit, 1),
+            (Category::Verification, 1),
+            (Category::StandaloneReporting, 1),
+            (Category::ReadingEditingAnalysis, 1)
+        ]
+    );
+}
+
+#[test]
+fn a_virtual_line_that_names_its_script_call_counts_for_that_response() {
+    let world = World::new();
+    let mut named: Value = serde_json::from_str(&scripted_bash(21, "git commit -m x")).unwrap();
+    named["ranByToolUseId"] = json!("r1");
+    world.session(
+        "s",
+        &[
+            one(10, "m1", call("r1", "REPL", json!({}))),
+            one(20, "m2", call("r2", "REPL", json!({}))),
+            named.to_string(),
+        ],
+    );
+    let target = run(RUN_A, 0, Some(100), &["s"]);
+    let result = world.analyze(&target, std::slice::from_ref(&target));
+
+    assert_eq!(
+        rows(&result),
+        [(Category::Commit, 1), (Category::ReadingEditingAnalysis, 1)]
+    );
 }
 
 #[test]
@@ -480,6 +607,9 @@ fn subagent_requests_are_categorized_by_their_own_commands_and_shown_apart() {
         &[
             sidechain(one(20, "sub1", bash("git commit -m x"))),
             sidechain(one(25, "sub2", text())),
+            sidechain(one(30, "sub3", call("r1", "REPL", json!({})))),
+            result_of(31, "r1", &json!("done")),
+            scripted_bash(31, "git push"),
             // The same response as the coordinator's: counted once.
             sidechain(one(10, "m1", bash("cargo test"))),
         ],
@@ -491,12 +621,13 @@ fn subagent_requests_are_categorized_by_their_own_commands_and_shown_apart() {
         sources(&result),
         [
             (Category::Commit, true, 1),
+            (Category::PrCreationAndPush, true, 1),
             (Category::Verification, false, 1),
             (Category::TextOnly, true, 1)
         ]
     );
-    assert_eq!(result.total.requests, 3);
-    assert_eq!(result.subagents.requests, 2);
+    assert_eq!(result.total.requests, 4);
+    assert_eq!(result.subagents.requests, 3);
     assert!(
         result
             .notes
@@ -511,7 +642,7 @@ fn subagent_requests_are_categorized_by_their_own_commands_and_shown_apart() {
     assert!(table.contains("of which subagents"), "{table}");
     let json = serde_json::to_value(&result).unwrap();
     assert_eq!(json["categories"][0]["subagent"], true);
-    assert_eq!(json["subagents"]["requests"], 2);
+    assert_eq!(json["subagents"]["requests"], 3);
 }
 
 fn copilot_message(at: u64, call: &str, calls: &[Value]) -> String {

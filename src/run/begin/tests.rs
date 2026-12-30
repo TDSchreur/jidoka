@@ -110,6 +110,8 @@ struct FakeApi {
     session_runs: RefCell<Vec<SessionRun>>,
     /// Listing runs fails.
     fail_listing: std::cell::Cell<bool>,
+    /// Only blocking by hand fails.
+    fail_block: std::cell::Cell<bool>,
 }
 
 impl RunApi for FakeApi {
@@ -148,6 +150,13 @@ impl RunApi for FakeApi {
 
     fn workspace_blocked(&self, id: &str, reason: &str) -> Result<(), String> {
         self.record_workspace(id, "blocked", &["--blocking-reason", reason])
+    }
+
+    fn block(&self, id: &str, reason: &str) -> Result<(), String> {
+        if self.fail_block.get() {
+            return Err("the server is not reachable".into());
+        }
+        self.record_workspace(id, "blocked by hand", &[reason])
     }
 }
 
@@ -371,6 +380,7 @@ fn api_with_run(title: &str) -> FakeApi {
     *api.existing.borrow_mut() = Some(RunSummary {
         title: title.into(),
         finished: false,
+        blocked: false,
         worktree: None,
     });
     api
@@ -781,6 +791,82 @@ fn a_warned_session_is_not_recorded_on_the_new_run() {
     assert_eq!(*api.created_session.borrow(), None);
     let updates = api.updates.borrow();
     assert!(!updates[0].2.iter().any(|a| a == "--session"));
+}
+
+#[test]
+fn a_warned_run_is_blocked_after_its_workspace_and_the_warning_says_how_to_resume() {
+    let project = Project::new();
+    let api = api_with_session_run("7", "Earlier work");
+    let current = session("s", None);
+    let begun = begin(&project.repo, &options("New"), &api, Some(current), None).unwrap();
+
+    let updates = api.updates.borrow();
+    assert_eq!(updates.len(), 2);
+    assert!(value_after(&updates[0].2, "--worktree").is_some());
+    assert_eq!(updates[1].1, "blocked by hand");
+    assert!(updates[1].2[0].contains("answer"), "{}", updates[1].2[0]);
+    let warning = begun.session_warning.unwrap();
+    assert!(warning.contains("Run 100 is blocked"), "{warning}");
+    assert!(
+        warning.contains("`jidoka run resume 100 --source "),
+        "{warning}"
+    );
+}
+
+#[test]
+fn a_block_that_fails_still_begins_and_says_how_to_block_by_hand() {
+    let project = Project::new();
+    let api = api_with_session_run("7", "Earlier work");
+    api.fail_block.set(true);
+    let current = session("s", None);
+    let begun = begin(&project.repo, &options("New"), &api, Some(current), None).unwrap();
+
+    let warning = begun.session_warning.unwrap();
+    assert!(warning.contains("could not be marked blocked"), "{warning}");
+    assert!(
+        warning.contains("`jidoka run block 100 --reason "),
+        "{warning}"
+    );
+}
+
+#[test]
+fn a_run_already_blocked_says_to_resume_it_instead_of_blocking_it() {
+    let project = Project::new();
+    let api = api_with_run("Blocked earlier");
+    api.existing.borrow_mut().as_mut().unwrap().blocked = true;
+    api.session_runs.borrow_mut().extend(
+        api_with_session_run("7", "Earlier work")
+            .session_runs
+            .take(),
+    );
+    api.fail_block.set(true);
+    let resumed = Options {
+        run: Some("100".into()),
+        ..options("")
+    };
+    let current = session("s", None);
+    let begun = begin(&project.repo, &resumed, &api, Some(current), None).unwrap();
+
+    let warning = begun.session_warning.unwrap();
+    assert!(warning.contains("already blocked"), "{warning}");
+    assert!(warning.contains("`jidoka run inspect 100`"), "{warning}");
+    assert!(
+        warning.contains("`jidoka run resume 100 --source "),
+        "{warning}"
+    );
+    assert!(!warning.contains("jidoka run block"), "{warning}");
+}
+
+#[test]
+fn a_run_without_a_session_warning_is_not_blocked() {
+    let project = Project::new();
+    let api = FakeApi::default();
+    let current = session("s", None);
+    begin(&project.repo, &options("New"), &api, Some(current), None).unwrap();
+
+    let updates = api.updates.borrow();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].1, "running");
 }
 
 fn lookup<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<std::ffi::OsString> + 'a {

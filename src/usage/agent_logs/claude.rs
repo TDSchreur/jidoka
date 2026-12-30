@@ -19,16 +19,17 @@ impl AgentLogs for ClaudeLogs {
         &self,
         root: &Path,
         window: &RunWindow,
+        logs: &mut ParsedLogs,
         deadline: Instant,
         limits: ReadLimits,
     ) -> LogRead {
-        read_claude(root, window, deadline, limits)
+        read_claude(root, window, logs, deadline, limits)
     }
 }
 
 /// What one Claude Code log file gave. Lines that looked like a response but could not be used are
 /// counted, so the notes can say so instead of silently looking complete.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ClaudeLog {
     /// Responses by key; Claude Code writes one per content block, so a response counts once.
     responses: BTreeMap<String, Response>,
@@ -41,12 +42,120 @@ struct ClaudeLog {
     skipped: Skipped,
 }
 
+/// Which response's script tool call the virtual lines of one log belong to.
+///
+/// A `REPL` script logs the tools it calls as virtual lines. They follow the script's result when it returns
+/// directly, and the delivery of its outcome (a `Poll` result or a `poll_events` attachment) when it detached.
+#[derive(Default)]
+struct Scripts {
+    /// The response that made each script call, by the call's id.
+    calls: HashMap<String, String>,
+    /// The response that made each detached script's call, by the number the script got.
+    detached: HashMap<u64, String>,
+    /// The ids of the `Poll` calls, whose results are deliveries.
+    polls: HashSet<String>,
+    /// The response of the script whose virtual lines follow, when the log says which.
+    current: Option<String>,
+    /// The latest response that called a script.
+    latest: Option<String>,
+}
+
+impl Scripts {
+    /// Remembers the script and `Poll` calls the response `key` made.
+    fn called(&mut self, key: &str, calls: &ToolCalls) {
+        for id in &calls.script_ids {
+            self.calls.insert(id.clone(), key.to_string());
+            self.latest = Some(key.to_string());
+        }
+        self.polls.extend(calls.poll_ids.iter().cloned());
+    }
+
+    /// Reads which script's virtual lines follow a line: its script results and its deliveries. The output
+    /// of other tools is never read as a delivery.
+    fn follow(&mut self, data: &Value, blocks: &[Value]) {
+        for block in blocks.iter().filter(|b| b["type"] == "tool_result") {
+            let Some(id) = block["tool_use_id"].as_str() else {
+                continue;
+            };
+            let content = &block["content"];
+            if self.polls.contains(id) {
+                self.delivered(texts(content));
+            } else if let Some(key) = self.calls.get(id) {
+                match texts(content).find_map(dispatched_number) {
+                    Some(number) => {
+                        self.detached.insert(number, key.clone());
+                    }
+                    None => self.current = Some(key.clone()),
+                }
+            }
+        }
+        let attachment = &data["attachment"];
+        if data["type"] == "attachment"
+            && attachment["type"] == "poll_events"
+            && let Some(envelopes) = attachment["envelopes"].as_array()
+        {
+            self.delivered(envelopes.iter().filter_map(Value::as_str));
+        }
+    }
+
+    /// Follows the script a delivery reports on. The log does not say which virtual line belongs to which
+    /// event, so with several events (rare) the last one's script gets them all.
+    fn delivered<'a>(&mut self, texts: impl Iterator<Item = &'a str>) {
+        if let Some(number) = texts.flat_map(outcome_numbers).last() {
+            self.current = self.detached.get(&number).cloned();
+        }
+    }
+
+    /// The response a virtual line belongs to. Newer logs name the script call on the line itself.
+    fn owner(&self, data: &Value) -> Option<&String> {
+        data["ranByToolUseId"]
+            .as_str()
+            .and_then(|id| self.calls.get(id))
+            .or(self.current.as_ref())
+            .or(self.latest.as_ref())
+    }
+}
+
+/// The texts of a tool result's content, which is a string or a list of blocks.
+fn texts(content: &Value) -> impl Iterator<Item = &str> {
+    let blocks = content.as_array().map_or(&[][..], Vec::as_slice);
+    content
+        .as_str()
+        .into_iter()
+        .chain(blocks.iter().filter_map(|block| block["text"].as_str()))
+}
+
+/// The number in the result of a script that detached: `(dispatched #N)`.
+fn dispatched_number(text: &str) -> Option<u64> {
+    text.strip_prefix("(dispatched #")?
+        .split_once(')')?
+        .0
+        .parse()
+        .ok()
+}
+
+/// The script numbers of the outcome events in a delivery. Script output has its `<` escaped, so a literal
+/// `<event` is a real header.
+fn outcome_numbers(text: &str) -> impl Iterator<Item = u64> {
+    text.split("<event ").skip(1).filter_map(|event| {
+        let (header, _) = event.split_once('>')?;
+        if !header.contains(r#"kind="repl-eval""#) {
+            return None;
+        }
+        let (_, number) = header.split_once(r#" eval=""#)?;
+        number.split_once('"')?.0.parse().ok()
+    })
+}
+
 /// The tool calls of one Claude Code line.
 struct ToolCalls {
     /// The shell commands.
     commands: Vec<ShellCommand>,
     /// The ids of the calls, to match their results.
     ids: Vec<String>,
+    /// The ids among them of script tool calls, and of the calls that wait for their outcomes.
+    script_ids: Vec<String>,
+    poll_ids: Vec<String>,
     any_tool: bool,
     other_tool: bool,
 }
@@ -64,15 +173,27 @@ fn tool_calls(
     let mut calls = ToolCalls {
         commands: Vec::new(),
         ids: Vec::new(),
+        script_ids: Vec::new(),
+        poll_ids: Vec::new(),
         any_tool: false,
         other_tool: false,
     };
     for block in blocks.iter().filter(|b| b["type"] == "tool_use") {
         calls.any_tool = true;
+        let name = block["name"].as_str();
         if let Some(id) = block["id"].as_str() {
             calls.ids.push(id.to_string());
+            match name {
+                Some("REPL") => calls.script_ids.push(id.to_string()),
+                Some("Poll") => calls.poll_ids.push(id.to_string()),
+                _ => {}
+            }
         }
-        let shell = match block["name"].as_str() {
+        // Running a script and waiting for it are not work of their own; the calls inside the script are.
+        if matches!(name, Some("REPL" | "Poll")) {
+            continue;
+        }
+        let shell = match name {
             Some("Bash") => Some(Shell::Posix),
             Some("PowerShell") => Some(Shell::PowerShell),
             _ => None,
@@ -94,6 +215,13 @@ fn tool_calls(
         }
     }
     calls
+}
+
+/// Counts a line's tool calls for a response.
+fn add_calls(response: &mut Response, calls: ToolCalls) {
+    response.commands.extend(calls.commands);
+    response.other_tool |= calls.other_tool;
+    response.any_tool |= calls.any_tool;
 }
 
 /// Adds the size of each tool result to the response that made the call, which `owners` names.
@@ -120,8 +248,8 @@ fn add_result_bytes(
 
 /// The responses and claims of one Claude Code log file. `input_tokens` excludes the cache; thinking tokens
 /// are inside `output_tokens`. A usage-limit message and a virtual line (a tool called from inside a script
-/// tool) carry zero usage under a made-up model: they are not responses. A virtual line's shell command was
-/// still executed, so it can claim a run.
+/// tool) carry zero usage under a made-up model: they are not responses. A virtual line's calls were still
+/// executed, so they can claim a run and count for the response that called the script.
 fn parse_claude(text: &str, session: &str, subagent_file: bool, ids: &HashSet<&str>) -> ClaudeLog {
     let mut parsed = ClaudeLog::default();
     let mut variables = Variables::new();
@@ -129,10 +257,12 @@ fn parse_claude(text: &str, session: &str, subagent_file: bool, ids: &HashSet<&s
     let mut work_start = None;
     // Which response made the call a result answers; each call's result counts once.
     let mut owners: HashMap<String, String> = HashMap::new();
+    let mut scripts = Scripts::default();
     for (number, line) in text.lines().enumerate().filter(|(_, line)| {
         line.contains("\"usage\"")
             || line.contains("\"tool_result\"")
             || line.contains("\"coordinator\"")
+            || line.contains("repl-eval")
     }) {
         let Ok(data) = serde_json::from_str::<Value>(line) else {
             parsed.skipped.malformed += 1;
@@ -146,8 +276,7 @@ fn parse_claude(text: &str, session: &str, subagent_file: bool, ids: &HashSet<&s
         let message = &data["message"];
         let blocks = message["content"].as_array().map_or(&[][..], Vec::as_slice);
         add_result_bytes(blocks, &mut owners, &mut parsed.responses);
-        let not_a_response = data["isApiErrorMessage"].as_bool() == Some(true)
-            || data["isVirtual"].as_bool() == Some(true);
+        scripts.follow(&data, blocks);
         // A subagent file's own commands are collected too; `read_claude` does not add them to the session.
         let calls = tool_calls(
             blocks,
@@ -157,9 +286,17 @@ fn parse_claude(text: &str, session: &str, subagent_file: bool, ids: &HashSet<&s
             ids,
             &mut variables,
         );
+        if data["isVirtual"].as_bool() == Some(true) {
+            if let Some(key) = scripts.owner(&data)
+                && let Some(response) = parsed.responses.get_mut(key)
+            {
+                add_calls(response, calls);
+            }
+            continue;
+        }
         let usage = &message["usage"];
         // Another kind of line that mentions "usage", such as a task's totals, is not a response either.
-        if not_a_response || !usage.is_object() {
+        if data["isApiErrorMessage"].as_bool() == Some(true) || !usage.is_object() {
             continue;
         }
         let (Some(model), Some(ts)) = (
@@ -211,12 +348,11 @@ fn parse_claude(text: &str, session: &str, subagent_file: bool, ids: &HashSet<&s
                 tool_output_bytes: Some(0),
             });
         merge_largest(&mut response.tokens, &tokens);
-        response.commands.extend(calls.commands);
-        response.other_tool |= calls.other_tool;
-        response.any_tool |= calls.any_tool;
-        for id in calls.ids {
-            owners.insert(id, key.clone());
+        for id in &calls.ids {
+            owners.insert(id.clone(), key.clone());
         }
+        scripts.called(&key, &calls);
+        add_calls(response, calls);
     }
     parsed
 }
@@ -277,13 +413,58 @@ fn claude_skills(text: &str, parsed: &mut Markers) {
     }
 }
 
+/// One parsed Claude Code log file.
+#[derive(Clone, Default)]
+pub(super) struct ClaudeFile {
+    log: ClaudeLog,
+    markers: Markers,
+}
+
+impl ClaudeFile {
+    /// Parses a session's main transcript. It stays empty when no run in `ids` can claim the session, so
+    /// unclaimed sessions cost no memory.
+    fn main(
+        text: &str,
+        session: &str,
+        ids: &HashSet<&str>,
+        recorded: &HashSet<&str>,
+    ) -> ClaudeFile {
+        let log = parse_claude(text, session, false, ids);
+        if log.claims.is_empty() && !recorded.contains(session) {
+            return ClaudeFile::default();
+        }
+        let mut markers = Markers::default();
+        claude_pauses(text, &mut markers);
+        claude_skills(text, &mut markers);
+        markers.attention = crate::usage::attention::claude_signals(text);
+        ClaudeFile { log, markers }
+    }
+
+    /// Parses the transcript of one of the session's subagents, whose attention signals do not count.
+    fn subagent(text: &str, session: &str, ids: &HashSet<&str>) -> ClaudeFile {
+        let mut markers = Markers::default();
+        claude_pauses(text, &mut markers);
+        claude_skills(text, &mut markers);
+        ClaudeFile {
+            log: parse_claude(text, session, true, ids),
+            markers,
+        }
+    }
+}
+
 /// Reads the Claude Code logs under `root`: every session that executed a Jidoka command naming a run in
 /// the window, or was recorded for one, together with the logs of its subagents.
 #[expect(
     clippy::too_many_lines,
     reason = "walks the session folders, parses each log with its subagents and merges the responses in one pass"
 )]
-fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLimits) -> LogRead {
+fn read_claude(
+    root: &Path,
+    window: &RunWindow,
+    logs: &mut ParsedLogs,
+    deadline: Instant,
+    limits: ReadLimits,
+) -> LogRead {
     let mut out = LogRead {
         root_found: root.is_dir(),
         ..LogRead::default()
@@ -315,18 +496,18 @@ fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadL
             if pass.stale(&path) {
                 continue;
             }
-            let Some(text) = pass.load(&path, &stem, &mut state) else {
+            let parse = |text: &str| ClaudeFile::main(text, &stem, &logs.ids, &logs.recorded);
+            let Some(main) = pass.load(&path, &stem, &mut logs.claude, parse, &mut state) else {
                 continue;
             };
-            let mut parsed = parse_claude(&text, &stem, false, &window.ids);
-            if parsed.claims.is_empty() && !window.recorded.contains(stem.as_str()) {
+            let session_claims = window.claims_in(&main.log.claims);
+            if session_claims.is_empty() && !window.recorded.contains(stem.as_str()) {
                 continue;
             }
-            let mut markers = Markers::default();
-            claude_pauses(&text, &mut markers);
-            claude_skills(&text, &mut markers);
-            markers.attention = crate::usage::attention::claude_signals(&text);
-            drop(text);
+            let ClaudeFile {
+                log: mut parsed,
+                mut markers,
+            } = ClaudeFile::clone(&main);
             // The subagents of a session are in its own folder, which is not followed if it is a link.
             let session_dir = slug.path().join(&stem);
             let subagent_dir = session_dir.join("subagents");
@@ -341,14 +522,16 @@ fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadL
                     if pass.over_limit(&mut state) {
                         break;
                     }
-                    if let Some(sub_text) = pass.load(&sub_path, &stem, &mut state) {
-                        let more = parse_claude(&sub_text, &stem, true, &window.ids);
-                        parsed.skipped.add(&more.skipped);
+                    let parse = |text: &str| ClaudeFile::subagent(text, &stem, &logs.ids);
+                    if let Some(sub) =
+                        pass.load(&sub_path, &stem, &mut logs.claude, parse, &mut state)
+                    {
+                        parsed.skipped.add(&sub.log.skipped);
                         // A subagent that ran a Jidoka command driving a run is that run's coordinator (a
                         // plan step agent), not a subagent of it; reading the run does not count. It still
                         // does not claim the session.
-                        let own_run = !more.drives.is_empty();
-                        for (key, mut response) in more.responses {
+                        let own_run = window.names_any(&sub.log.drives);
+                        for (key, mut response) in sub.log.responses.clone() {
                             response.subagent &= !own_run;
                             parsed
                                 .responses
@@ -359,10 +542,7 @@ fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadL
                                 })
                                 .or_insert(response);
                         }
-                        let mut sub_markers = Markers::default();
-                        claude_pauses(&sub_text, &mut sub_markers);
-                        claude_skills(&sub_text, &mut sub_markers);
-                        markers.absorb(sub_markers);
+                        markers.absorb(sub.markers.clone());
                     }
                 }
             }
@@ -392,7 +572,7 @@ fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadL
                 }
             }
             let entry = claims.entry(stem.clone()).or_default();
-            entry.0.extend(parsed.claims);
+            entry.0.extend(session_claims);
             entry.1 |= has_subagent_logs;
             kept.entry(stem).or_default().absorb(markers);
         }

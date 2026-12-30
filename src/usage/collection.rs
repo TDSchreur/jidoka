@@ -160,11 +160,12 @@ pub(crate) fn collect(
     now: u64,
     deadline: Instant,
 ) -> Usage {
-    let scan = match session_attribution::scan(target, runs, roots, deadline, ReadLimits::default())
-    {
-        Ok(scan) => scan,
-        Err(reason) => return Usage::not_tracked(reason, now),
-    };
+    let scan =
+        match session_attribution::scan(target, runs, roots, None, deadline, ReadLimits::default())
+        {
+            Ok(scan) => scan,
+            Err(reason) => return Usage::not_tracked(reason, now),
+        };
     let first = scan.first;
     let read = &scan.read;
     let tracked = &scan.window.tracked;
@@ -410,8 +411,16 @@ fn same_counts(a: &Usage, b: &Usage) -> bool {
     }
 }
 
-/// Counts only ever grow while the logs stay: when a recomputation finds less than is stored, a log was
-/// deleted or could not be read, so the stored counts are kept and marked as possibly incomplete.
+/// An earlier wording of [`KEPT_NOTE`]. Stored runs can hold it, so `keep_more` removes it.
+const REPLACED_KEPT_NOTE: &str = "the counts kept from an earlier reading are higher than the latest reading found: a session log is no longer available, or its work is now shared with another run";
+
+/// Why counts from an earlier reading are kept: every possible cause, as which one applies is unknown.
+const KEPT_NOTE: &str = "the counts kept from an earlier reading are higher than the latest reading found: a session log is no longer available, its work is now shared with another run, or the earlier reading counted a session that no longer belongs to this run (such as one that only analyzed it)";
+
+/// Keeps the stored counts, marked as possibly incomplete, when a recomputation finds less.
+///
+/// Less can mean that a log is no longer available, that its work is now shared with another run, or that
+/// the earlier reading counted a session that no longer belongs to the run.
 fn keep_more(old: Option<&Usage>, new: Usage) -> Usage {
     let Some(old) = old else { return new };
     let lost = old.status != UsageStatus::NotTracked
@@ -432,9 +441,9 @@ fn keep_more(old: Option<&Usage>, new: Usage) -> Usage {
         kept.pauses = new.pauses;
     }
     kept.idle = new.idle;
-    let note = "the counts kept from an earlier reading are higher than the latest reading found: a session log is no longer available, or its work is now shared with another run";
-    if !kept.notes.iter().any(|n| n == note) {
-        kept.notes.push(note.to_string());
+    kept.notes.retain(|n| n != REPLACED_KEPT_NOTE);
+    if !kept.notes.iter().any(|n| n == KEPT_NOTE) {
+        kept.notes.push(KEPT_NOTE.to_string());
     }
     kept
 }

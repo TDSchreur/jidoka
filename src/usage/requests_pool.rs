@@ -4,10 +4,10 @@ use crate::{
     run::inspect::shown,
     run::{Run, RunStatus},
     usage::{
-        agent_logs::{ReadLimits, Roots},
+        agent_logs::{ParsedLogs, ReadLimits, Roots},
         request_logs::Category,
-        requests::{Counts, RunRequests, analyze, cells},
-        session_attribution::Missing,
+        requests::{Counts, RunRequests, analyze_scan, cells},
+        session_attribution::{Missing, scan},
         stats::{number, table_with},
         token_usage::UsageStatus,
     },
@@ -164,6 +164,7 @@ pub(crate) fn pool(
     let mut ordered: Vec<&Run> = runs.iter().collect();
     ordered.sort_by(|a, b| a.id.cmp(&b.id));
     let mut results: Vec<RunRequests> = Vec::new();
+    let mut logs = ParsedLogs::shared_by(runs);
     for run in ordered {
         let left_out = |reason: String| LeftOut {
             run: run.id.clone(),
@@ -185,7 +186,8 @@ pub(crate) fn pool(
             }));
             continue;
         }
-        let result = analyze(run, runs, roots, now, deadline, limits);
+        let scan = scan(run, runs, roots, Some(&mut logs), deadline, limits);
+        let result = analyze_scan(run, scan, now);
         // A reading that was cut short undercounts every run after it: say so once.
         for note in &result.notes {
             if note.starts_with("reading the session logs") && !out.notes.contains(note) {

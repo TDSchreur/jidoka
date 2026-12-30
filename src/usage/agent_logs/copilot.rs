@@ -20,10 +20,11 @@ impl AgentLogs for CopilotLogs {
         &self,
         root: &Path,
         window: &RunWindow,
+        logs: &mut ParsedLogs,
         deadline: Instant,
         limits: ReadLimits,
     ) -> LogRead {
-        read_copilot(root, window, deadline, limits)
+        read_copilot(root, window, logs, deadline, limits)
     }
 }
 
@@ -130,13 +131,21 @@ fn copilot_pauses(text: &str) -> (Vec<(PauseKind, u64)>, Vec<u64>) {
 /// What one `events.jsonl` gave.
 #[derive(Default)]
 struct CopilotLog {
-    /// The responses and their keys.
-    responses: Vec<(String, Response)>,
+    responses: Vec<Keyed>,
     /// The run ids that an executed Jidoka command of the session's own, not a subagent's, names. A shell
     /// command can reach the id through a shell variable set to a literal (`id=<id> && jidoka run update $id`),
     /// with variables carried across the commands in order.
     claims: HashSet<String>,
+    /// The run ids each sub-agent's commands drive, by its `agentId`; only sub-agents that drive one.
+    drives: HashMap<String, HashSet<String>>,
     skipped: Skipped,
+}
+
+/// A response with its de-duplication key and the `agentId` of the sub-agent that made it.
+struct Keyed {
+    key: String,
+    agent: Option<String>,
+    response: Response,
 }
 
 /// One `session.usage_record`, before it is joined to its message.
@@ -159,7 +168,7 @@ fn join_calls(
     calls: &HashMap<String, Calls>,
     results: &HashMap<String, u64>,
     session: &str,
-) -> Vec<(String, Response)> {
+) -> Vec<Keyed> {
     let mut responses = Vec::new();
     for record in records {
         // A record with no message is not known to have made no tool call.
@@ -171,9 +180,10 @@ fn join_calls(
                 .map(|id| results.get(id).copied())
                 .collect()
         });
-        responses.push((
-            record.key,
-            Response {
+        responses.push(Keyed {
+            key: record.key,
+            agent: record.agent,
+            response: Response {
                 session: session.to_string(),
                 ts: record.ts,
                 model: record.model,
@@ -188,48 +198,31 @@ fn join_calls(
                 tool_output_bytes: sizes
                     .map(|sizes| sizes.iter().fold(0u64, |a, b| a.saturating_add(*b))),
             },
-        ));
+        });
     }
     responses
 }
 
-/// Decides which calls claim and which records are subagent usage. A subagent's commands never claim; only
-/// a call whose usage record says `sub-agent` is left out, so a call without a record still claims. A
-/// sub-agent whose calls drive a run (change its state; a read such as `run inspect` does not) is that
-/// run's coordinator (a plan step agent): its records are not subagent usage, although its commands still
-/// do not claim the session.
-fn settle_subagents(
-    records: &mut [Record],
-    calls: &HashMap<String, Calls>,
-    claims: &mut HashSet<String>,
-) {
+/// Decides which calls claim and which runs each sub-agent drives. A subagent's commands never claim; only
+/// a call whose usage record says `sub-agent` is left out, so a call without a record still claims.
+fn settle_subagents(records: &[Record], calls: &HashMap<String, Calls>, log: &mut CopilotLog) {
     let subagent_calls: HashSet<&str> = records
         .iter()
         .filter(|record| record.subagent)
         .filter_map(|record| record.call.as_deref())
         .collect();
-    let coordinators: HashSet<String> = records
-        .iter()
-        .filter(|record| record.subagent)
-        .filter_map(|record| {
-            let named = calls.get(record.call.as_deref()?)?;
-            (!named.drives.is_empty())
-                .then(|| record.agent.clone())
-                .flatten()
-        })
-        .collect();
-    for (call, entry) in calls {
-        if !subagent_calls.contains(call.as_str()) {
-            claims.extend(entry.claims.iter().cloned());
+    for record in records.iter().filter(|record| record.subagent) {
+        let named = record.call.as_ref().and_then(|call| calls.get(call));
+        if let (Some(agent), Some(named)) = (&record.agent, named)
+            && !named.drives.is_empty()
+        {
+            let drives = log.drives.entry(agent.clone()).or_default();
+            drives.extend(named.drives.iter().cloned());
         }
     }
-    for record in records {
-        if record
-            .agent
-            .as_ref()
-            .is_some_and(|agent| coordinators.contains(agent))
-        {
-            record.subagent = false;
+    for (call, entry) in calls {
+        if !subagent_calls.contains(call.as_str()) {
+            log.claims.extend(entry.claims.iter().cloned());
         }
     }
 }
@@ -366,7 +359,7 @@ fn parse_copilot(text: &str, session: &str, ids: &HashSet<&str>) -> CopilotLog {
             _ => {}
         }
     }
-    settle_subagents(&mut records, &calls, &mut log.claims);
+    settle_subagents(&records, &calls, &mut log);
     log.responses = join_calls(records, &calls, &results, session);
     log
 }
@@ -377,19 +370,71 @@ pub(super) fn copilot_claims(text: &str, ids: &HashSet<&str>) -> HashSet<String>
     parse_copilot(text, "", ids).claims
 }
 
+/// One parsed `events.jsonl`.
+#[derive(Default)]
+pub(super) struct CopilotFile {
+    log: CopilotLog,
+    markers: Markers,
+}
+
+impl CopilotFile {
+    /// Parses a session's log. It stays empty when no run in `ids` can claim the session, so unclaimed
+    /// sessions cost no memory.
+    fn parse(
+        text: &str,
+        session: &str,
+        ids: &HashSet<&str>,
+        recorded: &HashSet<&str>,
+    ) -> CopilotFile {
+        let log = parse_copilot(text, session, ids);
+        if log.claims.is_empty() && !recorded.contains(session) {
+            return CopilotFile::default();
+        }
+        let (pauses, activity) = copilot_pauses(text);
+        let markers = Markers {
+            pauses,
+            activity,
+            attention: crate::usage::attention::copilot_signals(text),
+            skills: copilot_skills(text),
+        };
+        CopilotFile { log, markers }
+    }
+
+    /// The responses and their keys, as the runs of `window` see them.
+    fn responses(&self, window: &RunWindow) -> Vec<(String, Response)> {
+        let responses = self.log.responses.iter().map(|keyed| {
+            // A sub-agent whose calls drive a run (change its state; a read such as `run inspect` does not)
+            // is that run's coordinator (a plan step agent): its records are not subagent usage, although
+            // its commands still do not claim the session.
+            let own_run = keyed
+                .agent
+                .as_ref()
+                .and_then(|agent| self.log.drives.get(agent))
+                .is_some_and(|drives| window.names_any(drives));
+            let mut response = keyed.response.clone();
+            response.subagent &= !own_run;
+            (keyed.key.clone(), response)
+        });
+        responses.collect()
+    }
+}
+
 /// What is kept of a session that belongs to a run, until the responses are de-duplicated.
 struct Kept {
     id: String,
     claims: HashSet<String>,
-    skills: Vec<(u64, String)>,
-    pauses: Vec<(PauseKind, u64)>,
-    activity: Vec<u64>,
-    attention: Vec<(u64, crate::usage::attention::Signal)>,
+    markers: Markers,
 }
 
 /// Reads the Copilot sessions under `root`: every session that executed a Jidoka command naming a run in the
 /// window, or was recorded for one.
-fn read_copilot(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLimits) -> LogRead {
+fn read_copilot(
+    root: &Path,
+    window: &RunWindow,
+    logs: &mut ParsedLogs,
+    deadline: Instant,
+    limits: ReadLimits,
+) -> LogRead {
     let mut out = LogRead {
         root_found: root.is_dir(),
         ..LogRead::default()
@@ -415,17 +460,15 @@ fn read_copilot(root: &Path, window: &RunWindow, deadline: Instant, limits: Read
         if pass.stale(&path) {
             continue;
         }
-        let Some(text) = pass.load(&path, &session, &mut state) else {
+        let parse = |text: &str| CopilotFile::parse(text, &session, &logs.ids, &logs.recorded);
+        let Some(file) = pass.load(&path, &session, &mut logs.copilot, parse, &mut state) else {
             continue;
         };
-        let parsed = parse_copilot(&text, &session, &window.ids);
-        if parsed.claims.is_empty() && !window.recorded.contains(session.as_str()) {
+        let parsed = &file.log;
+        let claims = window.claims_in(&parsed.claims);
+        if claims.is_empty() && !window.recorded.contains(session.as_str()) {
             continue;
         }
-        let skills = copilot_skills(&text);
-        let (pauses, activity) = copilot_pauses(&text);
-        let attention = crate::usage::attention::copilot_signals(&text);
-        drop(text);
         if !plain_id(&session) {
             continue;
         }
@@ -436,7 +479,7 @@ fn read_copilot(root: &Path, window: &RunWindow, deadline: Instant, limits: Read
             parsed.responses.is_empty(),
             &mut state.notes,
         );
-        for (key, response) in parsed.responses {
+        for (key, response) in file.responses(window) {
             match seen.get_mut(&key) {
                 Some(existing) => merge_repeat(existing, &response),
                 None => {
@@ -446,11 +489,8 @@ fn read_copilot(root: &Path, window: &RunWindow, deadline: Instant, limits: Read
         }
         sessions.push(Kept {
             id: session,
-            claims: parsed.claims,
-            skills,
-            pauses,
-            activity,
-            attention,
+            claims,
+            markers: file.markers.clone(),
         });
     }
     let mut by_session: BTreeMap<String, Vec<Response>> = BTreeMap::new();
@@ -463,10 +503,13 @@ fn read_copilot(root: &Path, window: &RunWindow, deadline: Instant, limits: Read
     for Kept {
         id,
         claims,
-        mut skills,
-        mut pauses,
-        mut activity,
-        attention,
+        markers:
+            Markers {
+                mut pauses,
+                mut activity,
+                attention,
+                mut skills,
+            },
     } in sessions
     {
         let mut responses = by_session.remove(&id).unwrap_or_default();

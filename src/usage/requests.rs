@@ -6,7 +6,7 @@ use crate::{
     usage::{
         agent_logs::{Note, ReadLimits, Roots},
         request_logs::{Category, Request, request_of},
-        session_attribution::{self, Attributed, LeadIn, Missing},
+        session_attribution::{self, Attributed, LeadIn, Missing, SessionScan},
         stats::{number, table_with},
         token_usage::Tokens,
     },
@@ -128,6 +128,16 @@ pub(crate) fn analyze(
     deadline: Instant,
     limits: ReadLimits,
 ) -> RunRequests {
+    let scan = session_attribution::scan(target, runs, roots, None, deadline, limits);
+    analyze_scan(target, scan, now)
+}
+
+/// The requests of `target` in what `scan` read for it, or the note on why it cannot be scanned.
+pub(crate) fn analyze_scan(
+    target: &Run,
+    scan: Result<SessionScan, &'static str>,
+    now: u64,
+) -> RunRequests {
     let mut result = RunRequests {
         run: target.id.clone(),
         title: target.title.clone(),
@@ -142,7 +152,7 @@ pub(crate) fn analyze(
         notes: Vec::new(),
         missing: None,
     };
-    let scan = match session_attribution::scan(target, runs, roots, deadline, limits) {
+    let scan = match scan {
         Ok(scan) => scan,
         Err(reason) => {
             result.notes.push(reason.to_string());
