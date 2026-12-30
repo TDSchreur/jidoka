@@ -160,11 +160,12 @@ pub(crate) fn collect(
     now: u64,
     deadline: Instant,
 ) -> Usage {
-    let scan = match session_attribution::scan(target, runs, roots, deadline, ReadLimits::default())
-    {
-        Ok(scan) => scan,
-        Err(reason) => return Usage::not_tracked(reason, now),
-    };
+    let scan =
+        match session_attribution::scan(target, runs, roots, None, deadline, ReadLimits::default())
+        {
+            Ok(scan) => scan,
+            Err(reason) => return Usage::not_tracked(reason, now),
+        };
     let first = scan.first;
     let read = &scan.read;
     let tracked = &scan.window.tracked;

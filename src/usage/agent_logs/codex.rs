@@ -28,10 +28,11 @@ impl AgentLogs for CodexLogs {
         &self,
         root: &Path,
         window: &RunWindow,
+        logs: &mut ParsedLogs,
         deadline: Instant,
         limits: ReadLimits,
     ) -> LogRead {
-        read_codex(root, window, deadline, limits)
+        read_codex(root, window, logs, deadline, limits)
     }
 }
 
@@ -623,6 +624,8 @@ struct CodexLog {
     responses: Vec<(String, Response)>,
     /// The run ids an executed Jidoka command in this rollout names.
     claims: HashSet<String>,
+    /// The run ids the commands of a subagent rollout's own responses drive.
+    drives: HashSet<String>,
     skipped: Skipped,
     skills: Vec<(u64, String)>,
 }
@@ -868,13 +871,9 @@ fn parse_codex(text: &str, session: &str, subagent: bool, ids: &HashSet<&str>) -
             _ => {}
         }
     }
-    // A subagent rollout whose own responses ran a Jidoka command driving a run (changing its state, not
-    // only reading it) is that run's coordinator (a plan step agent), so its responses are not subagent usage. The copied parent history is not its own
-    // work: only the responses above count. It still does not claim the session.
-    if subagent && drives_a_run(&log.responses, ids) {
-        for (_, response) in &mut log.responses {
-            response.subagent = false;
-        }
+    // The copied parent history is not the subagent's own work: only the responses above count.
+    if subagent {
+        log.drives = driven_runs(&log.responses, ids);
     }
     log.skills = {
         let mut markers = Markers::default();
@@ -884,25 +883,83 @@ fn parse_codex(text: &str, session: &str, subagent: bool, ids: &HashSet<&str>) -
     log
 }
 
-/// Whether the commands of these responses, in time order, drive a run in `ids`.
-fn drives_a_run(responses: &[(String, Response)], ids: &HashSet<&str>) -> bool {
+/// The runs in `ids` that the commands of these responses, in time order, drive.
+fn driven_runs(responses: &[(String, Response)], ids: &HashSet<&str>) -> HashSet<String> {
     let mut ordered: Vec<&Response> = responses.iter().map(|(_, response)| response).collect();
     ordered.sort_by_key(|response| response.ts);
     let mut variables = Variables::new();
     ordered
         .iter()
         .flat_map(|response| &response.commands)
-        .any(|command| !named_runs(command, ids, &mut variables).driven.is_empty())
+        .flat_map(|command| named_runs(command, ids, &mut variables).driven)
+        .collect()
 }
 
-/// A rollout seen on the first pass: its ids and where it is, not its text, so unclaimed rollouts cost no
-/// memory.
-struct Found {
-    path: PathBuf,
+/// What a rollout's first reading gives: whose it is and which runs it names.
+#[derive(Clone)]
+pub(super) struct Rollout {
     id: String,
     root: String,
     subagent: bool,
     claims: HashSet<String>,
+}
+
+/// The rest of a parsed rollout, needed only when a run claims its root session.
+pub(super) struct RolloutDetails {
+    log: CodexLog,
+    /// The pauses, activity and attention signals; only of a coordinator's rollout.
+    markers: Markers,
+}
+
+impl RolloutDetails {
+    fn parse(text: &str, root: &str, subagent: bool, ids: &HashSet<&str>) -> Self {
+        let mut markers = Markers::default();
+        if !subagent {
+            codex_pauses(text, &mut markers);
+            markers.attention = crate::usage::attention::codex_signals(text);
+        }
+        Self {
+            log: parse_codex(text, root, subagent, ids),
+            markers,
+        }
+    }
+}
+
+/// Parses a rollout that is read for the first time; `None` without a usable `session_meta` line.
+///
+/// Whether a run needs the details is known only once every rollout is seen. Logs for one run read the
+/// claimed rollouts again for them, so that the others cost no time and memory. Logs that several runs
+/// share get them in `details` at once, so that no rollout is read twice.
+fn parse_rollout(
+    path: &Path,
+    text: &str,
+    ids: &HashSet<&str>,
+    shared: bool,
+    details: &mut Files<RolloutDetails>,
+) -> Option<Rollout> {
+    let (id, root, subagent) = codex_meta(text)?;
+    let claims = if shared {
+        let parsed = RolloutDetails::parse(text, &root, subagent, ids);
+        let claims = parsed.log.claims.clone();
+        details.insert(
+            path.to_path_buf(),
+            FileRead::Parsed {
+                bytes: text.len() as u64,
+                log: Rc::new(parsed),
+            },
+        );
+        claims
+    } else if subagent {
+        HashSet::new()
+    } else {
+        codex_claims(text, ids)
+    };
+    Some(Rollout {
+        id,
+        root,
+        subagent,
+        claims,
+    })
 }
 
 /// A rollout's file name without `.jsonl` or `.jsonl.zst`; `None` for any other ending.
@@ -928,7 +985,13 @@ fn recorded_in_name<'a>(name: &str, recorded: &HashSet<&'a str>) -> Option<&'a s
     clippy::too_many_lines,
     reason = "walks the day folders, picks the claimed roots, parses their rollouts and merges the responses in one pass"
 )]
-fn read_codex(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLimits) -> LogRead {
+fn read_codex(
+    root: &Path,
+    window: &RunWindow,
+    logs: &mut ParsedLogs,
+    deadline: Instant,
+    limits: ReadLimits,
+) -> LogRead {
     let mut out = LogRead {
         root_found: root.is_dir(),
         ..LogRead::default()
@@ -940,7 +1003,7 @@ fn read_codex(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLi
     // The reading flags and notes of the shared helpers; moved into `out` at the end.
     let mut state = ReadResult::default();
     let earliest_day = timestamps::day(window.from.saturating_sub(DAY_MS));
-    let mut found: Vec<Found> = Vec::new();
+    let mut found: Vec<(PathBuf, Rollout)> = Vec::new();
     'days: for year in sub_dirs(root) {
         for month in sub_dirs(&year.path()) {
             for day in sub_dirs(&month.path()) {
@@ -978,24 +1041,16 @@ fn read_codex(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLi
                     }
                     let session =
                         recorded_in_name(&file_name, &window.recorded).unwrap_or(&file_name);
-                    let Some(text) = pass.load(&path, session, &mut state) else {
+                    let details = &mut logs.codex_details;
+                    let parse =
+                        |text: &str| parse_rollout(&path, text, &logs.ids, logs.shared, details);
+                    let read = pass.load(&path, session, &mut logs.codex, parse, &mut state);
+                    let Some(rollout) = read.as_deref().and_then(Option::as_ref) else {
                         continue;
                     };
-                    let Some((id, session_root, subagent)) = codex_meta(&text) else {
-                        continue;
-                    };
-                    let claims = if subagent {
-                        HashSet::new()
-                    } else {
-                        codex_claims(&text, &window.ids)
-                    };
-                    found.push(Found {
-                        path,
-                        id,
-                        root: session_root,
-                        subagent,
-                        claims,
-                    });
+                    let mut rollout = rollout.clone();
+                    rollout.claims = window.claims_in(&rollout.claims);
+                    found.push((path, rollout));
                 }
             }
         }
@@ -1003,6 +1058,7 @@ fn read_codex(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLi
     // A subagent's rollout names the run only through its root session, so the roots decide.
     let claimed_roots: HashSet<String> = found
         .iter()
+        .map(|(_, rollout)| rollout)
         .filter(|rollout| {
             !rollout.claims.is_empty()
                 || window.recorded.contains(rollout.id.as_str())
@@ -1020,21 +1076,23 @@ fn read_codex(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLi
     let mut by_root: BTreeMap<String, Root> = BTreeMap::new();
     // A response that two rollouts hold counts once, with the largest counts.
     let mut seen: BTreeMap<String, Response> = BTreeMap::new();
-    for rollout in found.iter().filter(|r| claimed_roots.contains(&r.root)) {
+    for (path, rollout) in &found {
+        if !claimed_roots.contains(&rollout.root) {
+            continue;
+        }
         if pass.over_limit(&mut state) {
             break;
         }
-        // Only a claimed rollout is read again, to parse it.
-        let Some(text) = pass.load(&rollout.path, &rollout.root, &mut state) else {
+        let (root, files) = (&rollout.root, &mut logs.codex_details);
+        let parse = |text: &str| RolloutDetails::parse(text, root, rollout.subagent, &logs.ids);
+        let Some(details) = pass.load(path, root, files, parse, &mut state) else {
             continue;
         };
-        let parsed = parse_codex(&text, &rollout.root, rollout.subagent, &window.ids);
-        let attention = (!rollout.subagent).then(|| crate::usage::attention::codex_signals(&text));
-        let mut pauses = Markers::default();
-        if !rollout.subagent {
-            codex_pauses(&text, &mut pauses);
-        }
-        drop(text);
+        let parsed = &details.log;
+        // A subagent rollout whose own responses ran a Jidoka command driving a run (changing its state, not
+        // only reading it) is that run's coordinator (a plan step agent), so its responses are not subagent
+        // usage. It still does not claim the session.
+        let own_run = window.names_any(&parsed.drives);
         let entry = by_root.entry(rollout.root.clone()).or_insert_with(|| Root {
             claims: HashSet::new(),
             has_subagent_logs: false,
@@ -1046,13 +1104,10 @@ fn read_codex(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLi
         entry.has_subagent_logs |= rollout.subagent;
         entry.skipped.add(&parsed.skipped);
         entry.any_response |= !parsed.responses.is_empty();
-        entry.markers.skills.extend(parsed.skills);
-        entry
-            .markers
-            .attention
-            .extend(attention.into_iter().flatten());
-        entry.markers.absorb(pauses);
-        for (key, response) in parsed.responses {
+        entry.markers.skills.extend(parsed.skills.iter().cloned());
+        entry.markers.absorb(details.markers.clone());
+        for (key, mut response) in parsed.responses.iter().cloned() {
+            response.subagent &= !own_run;
             match seen.get_mut(&key) {
                 Some(existing) => {
                     merge_repeat(existing, &response);

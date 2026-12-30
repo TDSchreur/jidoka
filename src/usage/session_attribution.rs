@@ -8,7 +8,7 @@ use crate::{
     agent::Agent,
     run::{Run, Stage},
     usage::agent_logs::{
-        LogSession, ReadLimits, ReadResult, Response, Roots, RunWindow, read_sessions,
+        LogSession, ParsedLogs, ReadLimits, ReadResult, Response, Roots, RunWindow, read_sessions,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -108,7 +108,8 @@ pub(crate) struct Attribution<'s> {
 
 /// Reads the session logs that may hold `target`'s work, within `deadline` and `limits`. `runs` holds
 /// every run, so the runs that overlap `target` are read too. The Run's recorded Agent homes replace
-/// `roots` for their agents.
+/// `roots` for their agents. With `shared`, made for all of `runs`, a log that an earlier scan read is not
+/// read again.
 ///
 /// # Errors
 ///
@@ -117,6 +118,7 @@ pub(crate) fn scan<'a>(
     target: &'a Run,
     runs: &'a [Run],
     roots: &Roots,
+    shared: Option<&mut ParsedLogs>,
     deadline: Instant,
     limits: ReadLimits,
 ) -> Result<SessionScan<'a>, &'static str> {
@@ -127,7 +129,13 @@ pub(crate) fn scan<'a>(
     // this also keeps the scan from reaching back to the oldest run there is.
     let window = RunWindow::new(target, runs, first.at);
     let roots = roots.for_run(target);
-    let read = read_sessions(&roots, &window, deadline, limits);
+    let read = match shared {
+        Some(logs) => read_sessions(&roots, &window, logs, deadline, limits),
+        None => {
+            let mut logs = ParsedLogs::for_window(&window);
+            read_sessions(&roots, &window, &mut logs, deadline, limits)
+        }
+    };
     Ok(SessionScan {
         target,
         first,

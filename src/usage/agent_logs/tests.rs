@@ -4,15 +4,24 @@
 use super::*;
 use crate::{
     run::Run,
-    usage::{self, requests},
+    usage::{self, requests, session_attribution},
 };
 use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 use serde_json::json;
-use std::time::Duration;
+use std::{cell::RefCell, time::Duration};
 
 /// 2026-11-05T10:00:00Z.
 const T0: u64 = 1_793_872_800_000;
 const RUN: &str = "1793872800000000001";
+
+thread_local! {
+    /// The log files read on this test's thread, in order.
+    static FILES_READ: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn note_file_read(path: &Path) {
+    FILES_READ.with_borrow_mut(|files| files.push(path.to_path_buf()));
+}
 
 fn iso(offset_seconds: u64) -> String {
     crate::timestamps::iso(T0 + offset_seconds * 1000)
@@ -121,7 +130,13 @@ fn usage_and_requests_count_the_same_responses_and_tokens_for_every_agent() {
         assert_eq!(used, requests.total.tokens, "{agent}: tokens");
         assert_eq!(requests.total.requests, 2, "{agent}: requests");
         let window = RunWindow::new(&target, runs, T0);
-        let read = read_sessions(&roots, &window, deadline, ReadLimits::default());
+        let read = read_sessions(
+            &roots,
+            &window,
+            &mut ParsedLogs::for_window(&window),
+            deadline,
+            ReadLimits::default(),
+        );
         let entries: usize = read.sessions.iter().map(|s| s.responses.len()).sum();
         assert_eq!(entries, 2, "{agent}: responses read");
         assert_eq!(usage.sessions.len(), 1, "{agent}: sessions in usage");
@@ -176,6 +191,7 @@ fn claude_and_copilot_report_the_one_hour_part_of_cache_writes() {
     let read = read_sessions(
         &roots,
         &window,
+        &mut ParsedLogs::for_window(&window),
         Instant::now() + Duration::from_secs(30),
         ReadLimits::default(),
     );
@@ -227,6 +243,7 @@ fn copilot_deduplicates_copied_usage_events_without_call_ids() {
     let read = read_sessions(
         &roots,
         &window,
+        &mut ParsedLogs::for_window(&window),
         Instant::now() + Duration::from_secs(30),
         ReadLimits::default(),
     );
@@ -327,6 +344,7 @@ fn read_recorded(files: &[(&str, Vec<String>)], session: &str) -> (HashSet<Strin
     let read = read_sessions(
         &roots,
         &window,
+        &mut ParsedLogs::for_window(&window),
         Instant::now() + Duration::from_secs(30),
         ReadLimits::default(),
     );
@@ -558,6 +576,7 @@ fn read_codex_files(files: &[(String, Vec<u8>)], recorded: &[&str]) -> ReadResul
     read_sessions(
         &roots,
         &window,
+        &mut ParsedLogs::for_window(&window),
         Instant::now() + Duration::from_secs(30),
         ReadLimits::default(),
     )
@@ -826,4 +845,179 @@ fn codex_commands_claim_when_read_with_the_shell_the_log_names() {
         let log = lines.join("\n");
         assert_eq!(!codex::codex_claims(&log, &ids).is_empty(), claims, "{log}");
     }
+}
+
+/// A session of each agent with a coordinator response at each of `main` and a subagent response at 20 s
+/// and at 220 s; the last one updates run `driven`.
+fn sessions_with_subagents(main: &[u64], driven: &str) -> Vec<(&'static str, Vec<String>)> {
+    let update = format!("jidoka run update {driven} build running");
+    let claude = |at: u64, command: &str| {
+        json!({"type": "assistant", "timestamp": iso(at), "requestId": format!("req-{at}"),
+            "message": {"id": format!("m{at}"), "model": "claude-test", "role": "assistant",
+                "content": [{"type": "tool_use", "id": format!("t{at}"), "name": "Bash", "input": {"command": command}}],
+                "usage": {"input_tokens": 10, "output_tokens": 5}}})
+        .to_string()
+    };
+    let codex_meta = |id: &str| {
+        vec![
+            json!({"type": "session_meta", "timestamp": iso(0), "payload": {"id": id, "session_id": "cdx1"}}).to_string(),
+            json!({"type": "turn_context", "timestamp": iso(0), "payload": {"model": "gpt-test", "turn_id": "turn-1"}}).to_string(),
+        ]
+    };
+    let codex = |at: u64, command: &str| {
+        [
+            codex_call(json!({"cmd": command})),
+            json!({"type": "token_usage_record", "timestamp": iso(at), "payload": {"response_id": format!("r{at}"),
+                "turn_id": "turn-1", "usage": {"input_tokens": 10, "output_tokens": 5}}}).to_string(),
+        ]
+    };
+    let copilot = |at: u64, command: &str, agent: Option<&str>| {
+        let initiator = if agent.is_some() {
+            "sub-agent"
+        } else {
+            "agent"
+        };
+        [
+            json!({"type": "assistant.message", "timestamp": iso(at), "data": {"apiCallId": format!("a{at}"), "content": "",
+                "toolRequests": [{"toolCallId": format!("t{at}"), "name": "bash", "arguments": {"command": command}}]}})
+            .to_string(),
+            json!({"type": "session.usage_record", "timestamp": iso(at), "agentId": agent, "data": {"usage": {
+                "apiCallId": format!("a{at}"), "model": "gpt-test", "inputTokens": 10, "outputTokens": 5,
+                "initiator": initiator}}})
+            .to_string(),
+        ]
+    };
+    let subagent = [(20, "ls"), (220, update.as_str())];
+
+    let mut codex_main = codex_meta("cdx1");
+    codex_main.extend(main.iter().flat_map(|at| codex(*at, "ls")));
+    let mut codex_sub = codex_meta("sub-a");
+    codex_sub.extend(
+        subagent
+            .iter()
+            .flat_map(|(at, command)| codex(*at, command)),
+    );
+    let mut copilot_log: Vec<String> = main
+        .iter()
+        .flat_map(|at| copilot(*at, "ls", None))
+        .collect();
+    copilot_log.extend(
+        subagent
+            .iter()
+            .flat_map(|(at, command)| copilot(*at, command, Some("agent-a"))),
+    );
+    vec![
+        (
+            "claude/projects/slug/s1.jsonl",
+            main.iter().map(|at| claude(*at, "ls")).collect(),
+        ),
+        (
+            "claude/projects/slug/s1/subagents/agent-a.jsonl",
+            subagent
+                .iter()
+                .map(|(at, command)| claude(*at, command))
+                .collect(),
+        ),
+        (ROLLOUT, codex_main),
+        (
+            "codex/sessions/2026/11/05/rollout-2026-11-05T10-00-20-sub-a.jsonl",
+            codex_sub,
+        ),
+        ("copilot/session-state/cop1/events.jsonl", copilot_log),
+    ]
+}
+
+#[test]
+fn pooled_runs_read_each_log_once_and_get_the_requests_they_get_alone() {
+    let home = tempfile::tempdir().unwrap();
+    let other_home = tempfile::tempdir().unwrap();
+    let later = "1793872800000000002";
+    let write_log = |path: PathBuf, lines: &[String]| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, lines.join("\n") + "\n").unwrap();
+    };
+    let logs = sessions_with_subagents(&[10, 60, 210], later);
+    for (file, lines) in &logs {
+        write_log(home.path().join(file), lines);
+    }
+    // A log that no run claims, and one in the Claude home that a run recorded.
+    write_log(
+        home.path().join("claude/projects/slug/unclaimed.jsonl"),
+        &claude_log()[1..],
+    );
+    write_log(
+        other_home.path().join("projects/slug/s2.jsonl"),
+        &claude_log(),
+    );
+    let run = |id: &str, start: u64, end: u64, sessions: &[&str]| -> Run {
+        serde_json::from_value(json!({
+            "id": id, "title": "t", "gates": [], "project": "/p", "stage": "finish", "status": "done",
+            "timeline": [{"at": T0 + start * 1000, "stage": "build"}],
+            "finished_at": T0 + end * 1000, "sessions": sessions,
+            "usage": {"status": "tracked", "collected_at": 0},
+        }))
+        .unwrap()
+    };
+    let shared = ["s1", "cdx1", "cop1"];
+    let mut elsewhere = run(RUN, 0, 30, &["s2"]);
+    elsewhere.agent_homes.insert(
+        "claude".to_string(),
+        other_home.path().to_str().unwrap().to_string(),
+    );
+    let runs = [
+        elsewhere,
+        run(later, 200, 300, &shared),
+        run("1793872800000000003", 0, 100, &shared),
+        // Overlaps the run before it, so the responses at 60 s are ambiguous.
+        run("1793872800000000004", 50, 100, &shared),
+    ];
+    let roots = Roots::from_homes(|agent| home.path().join(agent.name()));
+    let (now, deadline) = (T0 + 1_000_000, Instant::now() + Duration::from_secs(30));
+    let limits = ReadLimits::default();
+
+    let mut shared_logs = ParsedLogs::shared_by(&runs);
+    let results: Vec<_> = runs
+        .iter()
+        .map(|run| {
+            let alone = requests::analyze(run, &runs, &roots, now, deadline, limits);
+            let logs = Some(&mut shared_logs);
+            let scan = session_attribution::scan(run, &runs, &roots, logs, deadline, limits);
+            let pooled = requests::analyze_scan(run, scan, now);
+            assert_eq!(pooled, alone);
+            (
+                pooled.total.requests,
+                pooled.subagents.requests,
+                pooled.ambiguous.requests,
+            )
+        })
+        .collect();
+    // Per agent: the subagent is the later run's own coordinator, but only a subagent for the earlier run.
+    assert_eq!(results, [(2, 0, 0), (6, 0, 0), (6, 3, 3), (0, 0, 3)]);
+
+    // A reused log still counts for the limits of each run's own reading.
+    for limits in [
+        ReadLimits { files: 2, ..limits },
+        ReadLimits { bytes: 1, ..limits },
+    ] {
+        let mut shared_logs = ParsedLogs::shared_by(&runs);
+        for run in &runs[1..] {
+            let alone = requests::analyze(run, &runs, &roots, now, deadline, limits);
+            let logs = Some(&mut shared_logs);
+            let scan = session_attribution::scan(run, &runs, &roots, logs, deadline, limits);
+            assert_eq!(requests::analyze_scan(run, scan, now), alone);
+            let cut_short = |note: &String| note.contains("stopped at its limit");
+            assert!(alone.notes.iter().any(cut_short), "{alone:?}");
+        }
+    }
+
+    FILES_READ.take();
+    let options = usage::requests_pool::PoolOptions::default();
+    let pooled = usage::requests_pool::pool(&runs, &roots, now, deadline, limits, &options);
+    assert_eq!(pooled.total.requests, 14);
+    let mut read = FILES_READ.take();
+    let files = read.len();
+    read.sort();
+    read.dedup();
+    assert_eq!(files, read.len(), "a log was read twice");
+    assert_eq!(files, logs.len() + 2);
 }

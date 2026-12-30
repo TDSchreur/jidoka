@@ -64,7 +64,7 @@ fn scan_limited<'a>(
     limits: ReadLimits,
 ) -> SessionScan<'a> {
     let deadline = Instant::now() + Duration::from_secs(30);
-    scan(target, runs, &roots(home), deadline, limits)
+    scan(target, runs, &roots(home), None, deadline, limits)
         .unwrap_or_else(|reason| panic!("the run has a timeline: {reason}"))
 }
 
@@ -244,6 +244,7 @@ fn a_scan_with_no_log_folders_or_no_timeline_says_why() {
         &untimed,
         std::slice::from_ref(&untimed),
         &roots(home.path()),
+        None,
         deadline,
         ReadLimits::default(),
     );
