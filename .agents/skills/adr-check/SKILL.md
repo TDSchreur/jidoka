@@ -7,7 +7,7 @@ description: Decide whether a change needs an ADR in docs/adr/ and write it when
 
 Decide whether the change in the current worktree needs an ADR in `docs/adr/`, and write it when it does. The ADR belongs in the same pull request as the change, so the rejected alternatives are not lost.
 
-1. Read the diff against the base branch (`git diff <base>...HEAD`) and the format in `skills/jidoka-domain-modeling/ADR-FORMAT.md`.
+1. Read the full worktree change against the base branch: use `git diff --merge-base <base>` for committed, staged and unstaged changes, and `git ls-files --others --exclude-standard` to find untracked files and read their contents. Also read the format in `skills/jidoka-domain-modeling/ADR-FORMAT.md`.
 
 2. An ADR is needed when the change involves a real trade-off and is hard to reverse or surprising. In this project that usually means a change that:
    - sets or changes a format or contract between parts, such as the data folder layout, the dashboard API, tokens or the run record;
