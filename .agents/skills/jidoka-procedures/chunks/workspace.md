@@ -10,7 +10,7 @@ In this project's checkout, the bundled skills are in `skills/<name>/`; in an in
 
 ## Continuing a run
 
-When the user asks you to continue an existing run, or gives you a run ID, read its context with `jidoka run inspect <id>` (`--json` for structured output) before changing anything, and check the recorded state against reality. Fields shown as unknown were never recorded: do not guess them.
+When the user asks you to continue an existing run, or gives you a run ID, read its context with `jidoka run inspect <id>` (`--json` for structured output) before changing anything, and check the recorded state against reality. Fields shown as unknown were never recorded: do not guess them. A run that `begin` blocked for a session warning is resumed as Workspace describes when this is the fresh session the user started for it.
 
 Run `jidoka run check <id>` to compare the recorded state with the repository. It only reads. It reports each check below as matching, differing (with what it found) or unknown, and as not checked when it needs a worktree that is missing or differs. It exits 0 when nothing differs and 2 when something does. Every uncommitted change counts as a difference, so judge whether a listed change is expected. The checks:
 
@@ -43,7 +43,7 @@ If it ends with a blocked run and a retry command, fix what the reason says (or 
 `begin` also adds missing `.jidoka/` and `.scratch/` entries to the clone's `.git/info/exclude` and reports them (`exclude_added` in `--json`) or a warning; nothing to commit, as `.gitignore` is left alone.
 If the worktree cannot be created, mark the run blocked with the reason and stop.
 
-If `begin` prints a session warning (`session_warning` in `--json`: this agent session is already recorded on another run), stop before doing any run work. Tell the user, name the fresh-session command from the warning, and ask whether to continue the new run in a fresh session (they start one and give you the run ID, which the continuation procedure picks up) or here anyway. When the warning says the other run is unfinished, say in the question that continuing here leaves the new run's token usage untracked unless that run is finished or cleaned up first. Do not carry on until they answer. Never clear or compact the session yourself.
+If `begin` prints a session warning (`session_warning` in `--json`: this agent session is already recorded on another run), stop before doing any run work. Tell the user, name the fresh-session command from the warning, and ask whether to continue the new run in a fresh session (they start one and give you the run ID, which the continuation procedure picks up) or here anyway. When the warning says the other run is unfinished, say in the question that continuing here leaves the new run's token usage untracked unless that run is finished or cleaned up first. Do not carry on until they answer. `begin` has blocked the run while it waits (if the warning says it could not, run `jidoka run block` yourself); once the user answers, whoever continues (this session or the fresh one) runs `jidoka run resume <id> --source "<the user's choice>"`, then `jidoka run next <id>`. Never clear or compact the session yourself.
 
 Run every later stage from the run's worktree: Define files, Build, checks, `jidoka run update` commands, commit, push and the pull request. A writable worktree does not necessarily grant write access to shared Git metadata or the network: report any permission you need rather than assuming it.
 
