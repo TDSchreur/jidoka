@@ -44,6 +44,7 @@ Put this in every spawned agent's prompt, adapted to the plan, because nobody is
 - Work the step through to the end: implement, run the project's required verification, open the pull request, wait for required checks, fix failures, and merge once checks pass. The user authorized merging for this plan, only into the base branch the plan names (when it names none, the project's documented pull request base, else the remote's default branch).
 - Do the project's post-merge steps (cleanup, reinstall or refresh) when its instructions or the plan require them.
 - Follow the project's own instructions, including any rule about which workflow or skill to start with.
+- When the step uses a jidoka run and `jidoka run begin` warns that this session is already recorded on earlier runs, that is expected if those runs are finished. Do not stop to ask: with the new run's ID, run `jidoka run resume <id> --source "the earlier runs on this session are finished"`, then get the instructions with `jidoka run next <id>` and carry on.
 - Stay within the step's scope. When a prerequisite is missing, or the step needs a decision that cannot be made safely (for example a contract change that needs a human-owned decision record), stop and report **BLOCKED** with the reason instead of guessing.
 - Finish with a compact report of about 15 lines: run or branch, pull request URL, merged yes/no, verification commands and results, which plan outcomes are verified, and deviations from the plan.
 
