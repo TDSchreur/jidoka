@@ -25,6 +25,8 @@ pub(crate) trait RunApi {
     fn get(&self, id: &str) -> Result<RunSummary, String>;
     fn workspace_ready(&self, id: &str, options: &[&str]) -> Result<(), String>;
     fn workspace_blocked(&self, id: &str, reason: &str) -> Result<(), String>;
+    /// Blocks a running run as `jidoka run block` does, so only an explicit resume clears it.
+    fn block(&self, id: &str, reason: &str) -> Result<(), String>;
     /// Every run, whatever its status, that records this agent session.
     fn runs_with_session(&self, session: &str) -> Result<Vec<SessionRun>, String>;
 }
@@ -144,7 +146,8 @@ pub(crate) struct Begun {
     pub(crate) exclude_added: Vec<String>,
     /// Why the exclude file could not be updated; the run itself is fine.
     pub(crate) exclude_warning: Option<String>,
-    /// Set when this agent session is already recorded on another run; the run itself is fine.
+    /// Set when this agent session is already recorded on another run; the workspace is fine, and the run is
+    /// blocked until the user says where to continue (or the warning says it could not be).
     pub(crate) session_warning: Option<String>,
     /// The other runs that record this agent session; empty without a session warning.
     pub(crate) session_runs: Vec<SessionRun>,
@@ -177,6 +180,8 @@ pub(crate) enum BeginError {
 
 /// Reasons are kept short: the dashboard shows one on the run's card.
 const MAX_REASON_CHARS: usize = 300;
+/// Why `begin` blocks a run whose agent session is recorded elsewhere.
+const SESSION_BLOCK_REASON: &str = "Agent session is already recorded on another run; answer whether to continue here or in a fresh session";
 /// The highest numeric suffix tried when a derived run name is taken: a hundred clashes means something is wrong.
 const MAX_NAME_SUFFIX: u32 = 99;
 /// A derived branch name is cut to this length, so it stays short to type and read.
@@ -328,6 +333,19 @@ fn session_warning(
     (Some(warning), others)
 }
 
+/// Blocks a warned run while the user decides where to continue it, and adds to the warning how to go on.
+fn block_for_answer(api: &dyn RunApi, run: &str, mut warning: String) -> String {
+    match api.block(run, SESSION_BLOCK_REASON) {
+        Ok(()) => warning.push_str(&format!(
+            " Run {run} is blocked until the user answers. Before continuing it, here or in a fresh session, run `jidoka run resume {run} --source \"<what the user chose>\"`."
+        )),
+        Err(error) => warning.push_str(&format!(
+            " Run {run} could not be marked blocked ({error}); run `jidoka run block {run} --reason \"{SESSION_BLOCK_REASON}\"`."
+        )),
+    }
+    warning
+}
+
 /// The `run update` options that record a ready workspace.
 fn ready_args<'a>(
     options: &'a Options,
@@ -377,7 +395,8 @@ pub(crate) fn begin(
     }
     let (session_warning, session_runs) =
         session_warning(api, session.as_ref(), options.run.as_deref());
-    // A warned session is told to stop, so the run must not claim its usage; the fresh session records itself.
+    // A warned session is told to stop (and its run is blocked below), so the run must not claim its usage;
+    // the fresh session records itself.
     let session = session.filter(|_| session_warning.is_none());
     let (run, title) = match &options.run {
         Some(id) => {
@@ -422,6 +441,9 @@ pub(crate) fn begin(
                 Ok(()) => {
                     let (exclude_added, exclude_warning) =
                         exclude_run_folders(Path::new(&workspace.worktree));
+                    // Blocked only once the workspace is recorded: a failure before this has its own block and retry.
+                    let session_warning =
+                        session_warning.map(|warning| block_for_answer(api, &run, warning));
                     Ok(Begun {
                         run,
                         worktree: workspace.worktree,

@@ -413,6 +413,15 @@ impl crate::run::begin::RunApi for ServerApi {
         )
     }
 
+    fn block(&self, id: &str, reason: &str) -> Result<(), String> {
+        send_lifecycle(
+            id,
+            &LifecycleRequest::Block {
+                reason: reason.into(),
+            },
+        )
+    }
+
     fn runs_with_session(
         &self,
         session: &str,
