@@ -1,0 +1,3 @@
+interface:
+  display_name: "Review Pull Request"
+  short_description: "Review a colleague’s pull request"

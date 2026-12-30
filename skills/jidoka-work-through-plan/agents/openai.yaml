@@ -1,0 +1,3 @@
+interface:
+  display_name: "Work Through Plan"
+  short_description: "Execute a multi-step plan one step at a time"
