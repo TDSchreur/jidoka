@@ -72,11 +72,11 @@ main() {
   # Built in a subshell so the command keeps the caller's arguments, and before HOME changes: cargo and rustup use it.
   # The path is made absolute because the command runs elsewhere and CARGO_TARGET_DIR may be relative.
   bin=$(
-    cd -- "$root"
-    cargo build --locked --quiet >&2
-    cd -- "${CARGO_TARGET_DIR:-target}/debug"
-    pwd
-  )
+    cd -- "$root" &&
+      cargo build --locked --quiet >&2 &&
+      cd -- "${CARGO_TARGET_DIR:-target}/debug" &&
+      pwd
+  ) || fail 'The build failed, so nothing was run.'
 
   trap cleanup EXIT
   trap 'exit 129' HUP
