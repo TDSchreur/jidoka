@@ -40,7 +40,7 @@ Approval comes only from the spec's Compatibility section (or, in a spec without
 
 ### 3. Spawn the review sub-agent
 
-Run the review in one fresh sub-agent in the foreground, so the diff and the code it reads stay out of the caller's context.
+Run the review in one fresh sub-agent in the foreground, so the diff and the code it reads stay out of the caller's context. On Codex, start it with `fork_turns: "none"` on `spawn_agent`, with or without a model from the caller.
 
 If the caller gives you a model and an effort for the review agent, start the sub-agent with them as "Starting a routed agent" in [model-routing.md](../jidoka-procedures/chunks/model-routing.md) of `jidoka-procedures` describes, and start a fresh subagent, not a fork, since a fork ignores `model`. That section also covers the check of the model the agent ran on; when it finds a different model, report that with the fallback line from "Reporting" in the same file. On a host it does not cover, use that host's own way of setting a subagent's model and effort. When the host does not take the model or refuses a setting, follow the bullet in "Starting a routed agent" that starts "If no entry's model is one the host takes", and report it with the "model routing not applied: <reason>" line from "Reporting" (when every listed model failed, the "model routing not applied: no listed model was accepted (<reason>)" line). Without a model and effort from the caller, start the sub-agent exactly as described here.
 

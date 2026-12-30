@@ -46,7 +46,7 @@ On top of whatever the repo documents, the Standards axis always carries the sme
 
 ### 4. Spawn both sub-agents in parallel
 
-Issue both sub-agent calls together, in the foreground, and aggregate the reports they return. Start both with a fresh context, not as forks, with or without a model from the caller, so neither takes over the opinions of this session.
+Issue both sub-agent calls together, in the foreground, and aggregate the reports they return. Start both with a fresh context, not as forks, with or without a model from the caller, so neither takes over the opinions of this session. On Codex, that means `fork_turns: "none"` on `spawn_agent`, with or without a model from the caller.
 
 If the caller gives you a model and an effort for the review agents, start both sub-agents with them as "Starting a routed agent" in [model-routing.md](../jidoka-procedures/chunks/model-routing.md) of `jidoka-procedures` describes, and start fresh subagents, not forks, since a fork ignores `model`. That section also covers the check of the model each agent ran on; when it finds a different model, report that with the fallback line from "Reporting" in the same file. On a host it does not cover, use that host's own way of setting a subagent's model and effort. When the host does not take the model or refuses a setting, follow the bullet in "Starting a routed agent" that starts "If no entry's model is one the host takes", and report it with the "model routing not applied: <reason>" line from "Reporting" (when every listed model failed, the "model routing not applied: no listed model was accepted (<reason>)" line). Without a model and effort from the caller, start the sub-agents exactly as described here.
 
