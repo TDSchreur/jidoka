@@ -2087,6 +2087,50 @@ fn a_collection_without_logs_keeps_the_warning_the_kept_usage_supports() {
     assert_eq!(warnings(), first);
 }
 
+#[test]
+fn kept_counts_name_every_possible_cause_once_and_replace_the_earlier_note() {
+    let world = World::new();
+    let target = full_run(RUN_A);
+    world.write(
+        "claude/projects/-w/S1.jsonl",
+        &[
+            mention(RUN_A),
+            claude_line(
+                "S1",
+                10,
+                "m1",
+                "r1",
+                "claude-opus-5",
+                (10, 0, 0, 1),
+                0,
+                false,
+            ),
+        ],
+    );
+    let mut old = world.collect(&target, std::slice::from_ref(&target));
+    let replaced = "the counts kept from an earlier reading are higher than the latest reading found: a session log is no longer available, or its work is now shared with another run";
+    old.notes = vec!["an unrelated note".to_string(), replaced.to_string()];
+    let fewer = Usage::not_tracked("nothing found", T0);
+
+    let kept = keep_more(Some(&old), fewer.clone());
+
+    assert_eq!(kept.status, UsageStatus::Partial);
+    assert_eq!(kept.rows, old.rows);
+    let [unrelated, note] = kept.notes.as_slice() else {
+        panic!("expected two notes: {:?}", kept.notes);
+    };
+    assert_eq!(unrelated, "an unrelated note");
+    assert_ne!(note, replaced);
+    for cause in [
+        "no longer available",
+        "shared with another run",
+        "no longer belongs to this run",
+    ] {
+        assert!(note.contains(cause), "{note}");
+    }
+    assert_eq!(keep_more(Some(&kept), fewer).notes, kept.notes);
+}
+
 // --- skills ------------------------------------------------------------------------------------------
 
 fn claude_skill_line(at: u64, skill: &str) -> String {
