@@ -9,9 +9,9 @@ status: accepted
 ## Considered Options
 
 - **Tell the analysing skill to avoid the commands.** Rejected: it needs their output, and every other reader of a run has the same problem.
-- **Make `run resume` a claim.** Rejected: it is not needed.
+- **Make `run resume` a claim too, for continuing agents.** Rejected: `run advance` and `run update` already record the session of an agent that works on the run.
 
 ## Consequences
 
 - A continuing agent that has only run `run check` or `run stats` is not counted until it records its session on the run or runs a claiming command such as `run update`. Its whole session then counts, including the earlier part inside the run's time.
-- Stored usage that already includes an observer is not lowered right away. When a new reading finds fewer fresh tokens, the stored counts are kept and marked partial. A later reading with at least as many fresh tokens replaces them, without the observer.
+- Stored usage that already includes an observer can stay too high for good. When a new reading finds fewer fresh tokens, the stored counts are kept and marked partial, and only a later reading with at least as many fresh tokens replaces them. A done run is normally not read again.
