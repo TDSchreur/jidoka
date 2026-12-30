@@ -19,16 +19,17 @@ impl AgentLogs for ClaudeLogs {
         &self,
         root: &Path,
         window: &RunWindow,
+        logs: &mut ParsedLogs,
         deadline: Instant,
         limits: ReadLimits,
     ) -> LogRead {
-        read_claude(root, window, deadline, limits)
+        read_claude(root, window, logs, deadline, limits)
     }
 }
 
 /// What one Claude Code log file gave. Lines that looked like a response but could not be used are
 /// counted, so the notes can say so instead of silently looking complete.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ClaudeLog {
     /// Responses by key; Claude Code writes one per content block, so a response counts once.
     responses: BTreeMap<String, Response>,
@@ -412,13 +413,58 @@ fn claude_skills(text: &str, parsed: &mut Markers) {
     }
 }
 
+/// One parsed Claude Code log file.
+#[derive(Clone, Default)]
+pub(super) struct ClaudeFile {
+    log: ClaudeLog,
+    markers: Markers,
+}
+
+impl ClaudeFile {
+    /// Parses a session's main transcript. It stays empty when no run in `ids` can claim the session, so
+    /// unclaimed sessions cost no memory.
+    fn main(
+        text: &str,
+        session: &str,
+        ids: &HashSet<&str>,
+        recorded: &HashSet<&str>,
+    ) -> ClaudeFile {
+        let log = parse_claude(text, session, false, ids);
+        if log.claims.is_empty() && !recorded.contains(session) {
+            return ClaudeFile::default();
+        }
+        let mut markers = Markers::default();
+        claude_pauses(text, &mut markers);
+        claude_skills(text, &mut markers);
+        markers.attention = crate::usage::attention::claude_signals(text);
+        ClaudeFile { log, markers }
+    }
+
+    /// Parses the transcript of one of the session's subagents, whose attention signals do not count.
+    fn subagent(text: &str, session: &str, ids: &HashSet<&str>) -> ClaudeFile {
+        let mut markers = Markers::default();
+        claude_pauses(text, &mut markers);
+        claude_skills(text, &mut markers);
+        ClaudeFile {
+            log: parse_claude(text, session, true, ids),
+            markers,
+        }
+    }
+}
+
 /// Reads the Claude Code logs under `root`: every session that executed a Jidoka command naming a run in
 /// the window, or was recorded for one, together with the logs of its subagents.
 #[expect(
     clippy::too_many_lines,
     reason = "walks the session folders, parses each log with its subagents and merges the responses in one pass"
 )]
-fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadLimits) -> LogRead {
+fn read_claude(
+    root: &Path,
+    window: &RunWindow,
+    logs: &mut ParsedLogs,
+    deadline: Instant,
+    limits: ReadLimits,
+) -> LogRead {
     let mut out = LogRead {
         root_found: root.is_dir(),
         ..LogRead::default()
@@ -450,18 +496,18 @@ fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadL
             if pass.stale(&path) {
                 continue;
             }
-            let Some(text) = pass.load(&path, &stem, &mut state) else {
+            let parse = |text: &str| ClaudeFile::main(text, &stem, &logs.ids, &logs.recorded);
+            let Some(main) = pass.load(&path, &stem, &mut logs.claude, parse, &mut state) else {
                 continue;
             };
-            let mut parsed = parse_claude(&text, &stem, false, &window.ids);
-            if parsed.claims.is_empty() && !window.recorded.contains(stem.as_str()) {
+            let session_claims = window.claims_in(&main.log.claims);
+            if session_claims.is_empty() && !window.recorded.contains(stem.as_str()) {
                 continue;
             }
-            let mut markers = Markers::default();
-            claude_pauses(&text, &mut markers);
-            claude_skills(&text, &mut markers);
-            markers.attention = crate::usage::attention::claude_signals(&text);
-            drop(text);
+            let ClaudeFile {
+                log: mut parsed,
+                mut markers,
+            } = ClaudeFile::clone(&main);
             // The subagents of a session are in its own folder, which is not followed if it is a link.
             let session_dir = slug.path().join(&stem);
             let subagent_dir = session_dir.join("subagents");
@@ -476,14 +522,16 @@ fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadL
                     if pass.over_limit(&mut state) {
                         break;
                     }
-                    if let Some(sub_text) = pass.load(&sub_path, &stem, &mut state) {
-                        let more = parse_claude(&sub_text, &stem, true, &window.ids);
-                        parsed.skipped.add(&more.skipped);
+                    let parse = |text: &str| ClaudeFile::subagent(text, &stem, &logs.ids);
+                    if let Some(sub) =
+                        pass.load(&sub_path, &stem, &mut logs.claude, parse, &mut state)
+                    {
+                        parsed.skipped.add(&sub.log.skipped);
                         // A subagent that ran a Jidoka command driving a run is that run's coordinator (a
                         // plan step agent), not a subagent of it; reading the run does not count. It still
                         // does not claim the session.
-                        let own_run = !more.drives.is_empty();
-                        for (key, mut response) in more.responses {
+                        let own_run = window.names_any(&sub.log.drives);
+                        for (key, mut response) in sub.log.responses.clone() {
                             response.subagent &= !own_run;
                             parsed
                                 .responses
@@ -494,10 +542,7 @@ fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadL
                                 })
                                 .or_insert(response);
                         }
-                        let mut sub_markers = Markers::default();
-                        claude_pauses(&sub_text, &mut sub_markers);
-                        claude_skills(&sub_text, &mut sub_markers);
-                        markers.absorb(sub_markers);
+                        markers.absorb(sub.markers.clone());
                     }
                 }
             }
@@ -527,7 +572,7 @@ fn read_claude(root: &Path, window: &RunWindow, deadline: Instant, limits: ReadL
                 }
             }
             let entry = claims.entry(stem.clone()).or_default();
-            entry.0.extend(parsed.claims);
+            entry.0.extend(session_claims);
             entry.1 |= has_subagent_logs;
             kept.entry(stem).or_default().absorb(markers);
         }

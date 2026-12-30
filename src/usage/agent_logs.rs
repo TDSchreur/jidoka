@@ -34,6 +34,7 @@ use std::{
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
+    rc::Rc,
     time::{Instant, UNIX_EPOCH},
 };
 
@@ -77,11 +78,13 @@ pub(crate) trait AgentLogs: Sync {
     /// Reads the sessions under `root` that the window's runs claim.
     ///
     /// `root` is the Agent's log folder. A session is read when it executed a Jidoka command naming a run in
-    /// the window or was recorded for one (the Session claim), within `deadline` and `limits`.
+    /// the window or was recorded for one (the Session claim), within `deadline` and `limits`. A file that
+    /// `logs` already holds is not read again, but counts for the limits all the same.
     fn read(
         &self,
         root: &Path,
         window: &RunWindow,
+        logs: &mut ParsedLogs,
         deadline: Instant,
         limits: ReadLimits,
     ) -> LogRead;
@@ -328,7 +331,7 @@ pub(crate) fn merge_repeat(into: &mut Response, repeat: &Response) {
 
 /// The pause markers, moments of activity, attention signals and skills one session's logs gave: all but the
 /// responses, which an adapter reads on their own.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Markers {
     pauses: Vec<(PauseKind, u64)>,
     activity: Vec<u64>,
@@ -512,11 +515,25 @@ impl<'a> RunWindow<'a> {
             from,
         }
     }
+
+    /// The runs of the window among `named`, which may also name runs outside it.
+    fn claims_in(&self, named: &HashSet<String>) -> HashSet<String> {
+        named
+            .iter()
+            .filter(|id| self.ids.contains(id.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether `named` holds a run of the window.
+    fn names_any(&self, named: &HashSet<String>) -> bool {
+        named.iter().any(|id| self.ids.contains(id.as_str()))
+    }
 }
 
 /// What an adapter skipped in one session's logs. Lines that looked like a response but could not be used
 /// are counted, so the notes can say so instead of silently looking complete.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Skipped {
     /// Lines that were not valid JSON.
     malformed: usize,
@@ -602,6 +619,85 @@ fn plain_id(id: &str) -> bool {
 
 // --- reading ----------------------------------------------------------------------------------------
 
+/// What reading one log file gave.
+enum FileRead<T> {
+    Parsed {
+        /// The size of the text, which counts for [`ReadLimits`] each time the log is used.
+        bytes: u64,
+        log: Rc<T>,
+    },
+    /// Not a regular file, so not followed.
+    Skipped,
+    TooBig,
+    /// The error that reading gave.
+    Failed(String),
+}
+
+impl<T> FileRead<T> {
+    fn of(path: &Path, parse: impl FnOnce(&str) -> T) -> Self {
+        #[cfg(test)]
+        tests::note_file_read(path);
+        match read_text(path) {
+            Ok(LogFile::Content(text)) => FileRead::Parsed {
+                bytes: text.len() as u64,
+                log: Rc::new(parse(&text)),
+            },
+            Ok(LogFile::Skipped) => FileRead::Skipped,
+            Ok(LogFile::TooBig) => FileRead::TooBig,
+            Err(error) => FileRead::Failed(error.to_string()),
+        }
+    }
+}
+
+/// The log files read so far, by path.
+type Files<T> = HashMap<PathBuf, FileRead<T>>;
+
+/// The parsed logs of one command, so that several runs can use a log that is read once.
+///
+/// A parsed log names every run of the command it claims or drives. Each reading narrows those to its own
+/// [`RunWindow`], so a window may only hold runs these logs were made for.
+pub(crate) struct ParsedLogs<'a> {
+    ids: HashSet<&'a str>,
+    /// The session ids the runs recorded.
+    recorded: HashSet<&'a str>,
+    /// Whether more than one run is read from these logs.
+    shared: bool,
+    claude: Files<claude::ClaudeFile>,
+    /// `None` for a rollout without a usable `session_meta` line.
+    codex: Files<Option<codex::Rollout>>,
+    codex_details: Files<codex::RolloutDetails>,
+    copilot: Files<copilot::CopilotFile>,
+}
+
+impl<'a> ParsedLogs<'a> {
+    /// For one reading, of `window`.
+    pub(crate) fn for_window(window: &RunWindow<'a>) -> Self {
+        Self::new(window.tracked.iter().copied(), false)
+    }
+
+    /// For a reading of each of `runs`.
+    pub(crate) fn shared_by(runs: &'a [Run]) -> Self {
+        Self::new(runs.iter(), true)
+    }
+
+    fn new(runs: impl Iterator<Item = &'a Run>, shared: bool) -> Self {
+        let (mut ids, mut recorded) = (HashSet::new(), HashSet::new());
+        for run in runs {
+            ids.insert(run.id.as_str());
+            recorded.extend(run.sessions.iter().map(String::as_str));
+        }
+        Self {
+            ids,
+            recorded,
+            shared,
+            claude: Files::new(),
+            codex: Files::new(),
+            codex_details: Files::new(),
+            copilot: Files::new(),
+        }
+    }
+}
+
 /// One pass over one agent's logs: what to look for and the limits, and how much has been read so far.
 struct ReadPass<'a> {
     recorded: &'a HashSet<&'a str>,
@@ -642,9 +738,16 @@ impl<'a> ReadPass<'a> {
         out.timed_out || out.truncated
     }
 
-    /// The text of a log, or a note about why not. Only a session that was recorded for a run is
-    /// named in a note, because only then is it known to matter.
-    fn load(&mut self, path: &Path, session: &str, out: &mut ReadResult) -> Option<String> {
+    /// The parsed log at `path`, or a note about why not. It comes from `files` when it was read before.
+    /// Only a session that was recorded for a run is named in a note, because only then is it known to matter.
+    fn load<T>(
+        &mut self,
+        path: &Path,
+        session: &str,
+        files: &mut Files<T>,
+        parse: impl FnOnce(&str) -> T,
+        out: &mut ReadResult,
+    ) -> Option<Rc<T>> {
         let recorded = self.recorded.contains(session);
         let mut note = |text: &str| {
             if recorded {
@@ -654,17 +757,20 @@ impl<'a> ReadPass<'a> {
                 });
             }
         };
-        match read_text(path) {
-            Ok(LogFile::Content(text)) => {
-                self.bytes += text.len() as u64;
-                Some(text)
+        let read = files
+            .entry(path.to_path_buf())
+            .or_insert_with(|| FileRead::of(path, parse));
+        match read {
+            FileRead::Parsed { bytes, log } => {
+                self.bytes += *bytes;
+                Some(Rc::clone(log))
             }
-            Ok(LogFile::Skipped) => None,
-            Ok(LogFile::TooBig) => {
+            FileRead::Skipped => None,
+            FileRead::TooBig => {
                 note("a session log larger than 64 MiB was not read");
                 None
             }
-            Err(error) => {
+            FileRead::Failed(error) => {
                 note(&format!("a session log could not be read: {error}"));
                 None
             }
@@ -673,15 +779,17 @@ impl<'a> ReadPass<'a> {
 }
 
 /// Reads every session log that names a run in the window or was recorded for one, within `deadline`.
+/// Files that `logs` already holds are not read again.
 pub(crate) fn read_sessions(
     roots: &Roots,
     window: &RunWindow,
+    logs: &mut ParsedLogs,
     deadline: Instant,
     limits: ReadLimits,
 ) -> ReadResult {
     let mut out = ReadResult::default();
     for reader in READERS {
-        let read = reader.read(roots.get(reader.agent()), window, deadline, limits);
+        let read = reader.read(roots.get(reader.agent()), window, logs, deadline, limits);
         out.roots_found += usize::from(read.root_found);
         out.timed_out |= read.timed_out;
         out.truncated |= read.truncated;
