@@ -13,7 +13,7 @@ Scaffold the per-repo configuration that the engineering skills assume:
 - **Domain docs**: where `GLOSSARY.md` and ADRs live, and the consumer rules for reading them
 - **Verification**: the project checks to run before merging, and the `.jidoka/jidoka.toml` that tells Jidoka which command its verification gates run and, when the project has a contract a tool can diff, which command its compatibility review runs
 
-The setup output is personal to the person who ran this skill: it goes into a `.jidoka/` folder at the repo root that is kept out of git through the clone's `.git/info/exclude`. Colleagues who do not use Jidoka see no Jidoka files in the repository. `GLOSSARY.md`, `docs/adr/` and the `## Commands` section stay in the repo as ordinary project documents.
+The setup configuration is personal to the person who ran this skill: it goes into a `.jidoka/` folder at the repo root that is kept out of git through the clone's `.git/info/exclude`. `GLOSSARY.md`, `GLOSSARY-MAP.md`, `docs/adr/` and the `## Commands` section are ordinary project documents.
 
 This is a prompt-driven skill, not a deterministic script. Explore, present what you found, confirm with the user, then write.
 
@@ -80,6 +80,8 @@ The defaults are the five canonical roles, each label string equal to its name: 
 
 Offer **multi-context** (a root `GLOSSARY-MAP.md` pointing to per-context `GLOSSARY.md` files) only when exploration found several bounded contexts. Name each one with the evidence (where it lives, and a word that means something different there), then let the user confirm the contexts and the layout.
 
+For a confirmed multi-context layout, draft a root `GLOSSARY-MAP.md` listing the contexts, their glossary paths and known relationships. If a map already exists or a legacy map will be renamed, preserve its contents and propose only the changes needed for the agreed layout.
+
 **Section D: Verification commands.**
 
 Present the checks found during exploration and recommend the complete set required before merging, including any relevant platform-specific checks. Ask the user to confirm or correct them. If none can be inferred, ask the user which commands to run; do not invent commands. If the user has no verification commands, explain that Doctor will report them missing and continue without creating an empty section.
@@ -107,6 +109,7 @@ Show the user a draft of:
 - The agreed `## Commands` section or changes to it, if any
 - The `.jidoka/jidoka.toml` `[verify]` table and, when offered, the `[compat]` table, or the changes to existing ones, if the user agreed to them
 - The contents of `.jidoka/agents/issue-tracker.md`, `.jidoka/agents/domain.md`, and `.jidoka/agents/triage-labels.md` (the last only when `jidoka-triage` is installed)
+- The new or updated `GLOSSARY-MAP.md` when a multi-context layout was confirmed
 - When step 4 applies, the list of moves and removals it will make
 
 Let them edit before writing.
@@ -124,6 +127,8 @@ When step 4 migrated an older layout, its moved files count as existing output: 
 - [issue-tracker-local.md](./issue-tracker-local.md): local-markdown issue tracker
 - [triage-labels.md](./triage-labels.md): label mapping (only if `jidoka-triage` is installed)
 - [domain.md](./domain.md): domain doc consumer rules + layout
+
+For a confirmed multi-context layout, write the agreed root `GLOSSARY-MAP.md` draft. If a map already exists, including one renamed from `CONTEXT-MAP.md`, apply only the agreed changes; do not replace it wholesale.
 
 Write `.jidoka/agents/triage-labels.md` only when `jidoka-triage` is installed and Section B ran. When Section B ran on GitHub, create each configured label the tracker lacks (`gh label create`). On Azure Boards the triage labels are work item tags, which are created the first time they are applied, so there is nothing to create.
 
@@ -148,4 +153,4 @@ This skill no longer writes an `## Agent skills` section: the engineering skills
 
 ### 6. Done
 
-Tell the user the setup is complete, that its output is in `.jidoka/` (kept out of git through `.git/info/exclude`, so there is nothing to commit), where the verification commands were recorded, and which engineering skills will now read from these files. If step 4 ran, list what it moved and removed and remind the user to commit those removals. If no commands were provided, mention that verification remains unconfigured. Mention they can edit `.jidoka/agents/*.md` directly later; re-running this skill is only necessary if they want to switch issue trackers or restart from scratch, and each clone that uses Jidoka runs it once.
+Tell the user the setup is complete, that its configuration is in `.jidoka/` (kept out of git through `.git/info/exclude`), where the verification commands were recorded, and which engineering skills will now read from these files. List the repository files setup created, changed, moved or removed, including the glossary map and the commands section when applicable, and remind the user to commit those changes. Say there is nothing to commit only when setup made no such changes. If no commands were provided, mention that verification remains unconfigured. Mention they can edit `.jidoka/agents/*.md` directly later; re-running this skill is only necessary if they want to switch issue trackers or restart from scratch, and each clone that uses Jidoka runs it once.
