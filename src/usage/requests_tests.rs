@@ -971,6 +971,53 @@ fn codex_direct_shell_calls_get_the_category_of_their_command() {
 }
 
 #[test]
+fn codex_local_shell_outputs_are_attributed_by_call_id() {
+    let world = World::new();
+    world.file(
+        CODEX_FILE,
+        &[
+            codex_meta("abc", None),
+            codex_context(),
+            codex_local_shell_call("immediate", &json!(["git", "commit", "-m", "x"])),
+            json!({"type": "response_item", "timestamp": iso(6), "payload": {
+                "type": "function_call_output", "call_id": "immediate", "output": "abc"}})
+            .to_string(),
+            codex_usage(10, "r1"),
+            codex_local_shell_call("delayed", &json!(["cargo", "test"])),
+            codex_usage(20, "r2"),
+            json!({"type": "response_item", "timestamp": iso(21), "payload": {
+                "type": "function_call_output", "call_id": "delayed", "output": "passed"}})
+            .to_string(),
+            // A legacy item id is not a call id and must not claim an unrelated output.
+            json!({"type": "response_item", "timestamp": iso(22), "payload": {
+                "type": "local_shell_call", "id": "legacy", "action": {
+                    "type": "exec", "command": ["cat", "file"]}}})
+            .to_string(),
+            codex_usage(30, "r3"),
+            json!({"type": "response_item", "timestamp": iso(31), "payload": {
+                "type": "function_call_output", "call_id": "legacy", "output": "unrelated"}})
+            .to_string(),
+        ],
+    );
+    let target = run(RUN_A, 0, Some(100), &["abc"]);
+    let result = world.analyze(&target, std::slice::from_ref(&target));
+    let sizes: Vec<_> = result
+        .categories
+        .iter()
+        .map(|row| (row.category, row.counts.tool_output_bytes))
+        .collect();
+    assert_eq!(
+        sizes,
+        [
+            (Category::Commit, Some(3)),
+            (Category::Verification, Some(6)),
+            (Category::ReadingEditingAnalysis, Some(0)),
+        ]
+    );
+    assert_eq!(result.total.tool_output_bytes, Some(9));
+}
+
+#[test]
 fn a_codex_direct_call_with_an_execution_item_counts_once_and_keeps_its_output_size() {
     let world = World::new();
     world.file(

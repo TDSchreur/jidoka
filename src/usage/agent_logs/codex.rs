@@ -666,9 +666,11 @@ fn response_item(
                 None => open.other_tool = true,
             }
         }
-        // Its id is not tracked: the output of these calls is not counted.
         Some("local_shell_call") => {
             open.any_tool = true;
+            if let Some(call) = payload["call_id"].as_str() {
+                open_calls.insert(call.to_string());
+            }
             match local_shell_command(payload) {
                 Some(command) => open.commands.push(command),
                 None => open.other_tool = true,
