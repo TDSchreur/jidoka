@@ -390,6 +390,7 @@ impl crate::run::begin::RunApi for ServerApi {
         Ok(crate::run::begin::RunSummary {
             title: run.title,
             finished: matches!(run.status, crate::run::RunStatus::Done),
+            blocked: matches!(run.status, crate::run::RunStatus::Blocked),
             worktree: run.worktree,
         })
     }

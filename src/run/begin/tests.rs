@@ -380,6 +380,7 @@ fn api_with_run(title: &str) -> FakeApi {
     *api.existing.borrow_mut() = Some(RunSummary {
         title: title.into(),
         finished: false,
+        blocked: false,
         worktree: None,
     });
     api
@@ -826,6 +827,34 @@ fn a_block_that_fails_still_begins_and_says_how_to_block_by_hand() {
         warning.contains("`jidoka run block 100 --reason "),
         "{warning}"
     );
+}
+
+#[test]
+fn a_run_already_blocked_says_to_resume_it_instead_of_blocking_it() {
+    let project = Project::new();
+    let api = api_with_run("Blocked earlier");
+    api.existing.borrow_mut().as_mut().unwrap().blocked = true;
+    api.session_runs.borrow_mut().extend(
+        api_with_session_run("7", "Earlier work")
+            .session_runs
+            .take(),
+    );
+    api.fail_block.set(true);
+    let resumed = Options {
+        run: Some("100".into()),
+        ..options("")
+    };
+    let current = session("s", None);
+    let begun = begin(&project.repo, &resumed, &api, Some(current), None).unwrap();
+
+    let warning = begun.session_warning.unwrap();
+    assert!(warning.contains("already blocked"), "{warning}");
+    assert!(warning.contains("`jidoka run inspect 100`"), "{warning}");
+    assert!(
+        warning.contains("`jidoka run resume 100 --source "),
+        "{warning}"
+    );
+    assert!(!warning.contains("jidoka run block"), "{warning}");
 }
 
 #[test]

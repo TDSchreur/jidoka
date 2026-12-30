@@ -46,6 +46,7 @@ pub(crate) struct SessionRun {
 pub(crate) struct RunSummary {
     pub(crate) title: String,
     pub(crate) finished: bool,
+    pub(crate) blocked: bool,
     /// The worktree the run records, if it has one already.
     pub(crate) worktree: Option<String>,
 }
@@ -146,8 +147,10 @@ pub(crate) struct Begun {
     pub(crate) exclude_added: Vec<String>,
     /// Why the exclude file could not be updated; the run itself is fine.
     pub(crate) exclude_warning: Option<String>,
-    /// Set when this agent session is already recorded on another run; the workspace is fine, and the run is
-    /// blocked until the user says where to continue (or the warning says it could not be).
+    /// Set when this agent session is already recorded on another run.
+    ///
+    /// The workspace is fine, and the run is blocked until the user says where to continue (or the warning
+    /// says it could not be).
     pub(crate) session_warning: Option<String>,
     /// The other runs that record this agent session; empty without a session warning.
     pub(crate) session_runs: Vec<SessionRun>,
@@ -338,6 +341,10 @@ fn block_for_answer(api: &dyn RunApi, run: &str, mut warning: String) -> String 
     match api.block(run, SESSION_BLOCK_REASON) {
         Ok(()) => warning.push_str(&format!(
             " Run {run} is blocked until the user answers. Before continuing it, here or in a fresh session, run `jidoka run resume {run} --source \"<what the user chose>\"`."
+        )),
+        // The server only blocks a running run, so a run blocked earlier refuses this one.
+        Err(_) if api.get(run).is_ok_and(|known| known.blocked) => warning.push_str(&format!(
+            " Run {run} was already blocked for another reason; `jidoka run inspect {run}` shows it. Before continuing, once both are settled, run `jidoka run resume {run} --source \"<what the user chose>\"`."
         )),
         Err(error) => warning.push_str(&format!(
             " Run {run} could not be marked blocked ({error}); run `jidoka run block {run} --reason \"{SESSION_BLOCK_REASON}\"`."
